@@ -1,8 +1,8 @@
-name: box
+name: keepsies
 services:
-  box:
+  keepsies:
     build: .
-    image: ${IMAGE:-box}
+    image: ${IMAGE:-keepsies}
     restart: unless-stopped
     stop_grace_period: 2m
     environment:

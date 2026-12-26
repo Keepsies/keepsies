@@ -1,6 +1,7 @@
-# Box
+# Keepsies
 
-*A working name.* One box at home that:
+Your backups live at your friends' homes, and theirs live at yours. Keepsies is one
+box at home that:
 
 - **backs up your apps to friends' homes**, encrypted, and keeps theirs;
 - runs a [Lattice](https://lattice.build) node;
@@ -27,7 +28,7 @@ docker compose up -d --build
 ```
 
 ```bash
-docker compose logs box | grep "Setup code"
+docker compose logs keepsies | grep "Setup code"
 ```
 
 Open port 8088 of that machine in a browser and enter the code. With an NVIDIA
@@ -84,7 +85,7 @@ Set the cheap hours, or let Home Assistant decide. In its `configuration.yaml`:
 
 ```yaml
 rest_command:
-  box_power:
+  keepsies_power:
     url: http://BOX:8088/api/power/switch
     method: post
     content_type: application/json
@@ -102,6 +103,6 @@ way for other apps**: use the hours or the switch.
 ## Develop
 
 `npm test` needs Node 22, `restic` and `rest-server`. `node test/container.mjs
-<image>` needs Docker. The product's name is in `src/product.mjs`.
+<image>` needs Docker.
 
 Why it is built this way: [DESIGN.md](DESIGN.md).

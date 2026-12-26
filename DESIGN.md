@@ -1,7 +1,7 @@
-# Product design
+# Keepsies: product design
 
-2026-12-26. Its own product, under its own name (not chosen yet): it uses Lattice,
-and is not named after it. Steps 0 to 3 are written; the README says what is tested.
+2026-12-26. Its own product, which uses Lattice and is not named
+after it. Keepsies: what children say of a thing that is yours to keep. Steps 0 to 3 are written; the README says what is tested.
 
 ## The product
 

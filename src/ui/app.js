@@ -51,7 +51,7 @@ const pages = {
     if (!s.keyConfirmed) { out.push(keyCard()); return out; }
     out.push(card("Where your backups go", el("p", { class: "soft" }, "Two other homes, so that one can fail. Whoever keeps them cannot read them."),
       el("ul", {}, s.places.map(placeRow)),
-      form([field("Invitation from a friend with their own box", { name: "invitation", rows: 2, placeholder: "box1.…", required: true })], "Add", (v) => call("addPlace", v), "Added."),
+      form([field("Invitation from a friend who has Keepsies too", { name: "invitation", rows: 2, placeholder: "keepsies1.…", required: true })], "Add", (v) => call("addPlace", v), "Added."),
       s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("addPlace", { disk: true })))));
     out.push(card("What is backed up", s.apps.length ? el("ul", {}, s.apps.map((a) => el("li", {}, check(a.name, a.name, a.on, async (e) => { try { await call("chooseApp", { name: a.name, on: e.target.checked }); await draw(); } catch (x) { say(x.message); } }), a.problems.map((p) => el("p", { class: "bad" }, p)), a.on && a.skipped.length > 0 && el("p", { class: "warn" }, `Not backed up: ${a.skipped.join(", ")}`),
         a.on && button(shown[`app ${a.name}`] ? "Close folders" : "Choose folders…", async () => { shown[`app ${a.name}`] = !shown[`app ${a.name}`]; if (shown[`app ${a.name}`]) await openFolder(a.name, ""); }), shown[`app ${a.name}`] && folderList(a.name, "")))) : el("p", {}, "No apps were found. Each folder inside APPS in .env is one app."),

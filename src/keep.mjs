@@ -11,10 +11,10 @@ import { writeFile } from "./files.mjs";
 
 const DAY = 24 * 3600_000;
 const freePort = () => new Promise((resolve, reject) => { const s = net.createServer().once("error", reject).listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
-export const encodeInvitation = (o) => `box1.${Buffer.from(JSON.stringify(o)).toString("base64url")}`;
+export const encodeInvitation = (o) => `keepsies1.${Buffer.from(JSON.stringify(o)).toString("base64url")}`;
 export function decodeInvitation(text) {
-  const bad = new Error("That is not an invitation. Copy all of it, from box1. on.");
-  const m = /^box1\.([\w-]+)$/.exec(String(text).replace(/\s/g, "")); if (!m) throw bad;
+  const bad = new Error("That is not an invitation. Copy all of it, from keepsies1. on.");
+  const m = /^keepsies1\.([\w-]+)$/.exec(String(text).replace(/\s/g, "")); if (!m) throw bad;
   let o; try { o = JSON.parse(Buffer.from(m[1], "base64url")); } catch { throw bad; }
   if (!["name", "url", "user", "password"].every((k) => typeof o[k] === "string" && o[k]) || !/^https?:$/.test(URL.parse(o.url)?.protocol ?? "")) throw bad;
   return { name: o.name.slice(0, 60), url: o.url, user: o.user, password: o.password, bytes: Number(o.bytes) || 0 };

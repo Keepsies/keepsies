@@ -1,2 +1,2 @@
-/** The product's name, here and nowhere else in the code. Not chosen yet. */
-export const NAME = "Box";
+/** The product's name, as the page shows it. */
+export const NAME = "Keepsies";

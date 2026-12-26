@@ -1,4 +1,4 @@
-# The box: a released Lattice node, restic, Hearth, and the program in src/ that
+# Keepsies: a released Lattice node, restic, Hearth, and the program in src/ that
 # runs them. Dependabot proposes each new release.
 #   docker build .               any processor
 #   docker build --target gpu .  with the NVIDIA miner, amd64 only
@@ -14,8 +14,8 @@ COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 COPY --from=rest-server /usr/bin/rest-server /usr/local/bin/rest-server
 COPY --from=hearth /usr/local/bin/node /usr/local/bin/node
 COPY --from=hearth /usr/local/lib/node_modules/@hearthnet /usr/local/lib/node_modules/@hearthnet
-ADD https://github.com/0xLattice/lattice-dashboard.git#c9162025bf797cbb69716e7a24815a40ddf2f87c /usr/share/lattice-dashboard
-COPY src /usr/local/lib/box
+ADD https://github.com/0xLattice/lattice-dashboard.git#1a042d04025d2a786eac7897e3f440312bd24193 /usr/share/lattice-dashboard
+COPY src /usr/local/lib/keepsies
 
 FROM ghcr.io/0xlattice/lattice-miner-gpu:main@sha256:7c9446c8d2f64c2613c2dffc67204ff11743d1757e29a712636e72bbfc7f7c18 AS gpu
 RUN useradd --uid 1000 --create-home lattice
@@ -28,7 +28,7 @@ ENV RUN_AS=1000:1000 MALLOC_ARENA_MAX=2 BOX_MINER=lattice-miner
 VOLUME /data
 EXPOSE 8088 8089 4001 4002 4002/udp
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fsS -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8088/api/hello >/dev/null || exit 1
-ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/box/main.mjs"]
+ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/keepsies/main.mjs"]
 CMD []
 
 FROM node
@@ -42,5 +42,5 @@ ENV RUN_AS=1000:1000 MALLOC_ARENA_MAX=2
 VOLUME /data
 EXPOSE 8088 8089 4001 4002 4002/udp
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fsS -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8088/api/hello >/dev/null || exit 1
-ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/box/main.mjs"]
+ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/keepsies/main.mjs"]
 CMD []

@@ -17,7 +17,7 @@ async function body(req) {
   let text = ""; for await (const d of req) { text += d; if (text.length > 65536) throw Object.assign(new Error("too long"), { status: 413 }); }
   const value = JSON.parse(text || "{}"); if (!value || typeof value !== "object") throw new Error("send an object"); return value;
 }
-export function serve(box, { dashboard = "/usr/share/lattice-dashboard" } = {}) {
+export function serve(box, { dashboard = "/usr/share/keepsies-dashboard" } = {}) {
   const send = (res, status, value, headers = {}) => res.writeHead(status, { ...SAFE, "content-type": "application/json", ...headers }).end(JSON.stringify(value ?? {}));
   const file = (res, root, path) => {
     const name = normalize(path === "" ? "index.html" : path), full = join(root, name);

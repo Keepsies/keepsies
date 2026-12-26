@@ -14,7 +14,7 @@ COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 COPY --from=rest-server /usr/bin/rest-server /usr/local/bin/rest-server
 COPY --from=hearth /usr/local/bin/node /usr/local/bin/node
 COPY --from=hearth /usr/local/lib/node_modules/@hearthnet /usr/local/lib/node_modules/@hearthnet
-ADD https://github.com/0xLattice/lattice-dashboard.git#1a042d04025d2a786eac7897e3f440312bd24193 /usr/share/lattice-dashboard
+ADD https://github.com/keepsies/keepsies-dashboard.git#82def4627a75b1a5d7a23ee5be46ac35cbbde004 /usr/share/keepsies-dashboard
 COPY src /usr/local/lib/keepsies
 
 FROM ghcr.io/0xlattice/lattice-miner-gpu:main@sha256:7c9446c8d2f64c2613c2dffc67204ff11743d1757e29a712636e72bbfc7f7c18 AS gpu

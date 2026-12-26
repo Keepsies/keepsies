@@ -19,30 +19,49 @@ export function cleanKey(text) {
   if (key.length !== 32 || [...key].some((c) => !ALPHABET.includes(c))) throw new Error("A recovery key is 8 groups of 4 letters and digits.");
   return key.match(/.{4}/g).join("-");
 }
+/** Marks a folder as a box's own data, which no box backs up as an app. */
+export const OWN = ".keepsies-data";
+const filesIn = (dir) => { try { return readdirSync(dir).length; } catch { return 0; } };
 const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
 export class Backup {
   /** dirs: { apps, own, staging, cache, restore }; own: this box's files, backed up as the app `_box`. */
-  constructor({ dirs, restic = "restic", settings, state, log = () => {} }) {
-    Object.assign(this, { dirs, program: restic, settings, state, log });
+  constructor({ dirs, restic = "restic", url = (place) => place.url, settings, state, log = () => {} }) {
+    Object.assign(this, { dirs, program: restic, url, settings, state, log });
     for (const d of ["staging", "cache", "restore"]) mkdirSync(dirs[d], { recursive: true });
   }
-  apps() {
-    if (!existsSync(this.dirs.apps)) return [];
-    return readdirSync(this.dirs.apps, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
+  /** Where each app's data is, by name: a folder in the apps' folder, or a Docker volume. Never this box's own data. */
+  sources() {
+    const found = new Map(), list = (dir) => { try { return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort(); } catch { return []; } };
+    const add = (name, path) => { if (![path, ...list(path).map((x) => join(path, x))].some((d) => existsSync(join(d, OWN)))) found.set(found.has(name) ? `${name} (volume)` : name, path); };
+    for (const name of list(this.dirs.apps)) add(name, join(this.dirs.apps, name));
+    // A volume nobody named is a leftover.
+    if (this.dirs.volumes) for (const name of list(this.dirs.volumes)) if (!/^[0-9a-f]{64}$/.test(name) && list(join(this.dirs.volumes, name, "_data")).length + filesIn(join(this.dirs.volumes, name, "_data"))) add(name, join(this.dirs.volumes, name, "_data"));
+    return found;
+  }
+  apps() { return [...this.sources().keys()]; }
+  #source(app) { const path = this.sources().get(app); if (!path) throw new Error("No such app."); return realpathSync(path); }
+  /** What a first backup would send: { bytes, apps: { name: bytes } }, before restic makes it smaller. */
+  async weigh() {
+    const du = async (path) => Number(/^\d+/.exec((await run("du", ["-sk", path])).out)?.[0] ?? 0) * 1024, apps = {};
+    for (const app of this.chosen()) {
+      const root = this.#source(app); apps[app] = await du(root);
+      for (const x of this.settings.value.skipFolders[app] ?? []) if (existsSync(join(root, x))) apps[app] -= await du(join(root, x));
+    }
+    return { bytes: Object.values(apps).reduce((a, b) => a + b, 0), apps };
   }
   chosen() { return this.apps().filter((a) => !this.settings.value.skipApps.includes(a)); }
   /** An app's folder, or one inside it, never outside. */
   #inside(app, path) {
-    if (!this.apps().includes(app)) throw new Error("No such app.");
+    this.#source(app);
     const clean = normalize(String(path || ".")).replace(/\/+$/, "");
     if (isAbsolute(clean) || clean.split("/")[0] === "..") throw new Error("No such folder.");
     return clean === "." ? "" : clean;
   }
   /** The folders in one: [{ path, bytes, on, partly }], the largest first. */
   async folders(app, path) {
-    const inside = this.#inside(app, path), root = realpathSync(join(this.dirs.apps, app)), dir = join(root, inside);
+    const inside = this.#inside(app, path), root = this.#source(app), dir = join(root, inside);
     if (!existsSync(dir)) throw new Error("No such folder.");
     if (realpathSync(dir) !== dir) throw new Error("That folder is a link.");
     const skip = this.settings.value.skipFolders[app] ?? [], sizes = new Map();
@@ -63,7 +82,7 @@ export class Backup {
   }
   #env(place) {
     return {
-      RESTIC_REPOSITORY: place.kind === "disk" ? place.path : `rest:${place.url.replace(/\/*$/, "/")}`,
+      RESTIC_REPOSITORY: place.kind === "disk" ? place.path : `rest:${this.url(place).replace(/\/*$/, "/")}`,
       RESTIC_PASSWORD: this.settings.value.recoveryKey, RESTIC_CACHE_DIR: this.dirs.cache,
       ...(place.kind === "disk" ? {} : { RESTIC_REST_USERNAME: place.user, RESTIC_REST_PASSWORD: place.password }),
     };
@@ -79,11 +98,11 @@ export class Backup {
     throw new BackupError("failed", said || `restic ended with ${r.code}`);
   }
   /** Asks whether a place answers, before restic does: restic keeps trying a silent one for a quarter of an hour. */
-  async #reach(place) {
+  async reach(place) {
     if (place.kind === "disk") { if (!existsSync(dirname(place.path))) throw new BackupError("unreachable", `${place.name} is not connected.`); return; }
     let status;
     try {
-      status = (await fetch(`${place.url.replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.timeout(15_000),
+      status = (await fetch(`${this.url(place).replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.timeout(15_000),
         headers: { authorization: `Basic ${Buffer.from(`${place.user}:${place.password}`).toString("base64")}` } })).status;
     } catch { throw new BackupError("unreachable", `${place.name} cannot be reached.`); }
     if (status === 401 || status === 403) throw new BackupError("refused", `${place.name} no longer accepts your invitation. Ask for a new one.`);
@@ -93,7 +112,7 @@ export class Backup {
 
   /** Makes the copy's repository, once. One that was there and is gone is an error, never made anew quietly. */
   async #open(place) {
-    await this.#reach(place);
+    await this.reach(place);
     try { await this.restic(place, ["cat", "config"]); } catch (e) {
       if (e.kind !== "gone") throw e;
       if (this.state.value.places[place.id]?.made) throw new BackupError("gone", `Your backup at ${place.name} is gone. Someone deleted it, or its disk failed.`);
@@ -104,7 +123,7 @@ export class Backup {
 
   /** Copies the app's SQLite databases whole, and says what cannot be backed up as it is. */
   async #prepare(app) {
-    const source = realpathSync(join(this.dirs.apps, app)), staged = join(realpathSync(this.dirs.staging), app);
+    const source = this.#source(app), staged = join(realpathSync(this.dirs.staging), app);
     rmSync(staged, { recursive: true, force: true });
     const skip = this.settings.value.skipFolders[app] ?? [];
     const found = findDatabases(source, skip), exclude = skip.map((x) => join(source, x)), problems = [];
@@ -137,7 +156,7 @@ export class Backup {
           const exclude = job.exclude.map((x) => x.replace(/[\\*?[\]]/g, "\\$&").replace(/\$/g, "$$$$")).join("\n");
           // 3: some files could not be read; the rest is saved.
           const list = join(this.dirs.cache, "exclude"); writeFileSync(list, exclude);
-          const r = await this.restic(place, ["backup", "--quiet", "--host", "box", "--tag", `app=${job.app}`, "--exclude-file", list, ...from], { accept: [3] });
+          const r = await this.restic(place, ["backup", "--quiet", "--host", "box", "--tag", `app=${job.app}`, "--exclude-if-present", OWN, "--exclude-file", list, ...from], { accept: [3] });
           if (r.code === 3) this.state.change((st) => { const list = (st.problems[job.app] ??= []); const text = "Some files could not be read and are not in the backup."; if (!list.includes(text)) list.push(text); });
         }
         this.#note(place, (p) => { p.saved = Date.now(); delete p.error; });
@@ -152,19 +171,19 @@ export class Backup {
   async check(place) {
     const part = (this.state.value.places[place.id]?.part ?? 0) % PARTS + 1;
     try {
-      await this.#reach(place);
+      await this.reach(place);
       await this.restic(place, ["check", "--no-cache", `--read-data-subset=${part}/${PARTS}`]);
       this.#note(place, (p) => { p.checked = Date.now(); p.checkTried = p.checked; p.part = part; delete p.damage; });
     } catch (e) {
       // Out of reach is not damage: a place that went away during the check is asked again later.
-      if (e.kind === "failed") await this.#reach(place).catch((x) => { e = x; });
+      if (e.kind === "failed") await this.reach(place).catch((x) => { e = x; });
       const damaged = e.kind === "gone" || e.kind === "failed";
       this.log(`check of ${place.name}: ${e.message}`);
       this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now() }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
     }
   }
   async snapshots(place) {
-    await this.#reach(place);
+    await this.reach(place);
     const list = JSON.parse((await this.restic(place, ["snapshots", "--json"])).out) ?? [];
     return list.map((x) => ({ id: x.id, time: x.time, app: (x.tags ?? []).find((t) => t.startsWith("app="))?.slice(4), paths: x.paths })).filter((x) => x.app).sort((a, b) => b.time.localeCompare(a.time));
   }
@@ -194,14 +213,14 @@ export class Backup {
   }
   /** Drops old backups: keeps 7 daily, 4 weekly, 12 monthly. The keeper must allow it for a day first. */
   async tidy(place) {
-    await this.#reach(place);
+    await this.reach(place);
     await this.restic(place, ["forget", "--prune", "--group-by", "tags", "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12"]);
     this.#note(place, (p) => { p.tidied = Date.now(); });
   }
   /** What is due now, most urgent first: { what, place? } or null. `heavy`: whether heavy work may run. */
   due(now = Date.now(), heavy = true) {
     const s = this.settings.value, st = this.state.value;
-    if (!s.keyConfirmed || !s.places.length) return null;
+    if (!s.started || !s.keyConfirmed || !s.places.length) return null;
     const at = new Date(now); at.setHours(s.backupHour, 0, 0, 0);
     const slot = at.getTime() > now ? at.getTime() - DAY : at.getTime();
     const failed = s.places.some((p) => (st.places[p.id]?.saved ?? 0) < slot);

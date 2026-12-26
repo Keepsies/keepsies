@@ -38,7 +38,7 @@ before(async () => {
   bob = await keeper("Bob"); cat = await keeper("Cat"); ann = owner("Ann", apps);
   atBob = place(await bob.keep.invite({ name: "Ann", bytes: 5e9 }), "b"); atCat = place(await cat.keep.invite({ name: "Ann", bytes: 5e9 }), "c");
   await Promise.all([reachable(atBob), reachable(atCat)]);
-  ann.settings.change((s) => { s.recoveryKey = newKey(); s.places = [atBob, atCat]; });
+  ann.settings.change((s) => { s.recoveryKey = newKey(); s.started = true; s.places = [atBob, atCat]; });
 });
 after(async () => { live.close(); await Promise.all(open.map((f) => f())); rmSync(root, { recursive: true, force: true }); });
 

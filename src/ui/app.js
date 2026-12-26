@@ -47,14 +47,15 @@ const pages = {
       s.safety.level === "safe" && el("p", {}, `${s.safety.good} copies in other homes, each read back and checked.`),
       s.safety.level === "started" && el("p", {}, "A copy counts once another home has it and it was read back. The first check runs within a day of the first backup, or press Check."),
       s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}.`) : s.last && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this box's data folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
-      s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every day at ${String(s.backupHour).padStart(2, "0")}:00.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
+      s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every day at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
     if (!s.keyConfirmed) { out.push(keyCard()); return out; }
+    if (!s.started && s.places.length) out.push(startCard());
     out.push(card("Where your backups go", el("p", { class: "soft" }, "Two other homes, so that one can fail. Whoever keeps them cannot read them."),
       el("ul", {}, s.places.map(placeRow)),
-      form([field("Invitation from a friend who has Keepsies too", { name: "invitation", rows: 2, placeholder: "keepsies1.…", required: true })], "Add", (v) => call("addPlace", v), "Added."),
+      form([field("Invitation from a friend who has Keepsies too", { name: "invitation", rows: 2, placeholder: "keepsies1.…", required: true })], "Connect", async (v) => { say("Finding their box. This can take half a minute."); const r = await call("addPlace", v); setTimeout(() => say(r.problem ? `Added, but not connected yet: ${r.problem}` : `Connected to ${r.name}.`), 100); }),
       s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("addPlace", { disk: true })))));
     out.push(card("What is backed up", s.apps.length ? el("ul", {}, s.apps.map((a) => el("li", {}, check(a.name, a.name, a.on, async (e) => { try { await call("chooseApp", { name: a.name, on: e.target.checked }); await draw(); } catch (x) { say(x.message); } }), a.problems.map((p) => el("p", { class: "bad" }, p)), a.on && a.skipped.length > 0 && el("p", { class: "warn" }, `Not backed up: ${a.skipped.join(", ")}`),
-        a.on && button(shown[`app ${a.name}`] ? "Close folders" : "Choose folders…", async () => { shown[`app ${a.name}`] = !shown[`app ${a.name}`]; if (shown[`app ${a.name}`]) await openFolder(a.name, ""); }), shown[`app ${a.name}`] && folderList(a.name, "")))) : el("p", {}, "No apps were found. Each folder inside APPS in .env is one app."),
+        a.on && button(shown[`app ${a.name}`] ? "Close folders" : "Choose folders…", async () => { shown[`app ${a.name}`] = !shown[`app ${a.name}`]; if (shown[`app ${a.name}`]) await openFolder(a.name, ""); }), shown[`app ${a.name}`] && folderList(a.name, "")))) : el("p", {}, "No apps were found. In the Compose file, put the folder that holds your apps' data in front of :/apps:ro."),
       el("p", { class: "soft" }, "Leave out what you could get again, such as films, or footage: it fills your friends' disks."),
       el("p", { class: "soft" }, "This box's own settings and keys are backed up too.")));
     out.push(card("Recovery key", el("p", {}, "The only way to open your backups if this box is lost. Nobody can make it again."),
@@ -63,7 +64,6 @@ const pages = {
   },
   others() {
     return [card("Keep a friend's backups", el("p", {}, "They get their own space, up to the limit you give. You cannot read what is in it."),
-      !s.address && el("p", { class: "warn" }, "First set this box's address, under Settings."),
       form([field("Whose?", { name: "name", required: true, maxLength: 60 }), field("Space, in GB", { name: "gigabytes", type: "number", min: 1, value: 200, required: true })], "Make an invitation", async (v) => { shown.invitation = (await call("invite", v)).invitation; })),
     shown.invitation && card("Send them this", el("p", {}, "It is a password: send it privately. They paste it into their own box."), el("pre", {}, shown.invitation), button("Copy", () => navigator.clipboard ? navigator.clipboard.writeText(shown.invitation) : Promise.reject(new Error("Select and copy it by hand: browsers allow this button only over https.")), { done: "Copied." }), " ", button("Done", async () => { shown.invitation = null; })),
     s.people.length > 0 && card("Whose backups you keep", el("ul", {}, s.people.map((p) => el("li", {}, el("h3", {}, p.name), el("progress", { max: p.bytes, value: p.used, "aria-label": "space used" }), el("p", { class: "soft" }, `${size(p.used)} of ${size(p.bytes)}. Last backup ${ago(p.last)}.${p.tidyUntil > Date.now() ? ` They may delete old backups until ${new Date(p.tidyUntil).toLocaleString()}.` : ""}`),
@@ -106,8 +106,8 @@ const pages = {
     card("Log", el("pre", {}, n.lines.join("\n")))];
   },
   settings() {
-    return [card("This box", form([field("Name, as friends see it", { name: "name", value: s.name, maxLength: 60 }), field("Address where friends' boxes reach it", { name: "address", value: s.address, placeholder: "http://mybox.example:8089" })], "Save", (v) => call("name", v), "Saved."),
-      el("p", { class: "soft" }, "Port 8089, over a VPN such as Tailscale, or a tunnel. Never expose this page's port, 8088, to the internet.")),
+    return [card("This box", form([field("Name, as friends see it", { name: "name", value: s.name, maxLength: 60 }), field("Address where friends' boxes reach it (empty: they find each other)", { name: "address", value: s.address, placeholder: "http://mybox.example:8089" })], "Save", (v) => call("name", v), "Saved."),
+      el("p", { class: "soft" }, "Boxes connect straight to each other, encrypted, from behind any router. Give an address only to use a VPN or tunnel of your own: publish port 8089 in the Compose file, and make new invitations. Never expose this page, port 8088, to the internet.")),
     card("Alerts", el("p", {}, s.alerts.url ? "On." : "Off: trouble shows only on this page."), s.alerts.error && el("p", { class: "bad" }, `The last alert was not delivered: ${s.alerts.error}. It tries again every minute.`),
       form([el("label", {}, "Send to", el("select", { name: "kind" }, el("option", { value: "ntfy", selected: s.alerts.kind === "ntfy" }, "ntfy, an app for phones"), el("option", { value: "webhook", selected: s.alerts.kind === "webhook" }, "Home Assistant or another webhook"))),
         field("Address (empty: off)", { name: "url", value: s.alerts.url, placeholder: "https://ntfy.sh/a-long-name-nobody-can-guess", spellcheck: false })], "Send a test and save", (v) => call("alerts", v), "Saved."),
@@ -116,6 +116,14 @@ const pages = {
   },
 };
 const WHAT = { backup: "backing up", check: "checking a copy", practise: "a practice restore", tidy: "deleting old backups", restore: "restoring" };
+/** The first backup waits for this: what it will send, and whether it fits. */
+function startCard() {
+  if (!shown.weight) { shown.weight = "asked"; call("weigh").then((w) => { shown.weight = w; draw(); }, (e) => { shown.weight = null; say(e.message); }); }
+  if (shown.weight === "asked") return card("Ready to start", el("p", {}, "Adding up what there is…"));
+  const tight = s.places.filter((p) => p.bytes && p.bytes < shown.weight.bytes), big = Object.entries(shown.weight.apps).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(([, n]) => n);
+  return card("Ready to start", el("p", {}, `The first backup sends about ${size(shown.weight.bytes)}. After that, only what changed.`), big.length > 0 && el("p", { class: "soft" }, `Largest: ${big.map(([n, b]) => `${n} ${size(b)}`).join(", ")}. Leave out below what you could get again.`),
+    tight.map((p) => el("p", { class: "warn" }, `${p.name} gives you ${size(p.bytes)}, which may not hold it.`)), button("Start", () => call("backUp"), { kind: "go" }), " ", button("Add up again", async () => { shown.weight = null; }));
+}
 function keyCard() {
   if (shown.newKey) return card("Write this down on paper", el("p", {}, "If this box is lost, this key opens your backups. Without it they are gone: nobody else has it."), el("pre", { class: "key" }, shown.newKey),
     form([field("Type its last two groups, from the paper", { name: "end", autocomplete: "off", required: true })], "I have it on paper", async (v) => { await call("confirmKey", v); shown.newKey = null; }));
@@ -147,7 +155,7 @@ async function draw() {
 async function start() {
   const h = await call("hello"); top_.replaceChildren(el("h1", {}, h.setUp ? h.name : `Set up ${NAME}`));
   main.replaceChildren(card(null, h.setUp ? form([field("Password", { name: "password", type: "password", autocomplete: "current-password", required: true })], "Sign in", (v) => call("login", v))
-    : form([field("Setup code, from the container's log", { name: "code", inputMode: "numeric", autocomplete: "off", required: true }), field("A name for this box", { name: "name", value: "My box", required: true }), field("Choose a password, 10 characters or more", { name: "password", type: "password", minLength: 10, autocomplete: "new-password", required: true })], "Set up", (v) => call("setup", v))));
+    : form([field("Setup code, from the container's log", { name: "code", inputMode: "numeric", autocomplete: "off", required: true }), field("A name for this box", { name: "name", value: "My box", required: true }), field("Choose a password, 10 characters or more", { name: "password", type: "password", minLength: 10, autocomplete: "new-password", required: true })], "Set up", (v) => call("setup", { ...v, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }))));
 }
 addEventListener("hashchange", () => { shown = {}; draw().catch((e) => say(e.message)); });
 // Kept fresh, but never under someone's fingers.

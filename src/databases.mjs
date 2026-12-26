@@ -16,6 +16,7 @@ export function findDatabases(root, skip = []) {
     if (skip.includes(relative(root, dir))) return;
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { found.unreadable.push(relative(root, dir) || "."); return; }
+    if (entries.some((e) => e.name === ".keepsies-data")) return;
     const server = entries.find((e) => e.isFile() && SERVER[e.name]);
     if (server) { found.servers.push({ path: relative(root, dir), kind: SERVER[server.name] }); return; }
     const names = new Set(entries.map((e) => e.name));

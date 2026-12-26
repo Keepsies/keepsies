@@ -15,45 +15,49 @@ With three well-known apps it does most of what iCloud does:
 
 ## Install
 
-On a Linux machine with Docker, in a clone of this repository:
+You need Docker on a Linux machine: a mini PC, a NAS or a Raspberry Pi will do.
 
-```bash
-cp .env.example .env
-```
+1. Paste [compose.yaml](compose.yaml) into Portainer or Dockge, or into a new folder.
+   **Change one line**: the folder that holds your apps' data. Apps that use Docker
+   volumes are found by themselves. Keepsies only reads them.
+2. Start it, and open port 8088 of that machine. The code it asks for is in the
+   container's log:
 
-Set your time zone and folders in `.env`, then:
+   ```bash
+   docker compose up -d && sleep 5 && docker compose logs | grep "Setup code"
+   ```
 
-```bash
-docker compose up -d
-```
+No domain, no VPN, no forwarded port.
 
-```bash
-docker compose logs keepsies | grep "Setup code"
-```
+**With an NVIDIA card**, to mine on it, use [compose.gpu.yaml](compose.gpu.yaml) too.
+Experimental: it has not run on a real card yet.
 
-Open port 8088 of that machine in a browser and enter the code. With an NVIDIA
-card, use `docker compose -f compose.yaml -f compose.gpu.yaml up -d`
-(experimental: it has not run on a real card yet).
+## Back up to a friend
 
-## Back up to friends
+1. **Make your recovery key** and write it on paper. It is the only way back if the
+   box is lost.
+2. **Swap invitations.** Your friend, who has Keepsies too, opens *Friends' backups*,
+   gives you some space and sends you a code. Paste it under *Backup*. The two boxes
+   find each other from behind any router.
+3. **Look at what it will send**, leave out what you could get again, and press
+   *Start*. From then on it is daily.
 
-1. **Backup**: make your recovery key and **write it on paper**. It is the only way
-   back if the box is lost.
-2. A friend with their own box opens **Friends' backups**, gives you some space, and
-   sends you the invitation. Do the same for them.
-3. Paste it under **Backup**. Do this with two friends.
+Do it with a second friend, or run a second box at a relative's. The page says
+**Your backups are safe** only when two other homes each have a fresh copy that was
+read back and checked. No friend yet? Add a line for `/disk` to start with a copy at
+home.
 
-The page says **Your backups are safe** only when two other homes each have a
-fresh copy that was read back and checked.
+Send a code privately: it is a password. **Never expose port 8088.**
 
-Friends' boxes must reach your port 8089: over a VPN you share, such as
-Tailscale, or a tunnel. Put that address under **Settings**. **Never expose port
-8088.** Over plain HTTP, use a VPN: the invitation's password would otherwise be
-readable on the way. The backups are encrypted either way.
+How boxes connect: straight to each other, encrypted, with
+[iroh](https://www.iroh.computer). Where two routers will not allow that, the
+encrypted traffic passes through iroh's free public relays, which are slower and
+come with no promise. To use a VPN or tunnel of your own instead, publish port 8089
+and give its address under *Settings*.
 
 | Every | It |
 |---|---|
-| day | backs up each folder in `APPS`, as one app each |
+| day | backs up each app: a folder in your apps' folder, or a Docker volume |
 | week | reads an eighth of each copy back and verifies it |
 | month | restores a few files as practice |
 
@@ -73,8 +77,8 @@ boxes tell them after 3 days without a backup.
 
 **If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
 key, and add a new invitation from your friend (*New invitation*, which keeps
-your backup). **Restore…** puts each app in a new folder under `restore` in
-`DATA`, and never touches what is there.
+your backup). **Restore…** puts each app in a new folder under `restore`
+in its data folder, and never touches what is there.
 
 **Old backups.** Friends' boxes refuse deletions, so a thief with your box cannot
 wipe your copies. To free space, your friend allows it for a day, then you press
@@ -103,7 +107,8 @@ way for other apps**: use the hours or the switch.
 
 ## Develop
 
-To run your own build: `docker build -t mine .`, then `IMAGE=mine` in `.env`.
+To run your own build: `docker build -t mine .`, and put `mine` as the image in the
+Compose file.
 
 `npm test` needs Node 22, `restic` and `rest-server`. `node test/container.mjs
 <image>` needs Docker.

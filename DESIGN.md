@@ -136,6 +136,17 @@ by day.
 | 3 | Hearth selling from the dashboard. | A buyer's chain runs on a home box. |
 | 4 | Storage leases on Hearth. | Its own design is agreed first. |
 
+## Simple
+
+One file to paste, one line to change, one code to swap. Each of these was a step,
+and is not any more:
+
+- **A VPN or forwarded port**, by iroh's dumbpipe: a small program that connects two
+  boxes by key. An invitation holds the friend's ticket and password.
+- **A time zone**, taken from the browser at setup.
+- **Where apps keep data**: the apps' folder and Docker's volumes, both.
+- **Guessing what is sent**: the first backup shows its size, and waits.
+
 ## In place of iCloud
 
 Yes for photos, files, calendars, contacts and passwords, with Immich,
@@ -164,6 +175,6 @@ which is what the backup is for.
 
 ## To find out
 
-- How two boxes reach each other with neither a VPN nor a tunnel. The node's
-  overlay connects homes behind routers, but carries only its own messages.
+- How often two homes connect directly, and how fast iroh's public relays are when
+  they do not. They are free and promise nothing; a relay of our own is the way out.
 - How a phone fares with the three apps over weeks.

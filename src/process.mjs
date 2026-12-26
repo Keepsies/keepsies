@@ -1,6 +1,9 @@
 // Runs programs: once, or kept running.
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
+
+export const freePort = () => new Promise((resolve, reject) => { const s = createServer().once("error", reject).listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 /** RUN_AS=uid:gid: whom the programs run as when this one is root. */
 export function runAs(env = process.env) {

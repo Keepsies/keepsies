@@ -40,7 +40,9 @@ test("a friend's invitation, a backup, and a restore, all from the page", async 
   const { key } = await ann.call("makeKey"); assert.match((await ann.call("confirmKey", { end: "AAAA-AAAA" })).error, /last two/);
   assert.equal((await ann.call("confirmKey", { end: key.slice(-9) })).status, 200);
   await new Promise((r) => setTimeout(r, 500));
-  assert.equal((await ann.call("addPlace", { invitation })).status, 200);
+  assert.deepEqual(await ann.call("addPlace", { invitation }), { status: 200, name: "Bob", problem: "" });
+  assert.equal((await ann.call("status")).places[0].saved, undefined, "nothing is sent before it is started"); assert.equal(ann.box.backup.due(), null);
+  assert.ok((await ann.call("weigh")).bytes > 0); await ann.call("backUp");
   let s = await settled(ann); assert.ok(s.places[0].saved, JSON.stringify(s.places)); assert.equal(s.safety.level, "started");
   await ann.call("check", { id: s.places[0].id }); s = await settled(ann); assert.equal(s.safety.level, "one");
   const { snapshots } = await ann.call("snapshots", { id: s.places[0].id });
@@ -48,6 +50,18 @@ test("a friend's invitation, a backup, and a restore, all from the page", async 
   for (const x of snapshots) { await ann.call("restore", { id: s.places[0].id, snapshot: x.id }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
     const files = readdirSync(s.last.result.path, { recursive: true }); assert.ok(files.some((f) => f.endsWith(x.app === "notes" ? "a.txt" : "settings.json")), files.join()); }
   assert.equal(readFileSync(join(root, "ann/apps/notes/a.txt"), "utf8"), "remember");
+});
+test("Docker volumes are apps too, and a box never backs itself up", async () => {
+  const volumes = join(root, "volumes"), own = join(root, "ann/apps/keepsies/data");
+  for (const v of ["immich_db", "notes", "a".repeat(64), "empty"]) mkdirSync(join(volumes, v, "_data"), { recursive: true });
+  for (const v of ["immich_db", "notes", "a".repeat(64)]) writeFileSync(join(volumes, v, "_data/x"), "x");
+  mkdirSync(own, { recursive: true }); writeFileSync(join(own, ".keepsies-data"), "");
+  ann.box.backup.dirs.volumes = volumes;
+  try { assert.deepEqual(ann.box.backup.apps(), ["notes", "immich_db", "notes (volume)"]); } finally { ann.box.backup.dirs.volumes = undefined; rmSync(join(root, "ann/apps/keepsies"), { recursive: true }); }
+});
+test("an invitation cannot smuggle anything in", async () => {
+  const make = (o) => `keepsies1.${Buffer.from(JSON.stringify({ name: "x", user: "p0123456789ab", password: "x", ...o })).toString("base64url")}`;
+  for (const o of [{ door: "--help" }, { url: "file:///etc" }, {}, { door: "a".repeat(50), user: "../x" }]) assert.match((await ann.call("addPlace", { invitation: make(o) })).error, /not an invitation/, JSON.stringify(o));
 });
 test("the switch needs its token, and only its token", async () => {
   const { power } = await ann.call("status");

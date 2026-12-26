@@ -2,16 +2,28 @@
 # runs them. Dependabot proposes each new release.
 #   docker build .               any processor
 #   docker build --target gpu .  with the NVIDIA miner, amd64 only
+ARG TARGETARCH
 FROM restic/restic:0.20.0 AS restic
 FROM restic/rest-server:0.15.0 AS rest-server
 FROM node:22-bookworm-slim AS hearth
 RUN npm install --global --omit=dev @hearthnet/hearth@4.0.2
+
+# Connects friends' boxes to each other from behind their routers.
+FROM scratch AS dumbpipe-amd64
+ADD --checksum=sha256:579cca9f0a52fe5ffff4e5872afa70c5d7c35f9400e271d5fdfc2f2eb0799d46 https://github.com/n0-computer/dumbpipe/releases/download/v0.40.4/dumbpipe-v0.40.4-linux-x86_64.tar.gz /dumbpipe.tar.gz
+FROM scratch AS dumbpipe-arm64
+ADD --checksum=sha256:71da64f13fec9f429626ea42df36d91fbed3b3b8e8dedd4038f41661d0eed9d7 https://github.com/n0-computer/dumbpipe/releases/download/v0.40.4/dumbpipe-v0.40.4-linux-aarch64.tar.gz /dumbpipe.tar.gz
+FROM dumbpipe-${TARGETARCH} AS dumbpipe-archive
+FROM node:22-bookworm-slim AS dumbpipe
+COPY --from=dumbpipe-archive /dumbpipe.tar.gz /tmp/
+RUN mkdir /tmp/d && tar -xzf /tmp/dumbpipe.tar.gz -C /tmp/d && install -m 755 "$(find /tmp/d -type f -name dumbpipe)" /dumbpipe
 
 FROM ghcr.io/0xlattice/lattice-node:7.1.1 AS node
 
 FROM scratch AS parts
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 COPY --from=rest-server /usr/bin/rest-server /usr/local/bin/rest-server
+COPY --from=dumbpipe /dumbpipe /usr/local/bin/dumbpipe
 COPY --from=hearth /usr/local/bin/node /usr/local/bin/node
 COPY --from=hearth /usr/local/lib/node_modules/@hearthnet /usr/local/lib/node_modules/@hearthnet
 ADD https://github.com/keepsies/keepsies-dashboard.git#82def4627a75b1a5d7a23ee5be46ac35cbbde004 /usr/share/keepsies-dashboard

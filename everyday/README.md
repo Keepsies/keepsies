@@ -13,7 +13,7 @@ with a phone.
 **What nothing can replace.** Apple allows only iCloud to do these: a phone's
 own backup over the air, Find My, Messages in iCloud, and Health sync. Back the
 phone up to a Mac or PC with a cable or over Wi-Fi, and put that backup's folder
-in `APPS` to have it copied off site. The free 5 GB of iCloud is enough for Find My.
+in your apps' folder to have it copied off site. The free 5 GB of iCloud is enough for Find My.
 
 **Do not delete anything from iCloud** until it is here, backed up to two homes,
 and you have restored something from each.
@@ -35,15 +35,15 @@ and you have restored something from each.
    sudo tailscale serve --bg --https=10000 http://127.0.0.1:2283
    ```
 
-2. In `files` and in `passwords`, write a `.env` with `APPS` as in the box's own,
+2. In `files` and in `passwords`, write a `.env` with `APPS`, your apps' folder,
    `HOST` (the machine's name, such as `home.tail1234.ts.net`) and, for `files`, a
    random `DB_PASSWORD`. Then `docker compose up -d` in each.
 3. Photos: follow [Immich's own guide](https://docs.immich.app/install/docker-compose)
    in a folder of its own, since each release has its own Compose file. In its `.env`:
 
    ```text
-   UPLOAD_LOCATION=/srv/apps/photos/library
-   DB_DATA_LOCATION=/srv/apps/photos/postgres
+   UPLOAD_LOCATION=/opt/appdata/photos/library
+   DB_DATA_LOCATION=/opt/appdata/photos/postgres
    ```
 
    Leave its database backup on (Administration, Settings, Backup). The box backs

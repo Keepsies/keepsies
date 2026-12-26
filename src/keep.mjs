@@ -4,20 +4,20 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chownSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
-import net from "node:net";
 import { join } from "node:path";
-import { Kept } from "./process.mjs";
+import { Kept, freePort } from "./process.mjs";
 import { writeFile } from "./files.mjs";
 
 const DAY = 24 * 3600_000;
-const freePort = () => new Promise((resolve, reject) => { const s = net.createServer().once("error", reject).listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 export const encodeInvitation = (o) => `keepsies1.${Buffer.from(JSON.stringify(o)).toString("base64url")}`;
 export function decodeInvitation(text) {
   const bad = new Error("That is not an invitation. Copy all of it, from keepsies1. on.");
   const m = /^keepsies1\.([\w-]+)$/.exec(String(text).replace(/\s/g, "")); if (!m) throw bad;
   let o; try { o = JSON.parse(Buffer.from(m[1], "base64url")); } catch { throw bad; }
-  if (!["name", "url", "user", "password"].every((k) => typeof o[k] === "string" && o[k]) || !/^https?:$/.test(URL.parse(o.url)?.protocol ?? "")) throw bad;
-  return { name: o.name.slice(0, 60), url: o.url, user: o.user, password: o.password, bytes: Number(o.bytes) || 0 };
+  if (!["name", "user", "password"].every((k) => typeof o[k] === "string" && o[k]) || !/^p[0-9a-f]{12}$/.test(o.user)) throw bad;
+  // A door, or an address of its owner's own. Never something the tools would read as an option.
+  if (o.door ? !/^[a-z0-9]{40,2000}$/.test(o.door) : !/^https?:$/.test(URL.parse(o.url)?.protocol ?? "")) throw bad;
+  return { name: o.name.slice(0, 60), ...(o.door ? { door: o.door } : { url: o.url }), user: o.user, password: o.password, bytes: Number(o.bytes) || 0 };
 }
 function folderBytes(dir) {
   let n = 0; if (!existsSync(dir)) return 0;
@@ -26,7 +26,7 @@ function folderBytes(dir) {
 }
 
 export class Keep {
-  constructor({ dir, settings, program = "rest-server", as = {}, log = () => {} }) { Object.assign(this, { dir, settings, program, as, log, servers: new Map(), used: new Map() }); }
+  constructor({ dir, settings, door, program = "rest-server", as = {}, log = () => {} }) { Object.assign(this, { dir, settings, door, program, as, log, servers: new Map(), used: new Map() }); }
   #folder(id) { return join(this.dir, id); }
   async start() {
     mkdirSync(this.dir, { recursive: true }); if (this.as.uid) chownSync(this.dir, this.as.uid, this.as.gid);
@@ -60,8 +60,8 @@ export class Keep {
   person(id) { const p = this.settings.value.people.find((x) => x.id === id); if (!p) throw new Error("No such person."); return p; }
   invitation(id) {
     const { address, boxName } = this.settings.value, p = this.person(id);
-    if (!address) throw new Error("Set this box's address first, so others can reach it.");
-    return encodeInvitation({ name: boxName, url: `${address.replace(/\/*$/, "")}/${id}/`, user: id, password: p.password, bytes: p.bytes });
+    if (!address && !this.door?.ticket) throw new Error("This box is still connecting to the internet. Try again in a minute.");
+    return encodeInvitation({ name: boxName, ...(address ? { url: `${address.replace(/\/*$/, "")}/${id}/` } : { door: this.door.ticket }), user: id, password: p.password, bytes: p.bytes });
   }
   /** A new password: the old invitation stops working. For someone who lost their box, or their invitation. */
   async renew(id) { this.settings.change((s) => { s.people.find((p) => p.id === id).password = randomBytes(32).toString("base64url"); }); await this.#serve(this.person(id)); return this.invitation(id); }

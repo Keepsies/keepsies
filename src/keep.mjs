@@ -1,0 +1,93 @@
+// Keeps other people's backups. Each person has a rest-server of their own:
+// its size limit is per process, so this is what makes the limit theirs.
+// Append-only: a stolen login can add, never delete.
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import { join } from "node:path";
+import { Kept } from "./process.mjs";
+import { writeFile } from "./files.mjs";
+
+const DAY = 24 * 3600_000;
+const freePort = () => new Promise((resolve, reject) => { const s = net.createServer().once("error", reject).listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+export const encodeInvitation = (o) => `box1.${Buffer.from(JSON.stringify(o)).toString("base64url")}`;
+export function decodeInvitation(text) {
+  const bad = new Error("That is not an invitation. Copy all of it, from box1. on.");
+  const m = /^box1\.([\w-]+)$/.exec(String(text).replace(/\s/g, "")); if (!m) throw bad;
+  let o; try { o = JSON.parse(Buffer.from(m[1], "base64url")); } catch { throw bad; }
+  if (!["name", "url", "user", "password"].every((k) => typeof o[k] === "string" && o[k]) || !/^https?:$/.test(URL.parse(o.url)?.protocol ?? "")) throw bad;
+  return { name: o.name.slice(0, 60), url: o.url, user: o.user, password: o.password, bytes: Number(o.bytes) || 0 };
+}
+function folderBytes(dir) {
+  let n = 0; if (!existsSync(dir)) return 0;
+  for (const e of readdirSync(dir, { withFileTypes: true, recursive: true })) if (e.isFile()) try { n += statSync(join(e.parentPath, e.name)).size; } catch {}
+  return n;
+}
+
+export class Keep {
+  constructor({ dir, settings, program = "rest-server", as = {}, log = () => {} }) { Object.assign(this, { dir, settings, program, as, log, servers: new Map(), used: new Map() }); }
+  #folder(id) { return join(this.dir, id); }
+  async start() { for (const person of this.settings.value.people) await this.#serve(person); }
+  async #serve(person) {
+    await this.servers.get(person.id)?.kept.stop();
+    const folder = this.#folder(person.id); mkdirSync(folder, { recursive: true });
+    // rest-server takes {SHA}; the password is 256 random bits, so a fast hash gives nothing away.
+    writeFile(join(folder, ".htpasswd"), `${person.id}:{SHA}${createHash("sha1").update(person.password).digest("base64")}\n`, 0o644);
+    const port = await freePort(), tidying = person.tidyUntil > Date.now();
+    const kept = new Kept(`keep ${person.name}`, { log: this.log, grace: 10_000, command: () => ({
+      program: this.program, ...this.as,
+      args: ["--listen", `127.0.0.1:${port}`, "--path", folder, "--htpasswd-file", join(folder, ".htpasswd"), "--max-size", String(person.bytes), ...(tidying ? [] : ["--append-only"])],
+    }) });
+    this.servers.set(person.id, { port, kept, tidying }); kept.start();
+  }
+  /** Ends a tidying day that has run out. */
+  async tick() {
+    for (const person of this.settings.value.people) if (this.servers.get(person.id)?.tidying && person.tidyUntil <= Date.now()) await this.#serve(person);
+  }
+  async invite({ name, bytes }) {
+    if (!String(name ?? "").trim()) throw new Error("Whose backup is it? Give a name.");
+    if (!(bytes >= 1e9)) throw new Error("Give at least 1 GB.");
+    const person = { id: `p${randomBytes(6).toString("hex")}`, name: String(name).trim().slice(0, 60), password: randomBytes(32).toString("base64url"), bytes: Math.round(bytes), tidyUntil: 0 };
+    this.settings.change((s) => { s.people.push(person); });
+    await this.#serve(person);
+    return this.invitation(person.id);
+  }
+  person(id) { const p = this.settings.value.people.find((x) => x.id === id); if (!p) throw new Error("No such person."); return p; }
+  invitation(id) {
+    const { address, boxName } = this.settings.value, p = this.person(id);
+    if (!address) throw new Error("Set this box's address first, so others can reach it.");
+    return encodeInvitation({ name: boxName, url: `${address.replace(/\/*$/, "")}/${id}/`, user: id, password: p.password, bytes: p.bytes });
+  }
+  /** A new password: the old invitation stops working. For someone who lost their box, or their invitation. */
+  async renew(id) { this.settings.change((s) => { s.people.find((p) => p.id === id).password = randomBytes(32).toString("base64url"); }); await this.#serve(this.person(id)); return this.invitation(id); }
+  async allowTidy(id) { this.person(id); this.settings.change((s) => { s.people.find((p) => p.id === id).tidyUntil = Date.now() + DAY; }); await this.#serve(this.person(id)); }
+  async remove(id) {
+    this.person(id); await this.servers.get(id)?.kept.stop(); this.servers.delete(id);
+    this.settings.change((s) => { s.people = s.people.filter((p) => p.id !== id); });
+    rmSync(this.#folder(id), { recursive: true, force: true });
+  }
+  list() {
+    return this.settings.value.people.map(({ id, name, bytes, tidyUntil }) => {
+      const cached = this.used.get(id);
+      if (!cached || Date.now() - cached.at > 60_000) this.used.set(id, { at: Date.now(), bytes: folderBytes(this.#folder(id)) });
+      return { id, name, bytes, used: this.used.get(id).bytes, tidyUntil };
+    });
+  }
+  /** The listener others reach: /<id>/... goes to that person's server, all else is 404. */
+  listener() {
+    return http.createServer((req, res) => {
+      const server = this.servers.get(/^\/(p[0-9a-f]{12})\//.exec(req.url)?.[1]);
+      if (!server) { res.writeHead(404).end(); return; }
+      proxy(req, res, server.port, req.url);
+    });
+  }
+  async stop() { await Promise.all([...this.servers.values()].map((s) => s.kept.stop())); }
+}
+/** Passes a request on to a loopback port. */
+export function proxy(req, res, port, path, headers = req.headers) {
+  const out = http.request({ host: "127.0.0.1", port, path, method: req.method, headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+  out.on("error", () => { if (res.headersSent) res.destroy(); else res.writeHead(502).end(); });
+  res.on("close", () => out.destroy());
+  req.pipe(out);
+}

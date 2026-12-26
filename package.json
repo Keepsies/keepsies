@@ -1,0 +1,9 @@
+{
+  "name": "box",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=22.16" },
+  "scripts": { "start": "node src/main.mjs", "test": "node --test test/*.test.mjs" },
+  "license": "MIT"
+}

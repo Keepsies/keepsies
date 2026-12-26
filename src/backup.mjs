@@ -1,0 +1,206 @@
+// Backs up the apps' folders to other places with restic, checks the copies,
+// and restores them. restic encrypts everything before it leaves.
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { run } from "./process.mjs";
+import { findDatabases } from "./databases.mjs";
+
+const HOUR = 3600_000, DAY = 24 * HOUR;
+export const PARTS = 8; // a check reads one part of a copy; all of it in this many
+const SNAPSHOT = join(dirname(fileURLToPath(import.meta.url)), "snapshot-sqlite.mjs");
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no I, O, 0 or 1
+
+/** 160 random bits, written to be copied by hand. */
+export const newKey = () => [...randomBytes(32)].map((b) => ALPHABET[b & 31]).join("").match(/.{4}/g).join("-");
+export function cleanKey(text) {
+  const key = String(text).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (key.length !== 32 || [...key].some((c) => !ALPHABET.includes(c))) throw new Error("A recovery key is 8 groups of 4 letters and digits.");
+  return key.match(/.{4}/g).join("-");
+}
+const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
+export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
+
+export class Backup {
+  /** dirs: { apps, own, staging, cache, restore }; own: this box's files, backed up as the app `_box`. */
+  constructor({ dirs, restic = "restic", settings, state, log = () => {} }) {
+    Object.assign(this, { dirs, program: restic, settings, state, log });
+    for (const d of ["staging", "cache", "restore"]) mkdirSync(dirs[d], { recursive: true });
+  }
+  apps() {
+    if (!existsSync(this.dirs.apps)) return [];
+    return readdirSync(this.dirs.apps, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
+  }
+  chosen() { return this.apps().filter((a) => !this.settings.value.skipApps.includes(a)); }
+  #env(place) {
+    return {
+      RESTIC_REPOSITORY: place.kind === "disk" ? place.path : `rest:${place.url.replace(/\/*$/, "/")}`,
+      RESTIC_PASSWORD: this.settings.value.recoveryKey, RESTIC_CACHE_DIR: this.dirs.cache,
+      ...(place.kind === "disk" ? {} : { RESTIC_REST_USERNAME: place.user, RESTIC_REST_PASSWORD: place.password }),
+    };
+  }
+  async restic(place, args, options = {}) {
+    const r = await run(this.program, args, { env: this.#env(place), ...options });
+    if (r.code === 0 || options.accept?.includes(r.code)) return r;
+    const said = r.err.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 400);
+    if (/507|over.?quota|Insufficient Storage/i.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
+    if (EXIT[r.code] === "gone") throw new BackupError("gone", `There is no backup at ${place.name}.`);
+    if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another recovery key.`);
+    if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use.`);
+    throw new BackupError("failed", said || `restic ended with ${r.code}`);
+  }
+  /** Asks whether a place answers, before restic does: restic keeps trying a silent one for a quarter of an hour. */
+  async #reach(place) {
+    if (place.kind === "disk") { if (!existsSync(dirname(place.path))) throw new BackupError("unreachable", `${place.name} is not connected.`); return; }
+    let status;
+    try {
+      status = (await fetch(`${place.url.replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.timeout(15_000),
+        headers: { authorization: `Basic ${Buffer.from(`${place.user}:${place.password}`).toString("base64")}` } })).status;
+    } catch { throw new BackupError("unreachable", `${place.name} cannot be reached.`); }
+    if (status === 401 || status === 403) throw new BackupError("refused", `${place.name} no longer accepts your invitation. Ask for a new one.`);
+    if (status >= 500) throw new BackupError("unreachable", `${place.name} cannot be reached.`);
+  }
+  #note(place, edit) { this.state.change((s) => { edit(s.places[place.id] ??= {}); }); }
+
+  /** Makes the copy's repository, once. One that was there and is gone is an error, never made anew quietly. */
+  async #open(place) {
+    await this.#reach(place);
+    try { await this.restic(place, ["cat", "config"]); } catch (e) {
+      if (e.kind !== "gone") throw e;
+      if (this.state.value.places[place.id]?.made) throw new BackupError("gone", `Your backup at ${place.name} is gone. Someone deleted it, or its disk failed.`);
+      await this.restic(place, ["init"]);
+    }
+    this.#note(place, (p) => { p.made = true; });
+  }
+
+  /** Copies the app's SQLite databases whole, and says what cannot be backed up as it is. */
+  async #prepare(app) {
+    const source = realpathSync(join(this.dirs.apps, app)), staged = join(realpathSync(this.dirs.staging), app);
+    rmSync(staged, { recursive: true, force: true });
+    const found = findDatabases(source), exclude = [], problems = [];
+    for (const path of found.sqlite) {
+      const to = join(staged, path); mkdirSync(dirname(to), { recursive: true });
+      const r = await run(process.execPath, ["--no-warnings", SNAPSHOT, join(source, path), to]);
+      if (r.code !== 0) { problems.push(`The database ${path} could not be copied safely.`); rmSync(to, { force: true }); continue; }
+      for (const end of ["", "-wal", "-shm", "-journal"]) exclude.push(join(source, path) + end);
+    }
+    for (const { path, kind } of found.servers) {
+      exclude.push(join(source, path));
+      if (Date.now() - found.newestDump > 2 * DAY) problems.push(`The ${kind} database in ${path || app} is not backed up: ${app} needs a daily dump beside it.`);
+    }
+    if (found.unreadable.length) problems.push(`${found.unreadable.length} folders could not be read, such as ${found.unreadable[0]}.`);
+    return { source, staged: existsSync(staged) ? staged : null, exclude, problems };
+  }
+  /** Backs every chosen app up to every place. One place failing does not stop another. */
+  async backUp() {
+    const s = this.settings.value;
+    if (!s.keyConfirmed) throw new Error("Write down the recovery key first.");
+    const jobs = [];
+    for (const app of this.chosen()) jobs.push({ app, ...(await this.#prepare(app)) });
+    if (this.dirs.own.some(existsSync)) jobs.push({ app: "_box", sources: this.dirs.own.filter(existsSync).map((d) => realpathSync(d)), exclude: [], problems: [] });
+    this.state.change((st) => { st.problems = Object.fromEntries(jobs.filter((j) => j.problems.length).map((j) => [j.app, j.problems])); st.tried = Date.now(); });
+    for (const place of s.places) {
+      try {
+        await this.#open(place);
+        for (const job of jobs) {
+          const from = job.sources ?? [job.source, ...(job.staged ? [job.staged] : [])];
+          const exclude = job.exclude.map((x) => x.replace(/[\\*?[\]]/g, "\\$&").replace(/\$/g, "$$$$")).join("\n");
+          // 3: some files could not be read; the rest is saved.
+          const list = join(this.dirs.cache, "exclude"); writeFileSync(list, exclude);
+          const r = await this.restic(place, ["backup", "--quiet", "--host", "box", "--tag", `app=${job.app}`, "--exclude-file", list, ...from], { accept: [3] });
+          if (r.code === 3) this.state.change((st) => { const list = (st.problems[job.app] ??= []); const text = "Some files could not be read and are not in the backup."; if (!list.includes(text)) list.push(text); });
+        }
+        this.#note(place, (p) => { p.saved = Date.now(); delete p.error; });
+      } catch (e) {
+        this.log(`backup to ${place.name}: ${e.message}`);
+        this.#note(place, (p) => { p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
+      }
+    }
+    rmSync(this.dirs.staging, { recursive: true, force: true }); mkdirSync(this.dirs.staging, { recursive: true });
+  }
+  /** Reads the next part of a copy back from its keeper and verifies it. */
+  async check(place) {
+    const part = (this.state.value.places[place.id]?.part ?? 0) % PARTS + 1;
+    try {
+      await this.#reach(place);
+      await this.restic(place, ["check", "--no-cache", `--read-data-subset=${part}/${PARTS}`]);
+      this.#note(place, (p) => { p.checked = Date.now(); p.checkTried = p.checked; p.part = part; delete p.damage; });
+    } catch (e) {
+      // Out of reach is not damage: a place that went away during the check is asked again later.
+      if (e.kind === "failed") await this.#reach(place).catch((x) => { e = x; });
+      const damaged = e.kind === "gone" || e.kind === "failed";
+      this.log(`check of ${place.name}: ${e.message}`);
+      this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now() }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
+    }
+  }
+  async snapshots(place) {
+    await this.#reach(place);
+    const list = JSON.parse((await this.restic(place, ["snapshots", "--json"])).out) ?? [];
+    return list.map((x) => ({ id: x.id, time: x.time, app: (x.tags ?? []).find((t) => t.startsWith("app="))?.slice(4), paths: x.paths })).filter((x) => x.app).sort((a, b) => b.time.localeCompare(a.time));
+  }
+  /** Restores one app into a new folder under `restore`, databases in their places. Never over a live app. */
+  async restore(place, id) {
+    const snapshot = (await this.snapshots(place)).find((x) => x.id === id);
+    if (!snapshot) throw new Error("That backup is not there any more.");
+    const name = `${snapshot.app}-${snapshot.time.slice(0, 19).replace(/[:T]/g, "-")}-${randomBytes(2).toString("hex")}`;
+    const to = join(this.dirs.restore, name);
+    const several = snapshot.app === "_box";
+    for (const path of snapshot.paths.sort((a, b) => a.includes("/staging/") - b.includes("/staging/"))) {
+      await this.restic(place, ["restore", `${id}:${path}`, "--target", several ? join(to, path.split("/").pop()) : to]);
+    }
+    return { name, path: to };
+  }
+  /** Restores a few files and reads them, as practice. restic verifies every byte as it does. */
+  async practise(place) {
+    const latest = new Map();
+    for (const x of await this.snapshots(place)) if (!latest.has(x.app)) latest.set(x.app, x);
+    let files = 0;
+    for (const { id } of latest.values()) {
+      const small = [];
+      await this.restic(place, ["ls", "--json", id], { onLine: (l) => { try { const n = JSON.parse(l); if (n.type === "file" && n.size < 20e6) { small.push(n); if (small.length > 5000) small.splice(Math.floor(Math.random() * small.length), 1); } } catch {} } });
+      for (const f of small.sort(() => Math.random() - 0.5).slice(0, 3)) { let n = 0; await this.restic(place, ["dump", id, f.path], { onLine: () => { n++; } }); files++; }
+    }
+    this.#note(place, (p) => { p.practised = Date.now(); p.practisedFiles = files; });
+    return files;
+  }
+  /** Drops old backups: keeps 7 daily, 4 weekly, 12 monthly. The keeper must allow it for a day first. */
+  async tidy(place) {
+    await this.#reach(place);
+    await this.restic(place, ["forget", "--prune", "--group-by", "tags", "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12"]);
+    this.#note(place, (p) => { p.tidied = Date.now(); });
+  }
+  /** What is due now, most urgent first: { what, place? } or null. `heavy`: whether heavy work may run. */
+  due(now = Date.now(), heavy = true) {
+    const s = this.settings.value, st = this.state.value;
+    if (!s.keyConfirmed || !s.places.length) return null;
+    const at = new Date(now); at.setHours(s.backupHour, 0, 0, 0);
+    const slot = at.getTime() > now ? at.getTime() - DAY : at.getTime();
+    const failed = s.places.some((p) => (st.places[p.id]?.saved ?? 0) < slot);
+    if ((st.tried ?? 0) < slot || (failed && now - st.tried > HOUR)) return { what: "backup" };
+    for (const place of s.places) {
+      const p = st.places[place.id]; if (!p?.saved || now - (p.checkTried ?? 0) < 6 * HOUR) continue;
+      const age = now - (p.checked ?? 0);
+      // A week, or two when heavy work is not allowed: a check is never put off for good.
+      if (age > 7 * DAY && (heavy || age > 14 * DAY)) return { what: "check", place };
+      if (heavy && now - (p.practised ?? 0) > 30 * DAY) return { what: "practise", place };
+    }
+    return null;
+  }
+  /** How safe the data is: { level: "none" | "started" | "one" | "safe" | "trouble", good, reasons }. */
+  safety(now = Date.now()) {
+    const s = this.settings.value, st = this.state.value, reasons = [];
+    if (!s.keyConfirmed || !s.places.length) return { level: "none", good: 0, reasons };
+    let good = 0;
+    for (const place of s.places) {
+      const p = st.places[place.id] ?? {};
+      if (p.damage) reasons.push(`The copy at ${place.name} is damaged: ${p.damage.message}`);
+      else if (p.error && p.error.at > (p.saved ?? 0)) reasons.push(p.error.message);
+      if (p.saved && !p.damage && now - p.saved > 2 * DAY) reasons.push(`${place.name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.`);
+      if (p.saved && !p.damage && p.error?.kind !== "gone" && now - p.saved <= 2 * DAY && p.checked && now - p.checked < 21 * DAY && place.kind !== "disk") good++;
+    }
+    for (const [app, list] of Object.entries(st.problems ?? {})) for (const x of list) reasons.push(`${app}: ${x}`);
+    const level = reasons.length ? "trouble" : good >= 2 ? "safe" : good === 1 ? "one" : "started";
+    return { level, good, reasons };
+  }
+}

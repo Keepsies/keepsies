@@ -2,7 +2,7 @@
 // its size limit is per process, so this is what makes the limit theirs.
 // Append-only: a stolen login can add, never delete.
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chownSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { join } from "node:path";
@@ -28,10 +28,14 @@ function folderBytes(dir) {
 export class Keep {
   constructor({ dir, settings, program = "rest-server", as = {}, log = () => {} }) { Object.assign(this, { dir, settings, program, as, log, servers: new Map(), used: new Map() }); }
   #folder(id) { return join(this.dir, id); }
-  async start() { for (const person of this.settings.value.people) await this.#serve(person); }
+  async start() {
+    mkdirSync(this.dir, { recursive: true }); if (this.as.uid) chownSync(this.dir, this.as.uid, this.as.gid);
+    for (const person of this.settings.value.people) await this.#serve(person);
+  }
   async #serve(person) {
     await this.servers.get(person.id)?.kept.stop();
     const folder = this.#folder(person.id); mkdirSync(folder, { recursive: true });
+    if (this.as.uid) chownSync(folder, this.as.uid, this.as.gid);
     // rest-server takes {SHA}; the password is 256 random bits, so a fast hash gives nothing away.
     writeFile(join(folder, ".htpasswd"), `${person.id}:{SHA}${createHash("sha1").update(person.password).digest("base64")}\n`, 0o644);
     const port = await freePort(), tidying = person.tidyUntil > Date.now();

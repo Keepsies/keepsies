@@ -4,6 +4,6 @@ export const SETTINGS = {
   backupHour: 2, skipApps: [], places: [], people: [],
   power: { windows: [], always: false, flip: null, switchToken: null },
   mining: { on: false, address: "", threads: 1, gpu: false },
-  hosting: { on: false, price: 1000 },
+  hosting: { state: "off", price: 1000, url: "" }, nodeToken: null,
 };
 export const STATE = { places: {}, problems: {}, tried: 0 };

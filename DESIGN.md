@@ -1,6 +1,7 @@
-# Lattice Homelab: product design
+# Product design
 
-Draft, 2026-12-26. Only the node and its dashboard (step 0) exist.
+2026-12-26. Its own product, under its own name (not chosen yet): it uses Lattice,
+and is not named after it. Steps 0 to 3 are written; the README says what is tested.
 
 ## The product
 
@@ -97,8 +98,8 @@ Mining, backup checks and clean-up obey it. New backups do not wait: they are
 small, and a late backup is a lost one.
 
 - **Processor:** the miner gets the lowest CPU share, so other apps go first.
-- **GPU:** one kernel at a time, so it pauses while another app uses the card,
-  such as Jellyfin converting video or a local AI model.
+- **GPU:** it does not make way for other apps by itself. From inside a container
+  it cannot reliably see who else uses the card, so the hours or the switch decide.
 - **Miner:** the Rust `lattice-miner`, which stops cleanly within seconds.
 - NVIDIA first. The CUDA parts are gigabytes, so it is a second image.
 
@@ -127,16 +128,34 @@ by day.
 | 3 | Hearth selling from the dashboard. | A buyer's chain runs on a home box. |
 | 4 | Storage leases on Hearth. | Its own design is agreed first. |
 
+## In place of iCloud
+
+Yes for photos, files, calendars, contacts and passwords, with Immich,
+Nextcloud and Vaultwarden: apps people already trust, which we back up and do not
+rewrite. No for a phone's own backup over the air, Find My, Messages and Health:
+Apple lets only iCloud do those. So it says "in place of most of iCloud", never
+"an iCloud replacement".
+
+What decides it for a household is not features but whether the photos survive,
+which is what the backup is for.
+
 ## Not doing
 
 - An app store, or managing people's other containers: Portainer and others do.
 - Asking for the Docker socket, which is root on the machine.
 - Our own electricity price feeds.
 
+## Found out while building
+
+- `rest-server` limits space per process, so each friend has their own.
+- Old copies are deleted only on a day the keeper allows. A stolen login alone
+  cannot.
+- restic keeps trying a silent host for many minutes, so the box asks first
+  whether it answers.
+- The node's miner stops only at the end of a batch, so batches are kept to seconds.
+
 ## To find out
 
-- Whether `rest-server` can limit space per person in one process, or needs one
-  each.
-- How append-only copies are pruned without letting a stolen login do it.
 - How two boxes reach each other with neither a VPN nor a tunnel. The node's
   overlay connects homes behind routers, but carries only its own messages.
+- How a phone fares with the three apps over weeks.

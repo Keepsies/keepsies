@@ -1,23 +1,23 @@
-# A Lattice node with its dashboard. See https://github.com/0xLattice/lattice-homelab
-name: lattice
-
+name: box
 services:
-  lattice:
-    image: ghcr.io/0xlattice/lattice-homelab:latest
-    container_name: lattice
+  box:
+    build: .
+    image: ${IMAGE:-box}
     restart: unless-stopped
-    stop_grace_period: 90s
+    stop_grace_period: 2m
+    environment:
+      TZ: ${TZ:?Copy .env.example to .env and set TZ}
+      DISK: ${BACKUP_DISK:+/disk}
     ports:
-      - "8088:8088" # dashboard: keep it on your network
-      - "4001:4001" # other nodes
-      - "4002:4002" # browsers, as peers
+      - "8088:8088" # the page: keep it on your own network
+      - "8089:8089" # friends' boxes, for their backups
+      - "4001:4001" # the Lattice network
+      - "4002:4002"
       - "4002:4002/udp"
     volumes:
-      - lattice:/home/lattice/.lattice
-    logging:
-      options:
-        max-size: 10m
-        max-file: "3"
-
+      - ${DATA:?Set DATA in .env}:/data
+      - ${APPS:?Set APPS in .env}:/apps:ro
+      - ${BACKUP_DISK:-no-disk}:/disk
+    logging: { options: { max-size: 10m, max-file: "3" } }
 volumes:
-  lattice:
+  no-disk:

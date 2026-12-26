@@ -1,0 +1,12 @@
+# Passwords: Vaultwarden, used with the Bitwarden apps.
+name: passwords
+services:
+  vaultwarden:
+    image: vaultwarden/server:1.38.0
+    restart: unless-stopped
+    ports: ["127.0.0.1:8082:80"]
+    environment:
+      DOMAIN: https://${HOST:?Set HOST in .env}:8443
+      # Make your account, then set this to false.
+      SIGNUPS_ALLOWED: ${SIGNUPS_ALLOWED:-true}
+    volumes: ["${APPS:?Set APPS in .env}/passwords:/data"]

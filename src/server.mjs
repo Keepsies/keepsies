@@ -1,0 +1,55 @@
+// The page, its API, and the node's own dashboard behind the same sign-in.
+import { existsSync, readFileSync } from "node:fs";
+import http from "node:http";
+import { dirname, extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { NAME } from "./product.mjs";
+import { NODE_PORT } from "./node.mjs";
+import { proxy } from "./keep.mjs";
+import { same } from "./box.mjs";
+
+const UI = join(dirname(fileURLToPath(import.meta.url)), "ui");
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
+const SAFE = { "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-store" };
+
+async function body(req) {
+  if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) throw Object.assign(new Error("send JSON"), { status: 415 });
+  let text = ""; for await (const d of req) { text += d; if (text.length > 65536) throw Object.assign(new Error("too long"), { status: 413 }); }
+  const value = JSON.parse(text || "{}"); if (!value || typeof value !== "object") throw new Error("send an object"); return value;
+}
+export function serve(box, { dashboard = "/usr/share/lattice-dashboard" } = {}) {
+  const send = (res, status, value, headers = {}) => res.writeHead(status, { ...SAFE, "content-type": "application/json", ...headers }).end(JSON.stringify(value ?? {}));
+  const file = (res, root, path) => {
+    const name = normalize(path === "" ? "index.html" : path), full = join(root, name);
+    if (name.startsWith("..") || !TYPES[extname(name)] || !existsSync(full)) return send(res, 404, { error: "not here" });
+    res.writeHead(200, { ...SAFE, "content-type": TYPES[extname(name)] }).end(readFileSync(full, "utf8").replaceAll("{{NAME}}", NAME));
+  };
+  return http.createServer(async (req, res) => {
+    try {
+      const path = decodeURIComponent(new URL(req.url, "http://x").pathname), own = !req.headers.origin || URL.parse(req.headers.origin)?.host === req.headers.host;
+      if (path === "/api/power/switch" && req.method === "POST") {
+        if (!same(req.headers.authorization ?? "", `Bearer ${box.settings.value.power.switchToken}`)) return send(res, 401, { error: "give the switch's token" });
+        return send(res, 200, box.flip((await body(req)).on));
+      }
+      const session = /(?:^|;\s*)box=([\w-]+)/.exec(req.headers.cookie ?? "")?.[1], signedIn = box.signedIn(session);
+      if (path.startsWith("/api/")) {
+        if (req.method !== "POST") return send(res, 405, { error: "POST" });
+        if (!own) return send(res, 403, { error: "another site's page asked" });
+        const name = path.slice(5), open = Object.hasOwn(box.open, name) && box.open[name], call = open || (Object.hasOwn(box.api, name) && box.api[name]);
+        if (!call) return send(res, 404, { error: "no such call" });
+        if (!open && !signedIn) return send(res, 401, { error: "sign in" });
+        const { session: made, ...answer } = (await call(await body(req))) ?? {};
+        return send(res, 200, answer, made ? { "set-cookie": `box=${made}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000` } : {});
+      }
+      if (path.startsWith("/node/")) {
+        if (!signedIn || !own) return send(res, 401, { error: "sign in" });
+        // The node refuses a browser page it does not list; this one is served from here.
+        const { origin, cookie, ...headers } = req.headers;
+        return proxy(req, res, NODE_PORT, req.url.slice(5), headers);
+      }
+      if (path === "/lattice/nodes.json") return send(res, 200, [{ name: box.settings.value.boxName, url: "/node", tokenHint: "The token is on the Node page." }]);
+      if (path.startsWith("/lattice/")) return file(res, dashboard, path.slice(9));
+      return file(res, UI, path.slice(1));
+    } catch (e) { if (!res.headersSent) send(res, e.status ?? 400, { error: e.message }); else res.destroy(); }
+  });
+}

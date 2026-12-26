@@ -44,7 +44,7 @@ export class Backup {
     const r = await run(this.program, args, { env: this.#env(place), ...options });
     if (r.code === 0 || options.accept?.includes(r.code)) return r;
     const said = r.err.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 400);
-    if (/507|over.?quota|Insufficient Storage/i.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
+    if (/HTTP response \(507\)/.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
     if (EXIT[r.code] === "gone") throw new BackupError("gone", `There is no backup at ${place.name}.`);
     if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another recovery key.`);
     if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use.`);
@@ -145,10 +145,9 @@ export class Backup {
     if (!snapshot) throw new Error("That backup is not there any more.");
     const name = `${snapshot.app}-${snapshot.time.slice(0, 19).replace(/[:T]/g, "-")}-${randomBytes(2).toString("hex")}`;
     const to = join(this.dirs.restore, name);
-    const several = snapshot.app === "_box";
-    for (const path of snapshot.paths.sort((a, b) => a.includes("/staging/") - b.includes("/staging/"))) {
-      await this.restic(place, ["restore", `${id}:${path}`, "--target", several ? join(to, path.split("/").pop()) : to]);
-    }
+    if (snapshot.app === "_box") await this.restic(place, ["restore", id, "--target", to]);
+    // The app's folder first, then the copies of its databases, into their places.
+    else for (const path of snapshot.paths.sort((a, b) => a.includes("/staging/") - b.includes("/staging/"))) await this.restic(place, ["restore", `${id}:${path}`, "--target", to]);
     return { name, path: to };
   }
   /** Restores a few files and reads them, as practice. restic verifies every byte as it does. */

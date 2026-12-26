@@ -1,5 +1,6 @@
 // Runs programs: once, or kept running.
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 
 /** RUN_AS=uid:gid: whom the programs run as when this one is root. */
 export function runAs(env = process.env) {
@@ -27,6 +28,7 @@ export function run(program, args, { env = {}, cwd, input, as = {}, onLine, sign
 /**
  * A program kept running while wanted. `after(code)` says what an exit means:
  * "again" (at once), "retry" (after a wait that grows) or "stay" (leave it).
+ * It leads a process group, ended with it, so what it started does not outlive it.
  */
 export class Kept {
   constructor(name, { command, after = () => "retry", log = () => {}, grace = 60_000 }) {
@@ -39,12 +41,13 @@ export class Kept {
     this.timer = null;
     const { program, args = [], ...options } = this.command();
     const began = Date.now();
-    const child = this.child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], ...options, env: { ...process.env, ...options.env } });
-    child.stdout.setEncoding("utf8").on("data", (d) => this.#note(d));
-    child.stderr.setEncoding("utf8").on("data", (d) => this.#note(d));
+    const child = this.child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], detached: true, ...options, env: { ...process.env, ...options.env } });
+    // Whole lines only: output arrives in pieces of any size.
+    for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on("line", (line) => this.#note(line));
     let ended = false;
     const end = (code) => {
       if (ended) return; ended = true;
+      this.#signal(child, "SIGKILL", true);
       this.child = null; this.lastExit = code; this.ended?.();
       if (!this.wanted) return;
       const next = this.after(code);
@@ -54,15 +57,16 @@ export class Kept {
       if (next !== "again") this.wait = Math.min(this.wait * 2, 60_000);
     };
     child.on("error", (e) => { this.#note(e.message); end(127); });
-    child.on("close", (code) => end(code ?? 128));
+    child.on("exit", (code) => end(code ?? 128));
   }
+  #signal(child, signal, all) { if (child.pid) try { process.kill(all ? -child.pid : child.pid, signal); } catch {} }
   async stop() {
     this.wanted = false; clearTimeout(this.timer); this.timer = null;
     const child = this.child;
     if (!child) return;
     const gone = new Promise((r) => { this.ended = r; });
-    child.kill("SIGTERM");
-    const kill = setTimeout(() => child.kill("SIGKILL"), this.grace);
+    this.#signal(child, "SIGTERM", false);
+    const kill = setTimeout(() => this.#signal(child, "SIGKILL", true), this.grace);
     await gone; clearTimeout(kill);
   }
 }

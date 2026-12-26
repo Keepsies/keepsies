@@ -1,0 +1,30 @@
+# Files, calendars and contacts: Nextcloud.
+name: files
+x-db: &db { POSTGRES_DB: nextcloud, POSTGRES_USER: nextcloud, POSTGRES_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}" }
+x-app: &app
+  image: nextcloud:35-apache
+  restart: unless-stopped
+  depends_on: [db, redis]
+  volumes: ["${APPS:?Set APPS in .env}/files/html:/var/www/html"]
+services:
+  app:
+    <<: *app
+    ports: ["127.0.0.1:8081:80"]
+    environment: { <<: *db, POSTGRES_HOST: db, REDIS_HOST: redis, NEXTCLOUD_TRUSTED_DOMAINS: "${HOST:?Set HOST in .env}", OVERWRITEPROTOCOL: https, TRUSTED_PROXIES: 172.16.0.0/12 }
+  cron:
+    <<: *app
+    entrypoint: /cron.sh
+  redis: { image: "redis:8-alpine", restart: unless-stopped }
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: *db
+    volumes: ["${APPS}/files/db:/var/lib/postgresql/data"]
+  # A live database cannot be copied as files. The box backs this dump up instead.
+  dump:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    depends_on: [db]
+    environment: { PGPASSWORD: "${DB_PASSWORD}" }
+    volumes: ["${APPS}/files/dump:/dump"]
+    entrypoint: ["sh", "-c", "trap exit TERM; while :; do if pg_dump -h db -U nextcloud -Fc nextcloud > /dump/new; then mv /dump/new /dump/nextcloud.dump; sleep 43200 & wait; else sleep 30 & wait; fi; done"]

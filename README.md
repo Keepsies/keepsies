@@ -1,128 +1,97 @@
-# Lattice Homelab
+# Box
 
-Run a [Lattice](https://lattice.build) node on a home server from one
-container, and control it from a web page. It works on any 64-bit Intel, AMD or ARM machine with Docker, a
-Raspberry Pi 4 or 5 with a 64-bit system included.
+*A working name.* One box at home that:
+
+- **backs up your apps to friends' homes**, encrypted, and keeps theirs;
+- runs a [Lattice](https://lattice.build) node;
+- if you turn them on, mines with spare power when it is cheap, and hosts other
+  people's apps for coin through [Hearth](https://hearthnet.io).
+
+With three well-known apps it does most of what iCloud does:
+[In place of iCloud](everyday/README.md).
+
+**Status:** new. Do not let it be your only backup yet.
 
 ## Install
 
+On a Linux machine with Docker, in a clone of this repository:
+
 ```bash
-mkdir lattice && cd lattice
-curl -fsSLO https://raw.githubusercontent.com/0xLattice/lattice-homelab/main/compose.yaml
-docker compose up -d
-docker logs lattice
+cp .env.example .env
 ```
 
-The log shows the dashboard's address and a token:
+Set your time zone and folders in `.env`, then:
 
-```text
-Dashboard: http://<this machine>:8088
-Token:     <64 characters>
+```bash
+docker compose up -d --build
 ```
 
-Open the address from any computer on your network and sign in with the
-token. The node finds its peers and syncs by itself.
+```bash
+docker compose logs box | grep "Setup code"
+```
 
-In Portainer, Dockge, CasaOS or another app that takes a Compose file, paste
-[`compose.yaml`](compose.yaml)
-and read the token in the container's log.
+Open port 8088 of that machine in a browser and enter the code. With an NVIDIA
+card, use `docker compose -f compose.yaml -f compose.gpu.yaml up -d --build`.
 
-## Control it
+## Back up to friends
 
-| To | Do |
+1. **Backup**: make your recovery key and **write it on paper**. It is the only way
+   back if the box is lost.
+2. A friend with their own box opens **Friends' backups**, gives you some space, and
+   sends you the invitation. Do the same for them.
+3. Paste it under **Backup**. Do this with two friends.
+
+The page says **Your backups are safe** only when two other homes each have a
+fresh copy that was read back and checked.
+
+Friends' boxes must reach your port 8089: over a VPN you share, such as
+Tailscale, or a tunnel. Put that address under **Settings**. **Never expose port
+8088.** Over plain HTTP, use a VPN: the invitation's password would otherwise be
+readable on the way. The backups are encrypted either way.
+
+| Every | It |
 |---|---|
-| See sync, peers, disk and logs | The dashboard. |
-| Host another chain, change settings | **Settings** in the dashboard. It says when a restart is needed. |
-| Restart, stop or wipe | **Restart and wipe** in the dashboard. |
-| Start a node you stopped | `docker restart lattice` |
-| Give someone read-only access | **Access** in the dashboard: make a token that can look, not change. |
-| Make a token when you lost yours | `docker exec lattice lattice tokens create <name> --role admin` |
-| Use the command line | `docker exec lattice lattice status`, or any other [`lattice` command](https://lattice.build/docs/run/operator-cli/). |
+| day | backs up each folder in `APPS`, as one app each |
+| week | reads an eighth of each copy back and verifies it |
+| month | restores a few files as practice |
 
-## Ports
+**Databases.** SQLite databases are copied safely while in use. PostgreSQL and
+MySQL ones are not copied: the app must write a dump beside them each day. The
+page says which app has none.
 
-| Port | For | Forward it on your router? |
-|---|---|---|
-| 8088 | The dashboard. | **No.** It is plain HTTP, and its token controls the node. |
-| 4001 | Other nodes. | Optional. The node works without it; with it, others can connect to you. |
-| 4002 (TCP and UDP) | Browsers, as peers. | Optional, the same. |
+**If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
+key, and add a new invitation from your friend (*New invitation*, which keeps
+your backup). **Restore…** puts each app in a new folder under `restore` in
+`DATA`, and never touches what is there.
 
-To use the dashboard away from home, reach your network through a VPN such as
-WireGuard or Tailscale, or put 8088 behind a reverse proxy with HTTPS. The
-proxy must pass the `Host` header through unchanged.
+**Old backups.** Friends' boxes refuse deletions, so a thief with your box cannot
+wipe your copies. To free space, your friend allows it for a day, then you press
+*Delete old backups*.
 
-If a port is taken, change its left-hand number in `compose.yaml`
-(`"9088:8088"`).
+## Power
 
-## Upgrade
-
-```bash
-docker compose pull && docker compose up -d
-```
-
-Each release here names the node version it runs. Read that version's
-[upgrade notes](https://lattice.build/docs/run/operations/#upgrades) first. When a version
-changes how data is stored, the node does not start on the old data and its
-log says `The node store is incompatible`. Delete the chain data and let it
-sync again; the identity, settings and tokens stay:
-
-```bash
-docker compose down
-docker compose run --rm lattice lattice wipe
-docker compose up -d
-```
-
-## Data
-
-Everything is in the `lattice` volume, laid out as in
-[Storage](https://lattice.build/docs/run/storage/#layout). Back up `identity/Nexus.key` to keep the node's
-identity; the chains can be synced again. To keep the data in a folder of
-your own, replace the volume with a path that user 1000 can write:
+Set the cheap hours, or let Home Assistant decide. In its `configuration.yaml`:
 
 ```yaml
-    volumes:
-      - /srv/lattice:/home/lattice/.lattice
+rest_command:
+  box_power:
+    url: http://BOX:8088/api/power/switch
+    method: post
+    content_type: application/json
+    headers: { authorization: "Bearer TOKEN" }
+    payload: '{"on": {{ on | tojson }}}'
 ```
 
-The image sets `state` to `recent`, so old states do not fill the disk. Block
-history is kept. Both can be changed in **Settings**
-([What a node keeps](https://lattice.build/docs/run/storage/#what-a-node-keeps)).
+Call it at least every hour, such as every 15 minutes with
+`on: "{{ states('sensor.price') | float < 0.05 }}"`. If it goes quiet, the
+timetable rules. Mining and backup checks obey it; new backups and Hearth do not.
 
-## Mine
-
-A processor finds a Nexus block rarely, and more rarely as others join, but it
-can mine a new child chain ([What a CPU can mine](https://lattice.build/docs/run/mining/#what-a-cpu-can-mine)). When the
-volume holds a [`miner.json`](https://lattice.build/docs/run/mining/#minerjson), the container starts the
-miner with the node:
-
-```bash
-docker exec lattice lattice key generate --out wallet.json   # prints the address
-docker exec -i lattice sh -c 'cat > miner.json' <<'JSON'
-{"worker": "cpu", "workers": 1,
- "recipients": {"Nexus": "<address>", "Nexus/<chain>": "<address>"}}
-JSON
-docker restart lattice
-docker exec lattice lattice logs --miner
-```
-
-Give every chain a recipient: one without burns its rewards. Back up
-`wallet.json`: it is the only key to what you mine.
+Mining uses the lowest processor priority. **On a graphics card it does not make
+way for other apps**: use the hours or the switch.
 
 ## Develop
 
-Where this is going, and why: [DESIGN.md](DESIGN.md).
+`npm test` needs Node 22, `restic` and `rest-server`. `node test/container.mjs
+<image>` needs Docker. The product's name is in `src/product.mjs`.
 
-The image is the released
-[lattice-node](https://github.com/0xLattice/lattice-node) image, the
-[lattice-dashboard](https://github.com/0xLattice/lattice-dashboard) page at a
-pinned commit, and Caddy in front of both. [`entrypoint.sh`](entrypoint.sh)
-sets the node up and supervises it.
-
-```bash
-docker build -t lattice-homelab:test .
-./test.sh lattice-homelab:test
-```
-
-Dependabot proposes each node release as a pull request. Merge it once the
-test passes, then push a version tag (`0.1.1`) to publish. A node release that
-changes the consensus rules needs a release here before it takes effect.
+Why it is built this way: [DESIGN.md](DESIGN.md).

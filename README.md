@@ -90,8 +90,8 @@ history is kept. Both can be changed in **Settings**
 
 ## Mine
 
-A processor is very unlikely to find a Nexus block, but it can mine a new
-child chain ([What a CPU can mine](https://lattice.build/docs/run/mining/#what-a-cpu-can-mine)). When the
+A processor finds a Nexus block rarely, and more rarely as others join, but it
+can mine a new child chain ([What a CPU can mine](https://lattice.build/docs/run/mining/#what-a-cpu-can-mine)). When the
 volume holds a [`miner.json`](https://lattice.build/docs/run/mining/#minerjson), the container starts the
 miner with the node:
 
@@ -109,6 +109,8 @@ Give every chain a recipient: one without burns its rewards. Back up
 `wallet.json`: it is the only key to what you mine.
 
 ## Develop
+
+Where this is going, and why: [DESIGN.md](DESIGN.md).
 
 The image is the released
 [lattice-node](https://github.com/0xLattice/lattice-node) image, the

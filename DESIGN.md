@@ -1,0 +1,142 @@
+# Lattice Homelab: product design
+
+Draft, 2026-12-26. Only the node and its dashboard (step 0) exist.
+
+## The product
+
+**Your backups live in other people's homes, and theirs live in yours.** The
+same box runs a Lattice node, hosts apps through Hearth, and mines when power
+is cheap.
+
+Backup leads because people need it already. Hosting and mining give a machine
+that is on anyway something to do, and are off until the owner turns them on.
+
+## Who it is for
+
+The [2025 selfh.st survey](https://selfh.st/survey/2025-results/) (4,081
+self-hosters; its readers, not everyone with a homelab):
+
+| Finding | What it decides |
+|---|---|
+| 34% keep their data in one place. 75% back up on site, 51% to a cloud, 25% off site. | An off-site copy without a cloud bill is the gap. |
+| Reasons: hobby 95%, privacy 86%, cost 64%. | A host must never be able to read what it keeps. |
+| 96% use containers, 92% of those Docker. Half use no management UI. | Ship one Compose file. |
+| 63% run home automation; Home Assistant is the favourite app. | Take power prices and solar from it; build no price feeds. |
+| 71% use a VPN, 67% a reverse proxy, 18% forward ports. | Never need a forwarded port. |
+| 50% use a low-powered device such as a Pi. | Everything but GPU mining must run on ARM. |
+| Favourites: Home Assistant, Jellyfin, Immich, Plex, Vaultwarden. | Back up photos, passwords and settings first. Films can be had again. |
+
+## Backup
+
+Use [restic](https://restic.net), which encrypts before anything leaves the
+machine, stores only what changed, and is known to this audience. We write no
+backup format and no cryptography.
+
+- **Back up your apps.** Their folders are mounted read-only. A database is
+  dumped before its files are copied; copying a live one can give a backup that
+  does not restore.
+- **Keep other people's.** restic's own `rest-server`, one login and one space
+  limit per person, append-only: a stolen login cannot delete old backups.
+- **Two other homes at least.** One host can vanish. The dashboard shows a
+  backup as safe only with two copies elsewhere.
+- **Check, do not trust.** Each week the owner's box reads back part of every
+  copy (`restic check --read-data-subset`), so all of it is read over time. A
+  host that lost data is found, and the copy made again elsewhere.
+- **Practise restoring.** Each month it restores a few files and compares them.
+- **The recovery key is on paper.** Without it nobody can restore, us included.
+  Setup does not finish until the owner has typed part of it back.
+
+Any other app that speaks restic, such as Backrest, can use the same space.
+
+### Why not store backups in the node
+
+Pinning files on Lattice nodes looks like the natural way. It is not safe for
+this today:
+
+- Pins are in the node's chain storage, so **a wipe deletes them**, and some
+  upgrades require a wipe.
+- lattice-sponsor sells a pin once: no term, no renewal, no promise, and a
+  1 GiB limit by default.
+- At Hearth's default 10,240 bytes a coin, 100 GB costs about 10 million coin.
+- Anyone who learns a CID can fetch it. Encrypted, but still public.
+
+Lattice should hold what is small and must be agreed on: who keeps what for
+whom, until when, for what price.
+
+### Friends first, then strangers
+
+1. **Friends.** Two people swap invitations: "I keep 200 GB of yours, you keep
+   200 GB of mine." No coin. Needs a way for the boxes to reach each other: at
+   first the VPN or tunnel people have.
+2. **Strangers, through Hearth.** Hearth's leases are for chains only, and a
+   market's policy cannot change after its genesis, so storage leases need
+   their own design: a size, a term, a price, and what a buyer can do when a
+   weekly check fails. Not started until friends works.
+
+## Hearth
+
+The box runs `hearth sell` against its own node, turned on in the dashboard:
+pick a price and how much to give, see what is leased and earned.
+
+- Hearth's node, sponsor and tunnel downloads are x86-64 only on Linux. ARM
+  boxes cannot sell until lattice-sponsor has an ARM build.
+- Hosting is a promise to a buyer, so it runs all day. The power schedule never
+  stops it. Hearth also mines every chain it hosts all the time, so its
+  processor use is a cost to show before turning it on.
+
+## Mining when power is cheap
+
+One question decides everything that can wait: **may heavy work run now?**
+
+- **A timetable** in local time: "every day 20:00 to 06:00". Covers
+  time-of-use and free-nights tariffs.
+- **A switch** other software can set. Home Assistant turns it on for a low
+  price or spare solar. If it goes quiet for an hour, the timetable rules.
+
+Mining, backup checks and clean-up obey it. New backups do not wait: they are
+small, and a late backup is a lost one.
+
+- **Processor:** the miner gets the lowest CPU share, so other apps go first.
+- **GPU:** one kernel at a time, so it pauses while another app uses the card,
+  such as Jellyfin converting video or a local AI model.
+- **Miner:** the Rust `lattice-miner`, which stops cleanly within seconds.
+- NVIDIA first. The CUDA parts are gigabytes, so it is a second image.
+
+### What mining gives today
+
+Measured from mainnet at block 7,417. The network averaged about **2.9 GH/s**
+over the last 100 blocks, which came every 3.6 hours against a target of one.
+
+| Hardware | Speed | A Nexus block (1,048,576 NEX), on average |
+|---|---|---|
+| Apple M-series GPU | 834 MH/s (lattice-miner's own figure) | every 13 hours of mining |
+| 8 processor threads | about 80 MH/s (10 each, same source) | every 5.5 days of mining |
+
+These fall as soon as others join: ten such GPUs would be nearly three times
+today's network. So the dashboard shows blocks found and power used, **never a
+profit**. A free-nights plan may still charge delivery, and usually costs more
+by day.
+
+## Order of work
+
+| Step | Holds | Done when |
+|---|---|---|
+| 0 | Node and dashboard in one container. | The container test passes in CI. |
+| 1 | Back up your apps, and keep a friend's. | A box is destroyed and its apps come back from a friend's. |
+| 2 | Timetable, switch, and mining. | It mines only inside the hours, and gives way to other apps. |
+| 3 | Hearth selling from the dashboard. | A buyer's chain runs on a home box. |
+| 4 | Storage leases on Hearth. | Its own design is agreed first. |
+
+## Not doing
+
+- An app store, or managing people's other containers: Portainer and others do.
+- Asking for the Docker socket, which is root on the machine.
+- Our own electricity price feeds.
+
+## To find out
+
+- Whether `rest-server` can limit space per person in one process, or needs one
+  each.
+- How append-only copies are pruned without letting a stolen login do it.
+- How two boxes reach each other with neither a VPN nor a tunnel. The node's
+  overlay connects homes behind routers, but carries only its own messages.

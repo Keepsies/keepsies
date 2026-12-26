@@ -11,7 +11,7 @@ const PUBLIC_READ = 8082;
 export class Node {
   constructor({ root, home, settings, as = {}, log = () => {}, programs = {} }) {
     Object.assign(this, { root, home, settings, as, log });
-    this.programs = { lattice: "lattice", hearth: "hearth", miner: process.env.BOX_MINER ?? "lattice", gpuWorker: "/usr/local/bin/lattice-miner-gpu", ...programs };
+    this.programs = { lattice: "lattice", hearth: "hearth", miner: process.env.BOX_MINER ?? "lattice", gpuWorker: process.env.BOX_GPU_WORKER ?? "/usr/local/bin/lattice-miner-gpu", ...programs };
     const command = (program, args, env = {}) => ({ program, args, cwd: root, env: { HOME: home, ...env }, ...as });
     // 75: asked to restart. 0: stopped by its operator. 78: its settings are wrong, and stay so.
     this.node = new Kept("node", { log, grace: 90_000, after: (code) => ({ 75: "again", 0: "stay", 78: "stay" })[code] ?? "retry", command: () => { this.#configure(); return command(this.programs.lattice, ["up", "--root", root]); } });
@@ -84,8 +84,8 @@ export class Node {
   async mine(allowed, chains) {
     const { on, address, threads, gpu } = this.settings.value.mining;
     if (!on || !allowed || !address || !this.node.running || !chains[0]?.synced) { if (this.miner.wanted) await this.miner.stop(); return; }
-    // The miner stops at the end of a batch: at about 10 MH/s a thread, this is some seconds.
-    const next = { worker: gpu ? this.programs.gpuWorker : "cpu", workers: gpu ? 1 : threads, batchSize: 50_000_000, recipients: Object.fromEntries(chains.map((c) => [c.path, address])) };
+    // The miner stops at the end of a batch. This is some seconds, at about 10 MH/s a thread or 1 GH/s a card.
+    const next = { worker: gpu ? this.programs.gpuWorker : "cpu", workers: gpu ? 1 : threads, batchSize: gpu ? 2_000_000_000 : 50_000_000, recipients: Object.fromEntries(chains.map((c) => [c.path, address])) };
     const file = join(this.root, "miner.json"), old = readJSON(file, {});
     if (["worker", "workers", "batchSize", "recipients"].some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]))) {
       const changed = old.worker !== next.worker || old.workers !== next.workers;

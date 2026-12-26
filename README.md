@@ -11,7 +11,7 @@ box at home that:
 With three well-known apps it does most of what iCloud does:
 [In place of iCloud](everyday/README.md).
 
-**Status:** new. Do not let it be your only backup yet.
+**Status:** new, and tested only by its makers. Do not let it be your only backup yet.
 
 ## Install
 
@@ -24,7 +24,7 @@ cp .env.example .env
 Set your time zone and folders in `.env`, then:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 ```bash
@@ -32,7 +32,8 @@ docker compose logs keepsies | grep "Setup code"
 ```
 
 Open port 8088 of that machine in a browser and enter the code. With an NVIDIA
-card, use `docker compose -f compose.yaml -f compose.gpu.yaml up -d --build`.
+card, use `docker compose -f compose.yaml -f compose.gpu.yaml up -d`
+(experimental: it has not run on a real card yet).
 
 ## Back up to friends
 
@@ -101,6 +102,8 @@ Mining uses the lowest processor priority. **On a graphics card it does not make
 way for other apps**: use the hours or the switch.
 
 ## Develop
+
+To run your own build: `docker build -t mine .`, then `IMAGE=mine` in `.env`.
 
 `npm test` needs Node 22, `restic` and `rest-server`. `node test/container.mjs
 <image>` needs Docker.

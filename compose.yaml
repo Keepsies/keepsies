@@ -1,8 +1,7 @@
 name: keepsies
 services:
   keepsies:
-    build: .
-    image: ${IMAGE:-keepsies}
+    image: ${IMAGE:-ghcr.io/keepsies/keepsies:latest}
     restart: unless-stopped
     stop_grace_period: 2m
     environment:

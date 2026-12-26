@@ -25,14 +25,40 @@ jobs:
           for d in . everyday/files everyday/passwords; do
             (cd "$d" && TZ=UTC APPS=/a DATA=/d HOST=h DB_PASSWORD=p docker compose config -q)
           done
+  # The same image with the NVIDIA miner. There is no card here: all but mining is tested.
+  gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: docker build --target gpu -t keepsies:gpu .
+      - run: node test/container.mjs keepsies:gpu
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env: { REST_SERVER: 0.15.0, GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: brew install restic
+      - run: |
+          mkdir "$RUNNER_TEMP/rs" && cd "$RUNNER_TEMP/rs"
+          gh release download "v$REST_SERVER" -R restic/rest-server -p '*darwin_arm64*' -p SHA256SUMS
+          shasum -a 256 -c --ignore-missing SHA256SUMS
+          tar -xzf *.tar.gz --strip-components 1 && echo "$PWD" >> "$GITHUB_PATH"
+      - run: npm test
   # A version tag publishes the image, under this repository's own name.
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: test
+    needs: [test, gpu, mac]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: { contents: read, packages: write }
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { target: '', suffix: '', platforms: 'linux/amd64,linux/arm64' }
@@ -40,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v3
         with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
       - uses: docker/metadata-action@v6

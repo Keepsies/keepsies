@@ -1,6 +1,5 @@
 # With an NVIDIA card: docker compose -f compose.yaml -f compose.gpu.yaml up -d
 services:
   keepsies:
-    build: { context: ., target: gpu }
-    image: ${IMAGE:-keepsies}-gpu
+    image: ${GPU_IMAGE:-ghcr.io/keepsies/keepsies-gpu:latest}
     deploy: { resources: { reservations: { devices: [{ driver: nvidia, count: all, capabilities: [gpu, utility] }] } } }

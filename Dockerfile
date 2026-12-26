@@ -4,7 +4,7 @@
 #   docker build --target gpu .  with the NVIDIA miner, amd64 only
 FROM restic/restic:0.20.0 AS restic
 FROM restic/rest-server:0.15.0 AS rest-server
-FROM node:22-bookworm-slim AS hearth
+FROM node:26-bookworm-slim AS hearth
 RUN npm install --global --omit=dev @hearthnet/hearth@4.0.2
 
 FROM ghcr.io/0xlattice/lattice-node:7.1.1 AS node

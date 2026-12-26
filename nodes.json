@@ -1,0 +1,7 @@
+[
+  {
+    "name": "Lattice node",
+    "url": "/node",
+    "tokenHint": "The container printed it the first time it started: docker logs lattice. To make another: docker exec lattice lattice tokens create NAME --role admin"
+  }
+]

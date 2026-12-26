@@ -1,0 +1,23 @@
+# A Lattice node with its dashboard. See https://github.com/0xLattice/lattice-homelab
+name: lattice
+
+services:
+  lattice:
+    image: ghcr.io/0xlattice/lattice-homelab:latest
+    container_name: lattice
+    restart: unless-stopped
+    stop_grace_period: 90s
+    ports:
+      - "8088:8088" # dashboard: keep it on your network
+      - "4001:4001" # other nodes
+      - "4002:4002" # browsers, as peers
+      - "4002:4002/udp"
+    volumes:
+      - lattice:/home/lattice/.lattice
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  lattice:

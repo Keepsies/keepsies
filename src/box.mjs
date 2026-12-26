@@ -9,6 +9,7 @@ import { SETTINGS, STATE } from "./defaults.mjs";
 import { Backup, cleanKey, newKey } from "./backup.mjs";
 import { Keep, decodeInvitation } from "./keep.mjs";
 import { Node } from "./node.mjs";
+import { news, send } from "./alerts.mjs";
 import { checkWindows, mayWork } from "./power.mjs";
 import { runAs } from "./process.mjs";
 
@@ -46,8 +47,21 @@ export class Box {
     await this.keep.tick();
     const { allowed } = mayWork(this.settings.value.power);
     if (this.withNode) { this.chains = await this.node.chains(); await this.node.mine(allowed, this.chains); }
+    await this.alert();
     const due = !this.busy && this.backup.due(Date.now(), allowed);
     if (due) this.job(due.what, due.place, () => due.what === "backup" ? this.backup.backUp() : this.backup[due.what](due.place));
+  }
+  /** Tells the owner what is new and wrong, or fixed. Kept as told only once it was sent; else tried again next minute. */
+  async alert(now = Date.now()) {
+    const { alerts, boxName } = this.settings.value, st = this.state.value; if (!alerts.url || this.alerting) return;
+    const { known, tell, fixed } = news(st.alerts, [...this.backup.issues(now), ...this.keep.issues(now)], now);
+    this.alerting = true;
+    try {
+      if (tell.length) await send(alerts, `${boxName}: needs your attention`, tell.join("\n"));
+      if (fixed.length) await send(alerts, `${boxName}: solved`, fixed.map((x) => `No longer: ${x}`).join("\n"), true);
+      if (JSON.stringify(known) !== JSON.stringify(st.alerts) || st.alertError) this.state.change((s) => { s.alerts = known; s.alertError = null; });
+    } catch (e) { const why = e.cause?.code ?? e.message; if (st.alertError !== why) { this.log(`alert: ${why}`); this.state.change((s) => { s.alertError = why; }); } }
+    finally { this.alerting = false; }
   }
   /** Runs one long job at a time, behind the answer to the request that asked for it. */
   job(what, place, work) {
@@ -88,7 +102,8 @@ export class Box {
       return {
         name: s.boxName, address: s.address, keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
         safety: this.backup.safety(), backupHour: s.backupHour, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
-        apps: this.backup.apps().map((name) => ({ name, on: !s.skipApps.includes(name), problems: st.problems[name] ?? [] })),
+        apps: this.backup.apps().map((name) => ({ name, on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })),
+        alerts: { ...s.alerts, error: st.alertError },
         places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, bytes: p.bytes, ...st.places[p.id] })),
         people: this.keep.list(),
         power: { ...power, windows: s.power.windows, always: s.power.always, switchToken: s.power.switchToken, flip: s.power.flip },
@@ -123,6 +138,17 @@ export class Box {
     },
     removePlace: ({ id }) => { this.#place(id); this.settings.change((s) => { s.places = s.places.filter((p) => p.id !== id); }); this.state.change((s) => { delete s.places[id]; }); },
     chooseApp: ({ name, on }) => { if (!this.backup.apps().includes(name)) throw new Error("No such app."); this.settings.change((s) => { s.skipApps = s.skipApps.filter((a) => a !== name); if (!on) s.skipApps.push(name); }); },
+    folders: async ({ app, path }) => ({ folders: await this.backup.folders(app, path) }),
+    chooseFolder: ({ app, path, on }) => this.backup.chooseFolder(app, path, !!on),
+    /** Tries the address first, so one that does not work is never saved. */
+    alerts: async ({ kind, url }) => {
+      const to = { kind: kind === "ntfy" ? "ntfy" : "webhook", url: String(url ?? "").trim() };
+      if (to.url) {
+        if (!/^https?:$/.test(URL.parse(to.url)?.protocol ?? "")) throw new Error("Give an address that starts with http:// or https://");
+        try { await send(to, `${this.settings.value.boxName}: alerts work`, "You will hear from this box when a backup needs you.", true); } catch (e) { throw new Error(`The test message was not taken: ${e.cause?.code ?? e.message}.`); }
+      }
+      this.settings.change((s) => { s.alerts = to; }); this.state.change((s) => { s.alerts = {}; s.alertError = null; });
+    },
     backupHour: ({ hour }) => { if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error("Give an hour from 0 to 23."); this.settings.change((s) => { s.backupHour = hour; }); },
     backUp: () => this.job("backup", null, () => this.backup.backUp()),
     check: ({ id }) => { const p = this.#place(id); this.job("check", p, () => this.backup.check(p)); },

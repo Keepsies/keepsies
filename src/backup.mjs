@@ -2,7 +2,7 @@
 // and restores them. restic encrypts everything before it leaves.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "./process.mjs";
 import { findDatabases } from "./databases.mjs";
@@ -33,6 +33,34 @@ export class Backup {
     return readdirSync(this.dirs.apps, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
   }
   chosen() { return this.apps().filter((a) => !this.settings.value.skipApps.includes(a)); }
+  /** An app's folder, or one inside it, never outside. */
+  #inside(app, path) {
+    if (!this.apps().includes(app)) throw new Error("No such app.");
+    const clean = normalize(String(path || ".")).replace(/\/+$/, "");
+    if (isAbsolute(clean) || clean.split("/")[0] === "..") throw new Error("No such folder.");
+    return clean === "." ? "" : clean;
+  }
+  /** The folders in one: [{ path, bytes, on, partly }], the largest first. */
+  async folders(app, path) {
+    const inside = this.#inside(app, path), root = realpathSync(join(this.dirs.apps, app)), dir = join(root, inside);
+    if (!existsSync(dir)) throw new Error("No such folder.");
+    if (realpathSync(dir) !== dir) throw new Error("That folder is a link.");
+    const skip = this.settings.value.skipFolders[app] ?? [], sizes = new Map();
+    // du says what it could read even when it could not read all.
+    for (const line of (await run("du", ["-k", "-d", "1", dir])).out.split("\n")) { const m = /^(\d+)\s+(.*)$/.exec(line); if (m) sizes.set(m[2], m[1] * 1024); }
+    return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => {
+      const at = join(inside, e.name);
+      return { path: at, bytes: sizes.get(join(dir, e.name)) ?? 0, on: !skip.includes(at), partly: skip.some((x) => x.startsWith(`${at}/`)) };
+    }).sort((a, b) => b.bytes - a.bytes);
+  }
+  chooseFolder(app, path, on) {
+    const at = this.#inside(app, path); if (!at) throw new Error("Choose a folder in the app.");
+    this.settings.change((s) => {
+      const rest = (s.skipFolders[app] ?? []).filter((x) => x !== at && (on || !x.startsWith(`${at}/`)));
+      if (!on) rest.push(at);
+      if (rest.length) s.skipFolders[app] = rest.sort(); else delete s.skipFolders[app];
+    });
+  }
   #env(place) {
     return {
       RESTIC_REPOSITORY: place.kind === "disk" ? place.path : `rest:${place.url.replace(/\/*$/, "/")}`,
@@ -78,7 +106,8 @@ export class Backup {
   async #prepare(app) {
     const source = realpathSync(join(this.dirs.apps, app)), staged = join(realpathSync(this.dirs.staging), app);
     rmSync(staged, { recursive: true, force: true });
-    const found = findDatabases(source), exclude = [], problems = [];
+    const skip = this.settings.value.skipFolders[app] ?? [];
+    const found = findDatabases(source, skip), exclude = skip.map((x) => join(source, x)), problems = [];
     for (const path of found.sqlite) {
       const to = join(staged, path); mkdirSync(dirname(to), { recursive: true });
       const r = await run(process.execPath, ["--no-warnings", SNAPSHOT, join(source, path), to]);
@@ -186,20 +215,27 @@ export class Backup {
     }
     return null;
   }
+  /** What is wrong: [{ key, text, patient }]. Patient: it may well pass by itself, as when a friend's box is off. */
+  issues(now = Date.now()) {
+    const s = this.settings.value, st = this.state.value, list = [];
+    if (!s.keyConfirmed) return list;
+    for (const { id, name } of s.places) {
+      const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "refused", "wrongKey"].includes(p.error.kind);
+      if (p.damage) list.push({ key: `${id} damage`, text: `The copy at ${name} is damaged: ${p.damage.message}` });
+      else if (p.error && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
+      if (p.saved && !p.damage && now - p.saved > 2 * DAY) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });
+    }
+    for (const [app, texts] of Object.entries(st.problems ?? {})) for (const x of texts) list.push({ key: `${app} ${x}`, text: `${app}: ${x}` });
+    return list;
+  }
   /** How safe the data is: { level: "none" | "started" | "one" | "safe" | "trouble", good, reasons }. */
   safety(now = Date.now()) {
-    const s = this.settings.value, st = this.state.value, reasons = [];
+    const s = this.settings.value, st = this.state.value, reasons = this.issues(now).map((x) => x.text);
     if (!s.keyConfirmed || !s.places.length) return { level: "none", good: 0, reasons };
-    let good = 0;
-    for (const place of s.places) {
-      const p = st.places[place.id] ?? {};
-      if (p.damage) reasons.push(`The copy at ${place.name} is damaged: ${p.damage.message}`);
-      else if (p.error && p.error.at > (p.saved ?? 0)) reasons.push(p.error.message);
-      if (p.saved && !p.damage && now - p.saved > 2 * DAY) reasons.push(`${place.name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.`);
-      if (p.saved && !p.damage && p.error?.kind !== "gone" && now - p.saved <= 2 * DAY && p.checked && now - p.checked < 21 * DAY && place.kind !== "disk") good++;
-    }
-    for (const [app, list] of Object.entries(st.problems ?? {})) for (const x of list) reasons.push(`${app}: ${x}`);
-    const level = reasons.length ? "trouble" : good >= 2 ? "safe" : good === 1 ? "one" : "started";
-    return { level, good, reasons };
+    const good = s.places.filter(({ id, kind }) => {
+      const p = st.places[id] ?? {};
+      return kind !== "disk" && p.saved && !p.damage && p.error?.kind !== "gone" && now - p.saved <= 2 * DAY && p.checked && now - p.checked < 21 * DAY;
+    }).length;
+    return { level: reasons.length ? "trouble" : good >= 2 ? "safe" : good === 1 ? "one" : "started", good, reasons };
   }
 }

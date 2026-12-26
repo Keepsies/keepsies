@@ -47,6 +47,14 @@ backup format and no cryptography.
 - **The recovery key is on paper.** Without it nobody can restore, us included.
   Setup does not finish until the owner has typed part of it back.
 
+- **Leave out what can be had again.** Folders within an app can be skipped, with
+  their sizes shown: a film library must not fill a friend's disk. The page always
+  names what is not backed up.
+- **Say so when it goes wrong.** One address, ntfy or a webhook; Home Assistant
+  turns that into email or anything else. A friend's box being off for a night is
+  not worth a message, so that waits a day. A dead box cannot speak, so whoever
+  keeps its backup is told after 3 days of silence.
+
 Any other app that speaks restic, such as Backrest, can use the same space.
 
 ### Why not store backups in the node

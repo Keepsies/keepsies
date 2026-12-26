@@ -2,6 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Box } from "../src/box.mjs";
@@ -52,6 +53,37 @@ test("the switch needs its token, and only its token", async () => {
   const { power } = await ann.call("status");
   assert.equal((await ann.call("power/switch", { on: true })).status, 401);
   assert.deepEqual(await ann.call("power/switch", { on: true }, { authorization: `Bearer ${power.switchToken}`, cookie: "" }), { status: 200, allowed: true, why: "switch" });
+});
+test("a folder left out is not in the backup, and the rest is", async () => {
+  const media = join(root, "ann/apps/media"); mkdirSync(join(media, "films/new"), { recursive: true }); mkdirSync(join(media, "config"));
+  writeFileSync(join(media, "films/new/a.mkv"), Buffer.alloc(3e6, 1)); writeFileSync(join(media, "films/PG_VERSION"), "16"); writeFileSync(join(media, "config/settings.xml"), "mine");
+  const { folders } = await ann.call("folders", { app: "media", path: "" });
+  assert.deepEqual(folders.map((f) => [f.path, f.on]), [["films", true], ["config", true]]); assert.ok(folders[0].bytes >= 3e6);
+  for (const path of ["../notes", "/etc", "films/../..", ""]) assert.equal((await ann.call("chooseFolder", { app: "media", path, on: false })).status, 400, path);
+  await ann.call("chooseFolder", { app: "media", path: "films/new", on: false }); await ann.call("chooseFolder", { app: "media", path: "films", on: false });
+  await ann.call("backUp"); let s = await settled(ann);
+  assert.deepEqual(s.apps.find((a) => a.name === "media"), { name: "media", on: true, problems: [], skipped: ["films"] });
+  const id = s.places[0].id, snapshot = (await ann.call("snapshots", { id })).snapshots.find((x) => x.app === "media").id;
+  await ann.call("restore", { id, snapshot }); s = await settled(ann);
+  assert.deepEqual(readdirSync(s.last.result.path, { recursive: true }).sort(), ["config", "config/settings.xml"]);
+});
+test("trouble and its end are sent, and one not delivered is sent again", async () => {
+  const got = []; let up = true;
+  const hook = http.createServer(async (req, res) => { let b = ""; for await (const d of req) b += d; if (up) got.push(JSON.parse(b)); res.writeHead(up ? 200 : 500).end(); });
+  await new Promise((r) => hook.listen(0, "127.0.0.1", r)); const url = `http://127.0.0.1:${hook.address().port}/`;
+  try {
+    up = false; assert.match((await ann.call("alerts", { kind: "webhook", url })).error, /not taken/); up = true;
+    assert.equal((await ann.call("alerts", { kind: "webhook", url })).status, 200); assert.equal(got.length, 1);
+    const id = ann.box.settings.value.places[0].id, saved = ann.box.state.value.places[id].saved;
+    ann.box.state.change((s) => { s.places[id].saved -= 3 * 86400e3; });
+    up = false; await ann.box.alert(); assert.ok((await ann.call("status")).alerts.error);
+    up = true; await ann.box.alert(); await ann.box.alert(); assert.equal(got.length, 2); assert.match(got[1].message, /Bob has had no new backup for 3 days/);
+    ann.box.state.change((s) => { s.places[id].saved = saved; }); await ann.box.alert(); assert.equal(got.length, 3); assert.equal(got[2].ok, true);
+  } finally { hook.close(); hook.closeAllConnections(); }
+});
+test("a friend's box that goes quiet is noticed by the one who keeps its backup", async () => {
+  assert.deepEqual(bob.box.keep.issues(), []);
+  assert.match(bob.box.keep.issues(Date.now() + 4 * 86400e3)[0].text, /Ann's box has sent no backup for [34] days/);
 });
 test("deleting a person's backup needs their name", async () => {
   const { people } = await bob.call("status");

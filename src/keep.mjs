@@ -71,11 +71,18 @@ export class Keep {
     this.settings.change((s) => { s.people = s.people.filter((p) => p.id !== id); });
     rmSync(this.#folder(id), { recursive: true, force: true });
   }
+  /** When someone's last backup came, or null before the first: each one adds a file here. */
+  #last(id) { try { return statSync(join(this.#folder(id), id, "snapshots")).mtimeMs; } catch { return null; } }
+  /** People whose box has gone quiet. A dead box cannot say so itself. */
+  issues(now = Date.now()) {
+    return this.settings.value.people.map(({ id, name }) => ({ id, name, days: Math.floor((now - (this.#last(id) ?? now)) / DAY) })).filter((p) => p.days >= 3)
+      .map(({ id, name, days }) => ({ key: `quiet ${id}`, text: `${name}'s box has sent no backup for ${days} days. Ask if it is all right.` }));
+  }
   list() {
     return this.settings.value.people.map(({ id, name, bytes, tidyUntil }) => {
       const cached = this.used.get(id);
       if (!cached || Date.now() - cached.at > 60_000) this.used.set(id, { at: Date.now(), bytes: folderBytes(this.#folder(id)) });
-      return { id, name, bytes, used: this.used.get(id).bytes, tidyUntil };
+      return { id, name, bytes, last: this.#last(id), used: this.used.get(id).bytes, tidyUntil };
     });
   }
   /** The listener others reach: /<id>/... goes to that person's server, all else is 404. */

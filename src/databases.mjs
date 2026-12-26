@@ -9,10 +9,11 @@ function isSQLite(file) {
   const head = Buffer.alloc(16); let fd;
   try { fd = openSync(file, "r"); readSync(fd, head, 0, 16, 0); return head.toString("latin1") === "SQLite format 3\0"; } catch { return false; } finally { if (fd !== undefined) closeSync(fd); }
 }
-/** { sqlite: [relative path], servers: [{ path, kind }], newestDump: ms | 0, unreadable: [path] } */
-export function findDatabases(root) {
+/** Looks everywhere but in `skip`, relative folders. { sqlite: [relative path], servers: [{ path, kind }], newestDump: ms | 0, unreadable: [path] } */
+export function findDatabases(root, skip = []) {
   const found = { sqlite: [], servers: [], newestDump: 0, unreadable: [] };
   const walk = (dir) => {
+    if (skip.includes(relative(root, dir))) return;
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { found.unreadable.push(relative(root, dir) || "."); return; }
     const server = entries.find((e) => e.isFile() && SERVER[e.name]);

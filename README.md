@@ -59,6 +59,16 @@ readable on the way. The backups are encrypted either way.
 MySQL ones are not copied: the app must write a dump beside them each day. The
 page says which app has none.
 
+**Leave out what you can get again.** Under each app, *Choose folders…* shows what
+its folders weigh. Films, downloads and camera footage would fill your friends'
+disks; an app's settings and your own files are what matter.
+
+**Alerts.** Under **Settings**, give an [ntfy](https://ntfy.sh) address, or a
+webhook such as Home Assistant's, which gets `{"title", "message", "ok"}` as JSON.
+Damage, a full space or a refused invitation is told at once; a friend's box that
+does not answer, after a day. A box that has died cannot say so: its friends'
+boxes tell them after 3 days without a backup.
+
 **If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
 key, and add a new invitation from your friend (*New invitation*, which keeps
 your backup). **Restore…** puts each app in a new folder under `restore` in

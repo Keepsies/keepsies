@@ -53,7 +53,9 @@ const pages = {
       el("ul", {}, s.places.map(placeRow)),
       form([field("Invitation from a friend with their own box", { name: "invitation", rows: 2, placeholder: "box1.…", required: true })], "Add", (v) => call("addPlace", v), "Added."),
       s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("addPlace", { disk: true })))));
-    out.push(card("What is backed up", s.apps.length ? el("ul", {}, s.apps.map((a) => el("li", {}, check(a.name, a.name, a.on, async (e) => { try { await call("chooseApp", { name: a.name, on: e.target.checked }); } catch (x) { say(x.message); } }), a.problems.map((p) => el("p", { class: "bad" }, p))))) : el("p", {}, "No apps were found. Each folder inside APPS in .env is one app."),
+    out.push(card("What is backed up", s.apps.length ? el("ul", {}, s.apps.map((a) => el("li", {}, check(a.name, a.name, a.on, async (e) => { try { await call("chooseApp", { name: a.name, on: e.target.checked }); await draw(); } catch (x) { say(x.message); } }), a.problems.map((p) => el("p", { class: "bad" }, p)), a.on && a.skipped.length > 0 && el("p", { class: "warn" }, `Not backed up: ${a.skipped.join(", ")}`),
+        a.on && button(shown[`app ${a.name}`] ? "Close folders" : "Choose folders…", async () => { shown[`app ${a.name}`] = !shown[`app ${a.name}`]; if (shown[`app ${a.name}`]) await openFolder(a.name, ""); }), shown[`app ${a.name}`] && folderList(a.name, "")))) : el("p", {}, "No apps were found. Each folder inside APPS in .env is one app."),
+      el("p", { class: "soft" }, "Leave out what you could get again, such as films, or footage: it fills your friends' disks."),
       el("p", { class: "soft" }, "This box's own settings and keys are backed up too.")));
     out.push(card("Recovery key", el("p", {}, "The only way to open your backups if this box is lost. Nobody can make it again."),
       shown.key ? el("pre", { class: "key" }, shown.key) : form([field("Your password, to show it", { name: "password", type: "password", autocomplete: "current-password" })], "Show", async (v) => { shown.key = (await call("showKey", v)).key; setTimeout(() => { shown.key = null; draw(); }, 60000); })));
@@ -64,7 +66,7 @@ const pages = {
       !s.address && el("p", { class: "warn" }, "First set this box's address, under Settings."),
       form([field("Whose?", { name: "name", required: true, maxLength: 60 }), field("Space, in GB", { name: "gigabytes", type: "number", min: 1, value: 200, required: true })], "Make an invitation", async (v) => { shown.invitation = (await call("invite", v)).invitation; })),
     shown.invitation && card("Send them this", el("p", {}, "It is a password: send it privately. They paste it into their own box."), el("pre", {}, shown.invitation), button("Copy", () => navigator.clipboard ? navigator.clipboard.writeText(shown.invitation) : Promise.reject(new Error("Select and copy it by hand: browsers allow this button only over https.")), { done: "Copied." }), " ", button("Done", async () => { shown.invitation = null; })),
-    s.people.length > 0 && card("Whose backups you keep", el("ul", {}, s.people.map((p) => el("li", {}, el("h3", {}, p.name), el("progress", { max: p.bytes, value: p.used, "aria-label": "space used" }), el("p", { class: "soft" }, `${size(p.used)} of ${size(p.bytes)}.${p.tidyUntil > Date.now() ? ` They may delete old backups until ${new Date(p.tidyUntil).toLocaleString()}.` : ""}`),
+    s.people.length > 0 && card("Whose backups you keep", el("ul", {}, s.people.map((p) => el("li", {}, el("h3", {}, p.name), el("progress", { max: p.bytes, value: p.used, "aria-label": "space used" }), el("p", { class: "soft" }, `${size(p.used)} of ${size(p.bytes)}. Last backup ${ago(p.last)}.${p.tidyUntil > Date.now() ? ` They may delete old backups until ${new Date(p.tidyUntil).toLocaleString()}.` : ""}`),
       el("div", { class: "row" }, el("span"), button("Show invitation", async () => { shown.invitation = (await call("invitation", { id: p.id })).invitation; }),
         button("New invitation", async () => { shown.invitation = (await call("renew", { id: p.id })).invitation; }, { ask: "Their old invitation stops working. Their backup stays. Go on?" }),
         button("Allow tidying for a day", () => call("allowTidy", { id: p.id }), { ask: `For 24 hours, ${p.name} can delete old backups. Allow it only if they asked you themselves.` }),
@@ -106,6 +108,10 @@ const pages = {
   settings() {
     return [card("This box", form([field("Name, as friends see it", { name: "name", value: s.name, maxLength: 60 }), field("Address where friends' boxes reach it", { name: "address", value: s.address, placeholder: "http://mybox.example:8089" })], "Save", (v) => call("name", v), "Saved."),
       el("p", { class: "soft" }, "Port 8089, over a VPN such as Tailscale, or a tunnel. Never expose this page's port, 8088, to the internet.")),
+    card("Alerts", el("p", {}, s.alerts.url ? "On." : "Off: trouble shows only on this page."), s.alerts.error && el("p", { class: "bad" }, `The last alert was not delivered: ${s.alerts.error}. It tries again every minute.`),
+      form([el("label", {}, "Send to", el("select", { name: "kind" }, el("option", { value: "ntfy", selected: s.alerts.kind === "ntfy" }, "ntfy, an app for phones"), el("option", { value: "webhook", selected: s.alerts.kind === "webhook" }, "Home Assistant or another webhook"))),
+        field("Address (empty: off)", { name: "url", value: s.alerts.url, placeholder: "https://ntfy.sh/a-long-name-nobody-can-guess", spellcheck: false })], "Send a test and save", (v) => call("alerts", v), "Saved."),
+      el("p", { class: "soft" }, "Says when a backup is in trouble or solved, and when a friend's box goes quiet. Messages name your apps and friends; anyone who knows an ntfy.sh address can read them.")),
     card("Daily backup", form([field("Hour, 0 to 23", { name: "hour", type: "number", min: 0, max: 23, value: s.backupHour })], "Save", (v) => call("backupHour", v), "Saved."))];
   },
 };
@@ -115,6 +121,14 @@ function keyCard() {
     form([field("Type its last two groups, from the paper", { name: "end", autocomplete: "off", required: true })], "I have it on paper", async (v) => { await call("confirmKey", v); shown.newKey = null; }));
   return card("First, your recovery key", button("Make a key", async () => { shown.newKey = (await call("makeKey")).key; }, { kind: "go" }), el("p", {}), el("h3", {}, "Replacing a lost box?"),
     form([field("The recovery key from paper", { name: "key", autocomplete: "off", required: true })], "Use it", (v) => call("useKey", v), "Now ask your friend for a new invitation, and add it."));
+}
+const openFolder = async (app, path) => { shown[`in ${app}/${path}`] = (await call("folders", { app, path })).folders; };
+/** An app's folders, opened one level at a time. */
+function folderList(app, path) {
+  const list = shown[`in ${app}/${path}`] ?? [], again = async (f) => { try { await f(); await openFolder(app, path); await draw(); } catch (x) { say(x.message); } };
+  if (!list.length) return el("p", { class: "soft" }, "No folders in here.");
+  return el("ul", { class: "in" }, list.map((f) => { const key = `in ${app}/${f.path}`; return el("li", {}, el("div", { class: "row" }, check(`${f.path.split("/").pop()} (${size(f.bytes)}${f.partly ? ", in part" : ""})`, "", f.on, (e) => again(() => call("chooseFolder", { app, path: f.path, on: e.target.checked }))),
+    f.on && button(shown[key] ? "Close" : "Open", async () => { if (shown[key]) shown[key] = null; else await openFolder(app, f.path); })), f.on && shown[key] && folderList(app, f.path)); }));
 }
 function placeRow(p) {
   const list = shown[`list${p.id}`];

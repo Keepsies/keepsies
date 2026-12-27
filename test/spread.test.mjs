@@ -6,7 +6,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import http from "node:http";
+import { proxy } from "../src/keep.mjs";
 import { freePort, run } from "../src/process.mjs";
+import { Shelf } from "../src/shelf.mjs";
 import { Spread } from "../src/spread.mjs";
 
 const seal = randomBytes(32), root = mkdtempSync(join(tmpdir(), "spread-")), ends = [];
@@ -18,7 +21,12 @@ async function keeper(at, id, room) {
   const child = spawn("rest-server", ["--listen", `127.0.0.1:${port}`, "--path", path, "--no-auth", "--append-only", "--no-verify-upload", ...(room ? ["--max-size", String(room)] : [])], { stdio: "ignore" }), ended = once(child, "exit");
   const stop = async () => { child.kill(); await ended; }; ends.push(stop);
   for (;;) { try { await fetch(`http://127.0.0.1:${port}/config`); break; } catch { await new Promise((r) => setTimeout(r, 50)); } }
-  return { id, url: `http://127.0.0.1:${port}/`, path, stop };
+  const shelf = new Shelf(path, `${path}.shelf`), front = http.createServer(async (req, res) => {
+    if (req.url === "/shelf") return res.end(JSON.stringify(await shelf.list()));
+    if (req.url !== "/prove") return proxy(req, res, port, req.url);
+    let text = ""; for await (const c of req) text += c; const q = JSON.parse(text); res.end(JSON.stringify(await Promise.all(q.asked.map(([f, b]) => shelf.prove(q.files, f, b).catch(() => null)))));
+  }).listen(0, "127.0.0.1"); await once(front, "listening"); ends.push(() => { front.closeAllConnections(); front.close(); });
+  return { id, url: `http://127.0.0.1:${front.address().port}/`, path, stop, shelf };
 }
 const piecesOf = (k) => { const d = join(k.path, "data"); return existsSync(d) ? readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)) : []; };
 /** Photos backed up over five keepers. */
@@ -56,13 +64,13 @@ test("more than any keeper has room for: spread over 30 small ones, 15 may go, a
 });
 test("a keeper that alters or drops what it holds is found out, and what it gives back is never used", async (t) => {
   const { keepers, now, open, same, spread } = await backedUp(t);
-  const bad = keepers.find((k) => piecesOf(k).length > 1), had = piecesOf(bad).length;
-  assert.equal((await spread.audit(bad, { had })).ok, true);
+  const bad = keepers.find((k) => piecesOf(k).length > 1), held = async () => { const { root, files } = await spread.shelf(bad); return { root, files: files.length }; }, was = await held();
+  assert.equal(await spread.check(bad, was), null);
   for (const p of piecesOf(bad)) { execFileSync("chmod", ["u+w", p]); const b = readFileSync(p); b[b.length >> 1] ^= 1; writeFileSync(p, b); }
-  assert.ok((await spread.audit(bad, { had })).bad > 0);
+  assert.ok(await spread.check(bad, was)); assert.ok(await spread.check(bad, { ...was, root: "0".repeat(64) }));
   await same((await open(now)).restic);
-  rmSync(piecesOf(bad)[0], { force: true });
-  assert.equal((await spread.audit(bad, { had, sample: 0 })).lost, 1);
+  // A list made anew over what was altered is not under the owner's seal.
+  bad.shelf.files = []; bad.shelf.known.clear(); await assert.rejects(spread.shelf(bad), /was not given/);
   now.splice(now.indexOf(bad), 1); assert.equal((await spread.repair()).short, 0); await same((await open(now)).restic);
 });
 test("a backup goes on while a keeper is away, and stops when too few are left", async (t) => {

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { Kept, freePort } from "./process.mjs";
 import { writeFile } from "./files.mjs";
 import { proxy } from "./keep.mjs";
+import { HOLD, Shelf, rootOf } from "./shelf.mjs";
 
 const DAY = 24 * 3600_000, WEEK = 7 * DAY;
 export const GRACE = 30, UNPAID = 1; // days to read after the credit ends; days an account may wait for its first coin
@@ -17,7 +18,7 @@ const ID = /^p[0-9a-f]{32}$/;
 const folderBytes = (dir) => { let n = 0; if (existsSync(dir)) for (const e of readdirSync(dir, { withFileTypes: true, recursive: true })) if (e.isFile()) try { n += statSync(join(e.parentPath, e.name)).size; } catch {} return n; };
 
 export class Keeper {
-  /** money: { addressFor(id), received(address) }, in whole coin. settings.offer: { on, bytes, price }, the price a GB a week. */
+  /** money: the Ledger, or as much of it as is used: addressFor and received, in whole coin; signRoot, asked and answer. settings.offer: { on, bytes, price }, the price a GB a week. */
   constructor({ dir, settings, state, money, program = "rest-server", as = {}, log = () => {}, now = Date.now }) { Object.assign(this, { dir, settings, state, money, program, as, log, now, servers: new Map() }); }
   get offer() { return this.settings.value.offer; }
   get accounts() { return this.state.value.accounts; }
@@ -32,7 +33,7 @@ export class Keeper {
     // A part is not what its name is the hash of. Its owner has a seal on it, which is better.
     const port = await freePort(), kept = new Kept(`keeper ${id.slice(0, 7)}`, { log: this.log, grace: 10_000, command: () => ({ program: this.program, ...this.as,
       args: ["--listen", `127.0.0.1:${port}`, "--path", folder, "--htpasswd-file", join(folder, ".htpasswd"), "--max-size", String(a.bytes), "--append-only", "--no-verify-upload"] }) });
-    this.servers.set(id, { port, kept }); kept.start();
+    this.servers.set(id, { port, kept, shelf: new Shelf(folder, join(this.dir, `${id}.shelf`)) }); kept.start();
   }
   /** Opens an account, or says how one stands to whoever holds its password. */
   async open({ user, hash, bytes }) {
@@ -61,10 +62,28 @@ export class Keeper {
       const b = this.accounts[id]; if (b.dry && now - b.dry > (b.received ? GRACE : UNPAID) * DAY) await this.close(id);
     }
   }
-  async close(id) { await this.servers.get(id)?.kept.stop(); this.servers.delete(id); this.state.change((s) => { delete s.accounts[id]; }); rmSync(this.#folder(id), { recursive: true, force: true }); }
+  async close(id) { await this.servers.get(id)?.kept.stop(); this.servers.delete(id); this.state.change((s) => { delete s.accounts[id]; }); rmSync(this.#folder(id), { recursive: true, force: true }); rmSync(join(this.dir, `${id}.shelf`), { force: true }); }
+  /**
+   * Signs a root with an owner that has credit. Until it ends the keeper can be
+   * asked for any block under it; HOLD is well short of GRACE, so it still has them.
+   */
+  async sign(id, { files, ...terms }) {
+    const { shelf } = this.servers.get(id), list = await shelf.list(); if (this.accounts[id].dry) throw Object.assign(new Error("Out of credit."), { status: 402 });
+    if (!(files > 0 && files <= list.length)) throw new Error("Not so many files.");
+    const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: HOLD }); this.#edit(id, (a) => { a.owner = terms.owner; }); return signed;
+  }
+  /** Answers what was asked of it on the chain. One it cannot answer stays there for all to see. */
+  async watch() {
+    const ready = [];
+    for (const q of await this.money.asked()) {
+      const id = Object.keys(this.accounts).find((x) => this.accounts[x].owner === q.owner);
+      try { if (!id) throw new Error("no such owner"); const { shelf } = this.servers.get(id); await shelf.list(); ready.push({ ...q, proof: await shelf.prove(q.files, q.file, q.block) }); } catch (e) { this.log(`cannot answer ${q.owner}: ${e.message}`); }
+    }
+    if (ready.length) await this.money.answer(ready); return ready.length;
+  }
   earned() { return Object.values(this.accounts).reduce((n, a) => n + a.spent, 0); }
   #is(id, req) { const m = /^Basic (.+)$/.exec(req.headers.authorization ?? ""), [user, ...rest] = Buffer.from(m?.[1] ?? "", "base64").toString().split(":"); return user === id && createHash("sha1").update(rest.join(":")).digest("base64") === this.accounts[id].hash; }
-  /** What the network reaches: POST /open, GET /<id>/account, and each account's own files. */
+  /** What the network reaches: POST /open; and for an account's owner its account, its shelf, proofs, a signature, and its files. */
   listener() {
     return http.createServer(async (req, res) => {
       const say = (status, o = {}) => { res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(o)); };
@@ -75,7 +94,12 @@ export class Keeper {
         }
         const [, id, rest] = /^\/(p[0-9a-f]{32})\/(.*)$/.exec(req.url) ?? [], server = this.servers.get(id);
         if (!server) return say(404);
-        if (rest === "account") return this.#is(id, req) ? say(200, this.view(id)) : say(401);
+        if (["account", "shelf", "prove", "sign"].includes(rest)) {
+          if (!this.#is(id, req)) return say(401); if (rest === "account") return say(200, this.view(id)); if (rest === "shelf") return say(200, await server.shelf.list());
+          let text = ""; for await (const c of req) if ((text += c).length > 20_000) return say(413); const q = JSON.parse(text);
+          if (rest === "sign") return say(200, await this.sign(id, q));
+          const out = []; for (const [f, b] of q.asked.slice(0, 200)) out.push(await server.shelf.prove(q.files, f, b).catch(() => null)); return say(200, out);
+        }
         // 402: out of credit. Its folders may be made, and all of it read.
         if (req.method === "POST" && rest !== "?create=true" && this.accounts[id].dry) { req.resume(); return say(402); }
         proxy(req, res, server.port, req.url.slice(id.length + 1));

@@ -1,0 +1,47 @@
+// What a keeper holds for one owner, as a tree: the root both sign, and the
+// answer to "show me block b of file f". Files are numbered in the order they
+// came and never change, so an older root is that of the first so many of them.
+import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Tree, blocksOf, fileLeaf, fileTree, proofText, readProof } from "./merkle.mjs";
+
+/** What signing binds a keeper to: days a root is good for, and days it has to answer. */
+export const HOLD = 14, ANSWER = 1;
+export const SEAL = 32; // bytes before what a file's tree is of
+const FILE = /^(config|(data|index|keys|snapshots)\/[0-9a-f]{64})$/, name = (path) => path.replace(/^data\/(..)/, "data/$1/$1");
+const leafOf = (f) => fileLeaf(Buffer.from(f[1], "hex"), f[2]);
+/** The root of the first `n` files of a list. */
+export const rootOf = (files, n = files.length) => new Tree(files.slice(0, n).map(leafOf)).root.toString("hex");
+export const rootValue = (root, files, until, time) => `${root} ${files} ${until} ${time}`;
+export const readRoot = (value) => { const [root, files, until, time] = value.split(" "); return { root, files: Number(files), until: Number(until), time: Number(time) }; };
+/** Whether `text` is block b (of as many as there are) of file f under a root. */
+export const answers = (root, files, f, b, text) => { try { return readProof(text, Buffer.from(root, "hex"), files, f, b); } catch { return false; } };
+
+export class Shelf {
+  /** folder: where rest-server keeps the owner's files; index: a file to remember their trees in. */
+  constructor(folder, index) {
+    Object.assign(this, { folder, index, files: [], tops: new Map(), work: Promise.resolve() });
+    if (existsSync(index)) for (const line of readFileSync(index, "utf8").split("\n")) try { this.files.push(JSON.parse(line)); } catch { break; }
+    this.known = new Set(this.files.map((f) => f[0]));
+  }
+  /** Takes in what came since: [path, root, blocks, seal] each. */
+  list() {
+    return (this.work = this.work.catch(() => {}).then(async () => {
+      const there = existsSync(this.folder) ? readdirSync(this.folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(this.folder.length + 1).replace(/^data\/..\//, "data/")) : [];
+      for (const path of there.filter((p) => FILE.test(p) && !this.known.has(p)).sort()) {
+        const b = await readFile(join(this.folder, name(path))); if (b.length < SEAL) continue; const t = fileTree(b.subarray(SEAL)), f = [path, t.root.toString("hex"), t.size, b.toString("hex", 0, SEAL)];
+        appendFileSync(this.index, `${JSON.stringify(f)}\n`); this.files.push(f); this.known.add(path);
+      }
+      return this.files;
+    }));
+  }
+  /** The answer for block b of file f under the root of the first `n` files. Throws when it cannot be given. */
+  async prove(n, f, b) {
+    if (!(f < n && n <= this.files.length)) throw new Error("There is no such file.");
+    if (!this.tops.has(n)) { this.tops.set(n, new Tree(this.files.slice(0, n).map(leafOf))); if (this.tops.size > 3) this.tops.delete(this.tops.keys().next().value); }
+    const [path, root, blocks] = this.files[f], body = (await readFile(join(this.folder, name(path)))).subarray(SEAL), t = fileTree(body), i = b % blocks;
+    if (t.root.toString("hex") !== root) throw new Error(`${path} is not what it was.`);
+    return proofText({ blocks, root: t.root, filePath: this.tops.get(n).path(f), block: blocksOf(body)[i], blockPath: t.path(i) });
+  }
+}

@@ -7,6 +7,8 @@
 import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import { decode, encode } from "./code.mjs";
+import { fileLeaf, fileTree } from "./merkle.mjs";
+import { SEAL, answers, rootOf } from "./shelf.mjs";
 
 const V2 = "application/vnd.x.restic.rest.v2", TYPES = ["data", "index", "keys", "snapshots"], RECENT = 8, HEAD = 40;
 export const MOST = 25; // parts of a file, when there are as many keepers
@@ -31,7 +33,9 @@ export class Spread {
   order(name) { return this.keepers().map((k) => [sha256(`${k.id} ${name}`), k]).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, k]) => k); }
 
   // A part as a keeper holds it: seal (32), its number, m, n, 0, the file's length (4), then the part.
-  #mac(path, rest) { return createHmac("sha256", this.seal).update(path).update("\0").update(rest).digest(); }
+  // The seal is over its name and the root of the rest, so a keeper's list of roots shows whose they are.
+  #sealed(path, leaf) { return createHmac("sha256", this.seal).update(path).update("\0").update(leaf).digest(); }
+  #mac(path, rest) { const t = fileTree(rest); return this.#sealed(path, fileLeaf(t.root, t.size)); }
   #wrap(path, i, { m, n }, length, part) { const rest = Buffer.concat([Buffer.from([i, m, n, 0, 0, 0, 0, 0]), part]); rest.writeUInt32BE(length, 4); return Buffer.concat([this.#mac(path, rest), rest]); }
   #head(b) { return { i: b[32], m: b[33], n: b[34], length: b.readUInt32BE(36) }; }
   #open(path, b) {
@@ -103,15 +107,26 @@ export class Spread {
     await Promise.all(Array.from({ length: 16 }, async () => { for (let name; (name = left.pop());) for (const k of has.get(name)) try { this.sizes.set(`${type}/${name}`, (await this.#peek(k, `${type}/${name}`)).length); break; } catch {} }));
     return names.map((name) => ({ name, size: this.sizes.get(`${type}/${name}`) ?? 0 }));
   }
-  /**
-   * Whether a keeper still has what it had: counts it, and reads back parts it
-   * cannot foresee. { ok, pieces, bytes, read, lost, bad }. Throws when it is away.
-   */
-  async audit(k, { had = 0, sample = 5 } = {}) {
-    const list = JSON.parse(await this.#ask(k, "data/", { headers: { accept: V2 } })) ?? [], r = { pieces: list.length, bytes: list.reduce((n, x) => n + x.size, 0), read: 0, lost: Math.max(0, had - list.length), bad: 0 };
-    for (let left = [...list]; r.read + r.bad < sample && left.length;) { const [{ name }] = left.splice(randomInt(left.length), 1); try { await this.#part(k, `data/${name}`); r.read++; } catch (e) { if (e.kind === "unreachable") throw e; r.bad++; } }
-    return { ok: !r.lost && !r.bad, ...r };
+  /** What a keeper lists as held, each file under this owner's seal: { files, root, bytes }. Throws "bad" for one that is not. */
+  async shelf(k) {
+    const list = JSON.parse(await this.#ask(k, "shelf")), names = new Set(); let bytes = 0;
+    for (const [path, root, blocks, seal] of list) {
+      if (names.has(path) || !timingSafeEqual(Buffer.from(seal, "hex"), this.#sealed(path, fileLeaf(Buffer.from(root, "hex"), blocks)))) throw new KeeperError("bad", "lists what it was not given");
+      names.add(path); bytes += SEAL + blocks * 1024;
+    }
+    return { files: list, root: list.length ? rootOf(list) : null, bytes };
   }
+  /**
+   * Asks a keeper for blocks it cannot foresee, under a root it signed: the same
+   * proof the chain would take. The first [file, block] it could not show, or null.
+   */
+  async check(k, { root, files }, sample = 100) {
+    const asked = Array.from({ length: sample }, () => [randomInt(files), randomInt(2 ** 32)]);
+    let got; try { got = JSON.parse(await this.#ask(k, "prove", { method: "POST", body: JSON.stringify({ files, asked }) })); } catch (e) { if (e.kind === "unreachable") throw e; return asked[0]; }
+    return asked.find(([f, b], i) => typeof got?.[i] !== "string" || !answers(root, files, f, b, got[i])) ?? null;
+  }
+  /** Asks a keeper to sign a root. */
+  async sign(k, what) { return JSON.parse(await this.#ask(k, "sign", { method: "POST", body: JSON.stringify(what) })); }
   /** Makes missing parts again and gives them to keepers that have none of that file. { made, short }. */
   async repair() {
     let made = 0, short = 0;

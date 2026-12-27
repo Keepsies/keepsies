@@ -112,6 +112,20 @@ still shows the friends version; the parts below are built and tested, not yet i
   not a price: one asking over twice the usual price is not hired.
   Burned, not locked: a lock needs a new chain rule and someone to judge when it is
   returned or taken, and what it costs a cheat is only the wait.
+- **A root both sign, and proof only when asked** (`rules/`, `src/merkle.mjs`, `src/shelf.mjs`).
+  What a keeper holds for an owner is a Merkle tree of 1 KB blocks. Every round both sign
+  its root, good for 14 days, and the owner keeps it: nothing goes to the chain. The
+  owner then asks, in private and for free, for 100 blocks at random. One in ten missing
+  escapes that once in 38,000 times. If the keeper fails, the owner puts the root on the
+  chain and asks for that block there. The keeper has a day. The chain's rule takes only
+  the block and its path up to the root, and nobody can remove a demand that was not
+  answered: every owner's box then passes that keeper by, and the coin it burned is worth
+  nothing. A late answer is taken and marked late; three such days in 90 and it is not
+  hired. Both must sign, or an owner could post a root for data it never gave.
+  The rule knows of roots, blocks and paths, nothing of how a file was cut or where its
+  other parts are. That is the owner's business, and can change without the chain.
+  A transaction is good only at its first signer's next nonce, so an owner has an address
+  for each keeper: one root used leaves the others good. It has coin only in a dispute.
 - **Look, then pay** (`src/network.mjs`). The owner's box reads back pieces the keeper
   cannot foresee, then pays so that it is one week ahead, by its own count and never
   the keeper's. One that lost or changed something is dropped at once, one that is away
@@ -121,8 +135,9 @@ What this does not solve:
 
 - **A young network is cheap to capture.** With little burned in all, a little more is
   most of it. Until much is burned, keep another copy, on a disk at home.
-- **A cheat is found by each owner alone.** One dropped by one owner goes on with others
-  until they find out as well: a report could be a lie, so none is shared.
+- **Proof of having is not proof of giving.** A keeper can answer the chain and refuse its
+  owner. The other parts are for that.
+- **Nobody asks for a dead box.** Once its last root ends, 14 days on, nothing can be asked.
 - **The 30 days are a promise.** Nothing on a chain makes a keeper wait, or stops it
   asking for more on the day of a restore. Needing only 10 of 25 helps.
 - **No coin, no backup.** A new owner must first keep for others, mine or buy.

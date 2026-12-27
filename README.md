@@ -29,6 +29,15 @@ You need Docker on a Linux machine: a mini PC, a NAS or a Raspberry Pi will do.
 
 No domain, no VPN, no forwarded port.
 
+A Lattice node starts with it and stays on. It does not mine or host anything until
+you turn that on, and backups do not need it. To run without it, add this under
+`keepsies:` in the Compose file:
+
+```yaml
+    environment:
+      NODE: "off"
+```
+
 **With an NVIDIA card**, to mine on it, use [compose.gpu.yaml](compose.gpu.yaml) too.
 Experimental: it has not run on a real card yet.
 

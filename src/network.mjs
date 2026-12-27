@@ -106,12 +106,13 @@ export class Network {
   }
   /** A new box with only the paper: asks every keeper on the list whether it holds this owner's pieces. */
   async recover() {
-    await Promise.all((await this.ledger.keepers()).map(async (e) => {
+    const all = await this.ledger.keepers(), most = this.maxPrice ?? 2 * usualPrice(all);
+    await Promise.all(all.map(async (e) => {
       try {
         await this.#connect(e.id, e.at); const { user, password } = loginAt(this.recoveryKey, e.id);
         const r = await fetch(`${this.urls.get(e.id)}/${user}/account`, { headers: { authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}` }, signal: AbortSignal.timeout(20_000) });
         if (!r.ok) throw new Error("not here"); const a = await r.json();
-        this.state.change((s) => { s.members[e.id] = { at: e.at, price: a.price, address: a.address, room: a.bytes, since: this.now(), paid: 0, bytes: 0, seen: this.now(), cost: 0 }; });
+        this.state.change((s) => { s.members[e.id] = { at: e.at, price: Math.max(0, Math.min(Number(a.price) || 0, e.price, most)), address: a.address, room: a.bytes, since: this.now(), paid: 0, bytes: 0, seen: this.now(), cost: 0 }; });
       } catch { this.urls.delete(e.id); }
     }));
     return Object.keys(this.members).length;

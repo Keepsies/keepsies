@@ -122,8 +122,8 @@ still shows the friends version; the parts below are built and tested, not yet i
   chain and asks for that block there. The keeper has a day. The chain's rule takes only
   the block and its path up to the root, and nobody can remove a demand that was not
   answered: every owner's box then passes that keeper by, and the coin it burned is worth
-  nothing. A late answer is taken and marked late; three such days in 90 and it is not
-  hired. Both must sign, or an owner could post a root for data it never gave.
+  nothing. A late answer is taken and marked late, for good; three such days in 90 and
+  it is not hired. Both must sign, or an owner could post a root for data it never gave.
   Only the owner may show a root unchanged, and only with its demand: a free
   one in every block could hold off the answer. The policy knows of roots, blocks and
   paths, nothing of how a file was cut or where its

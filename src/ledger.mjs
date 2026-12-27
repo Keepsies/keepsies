@@ -55,10 +55,12 @@ export class Ledger {
   // transaction is good only at its first signer's next nonce, so an owner has an
   // address for each keeper: using one root leaves the others good, and keepers
   // cannot tell that they serve the same one. It gets coin only when it needs it.
-  #side(keeper) { const key = new Uint8Array(hkdfSync("sha256", this.key, "keepsies/v1", `side ${keeper}`, 32)); return { key, address: this.sdk.accountFromPrivateKey(key).address }; }
+  // After a demand was answered late its address can ask no more: the next is used.
+  #side(keeper, turn = 0) { const key = new Uint8Array(hkdfSync("sha256", this.key, "keepsies/v1", `side ${keeper} ${turn}`, 32)); return { key, address: this.sdk.accountFromPrivateKey(key).address }; }
   #rootBody({ keeper, owner, nonce, old, value }) { return { ...this.tx.recordsBody({ signer: owner, nonce: BigInt(nonce), chainPath: this.market.split("/"), fee: this.fee, actions: [{ key: `root/${keeper}/${owner}`, ...(old === null ? {} : { oldValue: old }), newValue: value }] }), signers: [owner, keeper] }; }
   /** Owner: what a keeper needs to know to sign. */
-  async terms(keeper) { const { address: owner } = this.#side(keeper); const entries = await this.#entries(); return { owner, nonce: Number(await this.#nonce(owner)), old: await entries.get(`root/${keeper}/${owner}`) ?? null, height: entries.height }; }
+  async terms(keeper) { const entries = await this.#entries(); let turn = 0; while (/^(asked|late) /.test(await entries.get(`ask/${keeper}/${this.#side(keeper, turn).address}`) ?? "")) turn++;
+    const { address: owner } = this.#side(keeper, turn); return { turn, owner, nonce: Number(await this.#nonce(owner)), old: await entries.get(`root/${keeper}/${owner}`) ?? null, height: entries.height }; }
   /** Keeper: signs `files` files under `root`, for `hold` days from now. */
   async signRoot({ owner, nonce, old, files, root, hold }) {
     const value = rootValue(root, files, await this.height() + hold * this.day, ANSWER * this.day, ASK), body = this.#rootBody({ keeper: this.address, owner, nonce, old, value });
@@ -76,9 +78,9 @@ export class Ledger {
    * for the block. "coin", "root", "ask", or "done": both are there, or it is too late.
    */
   async press(keeper, { terms, signed, file, block }) {
-    const side = this.#side(keeper), entries = await this.#entries(), key = `root/${keeper}/${side.address}`, ask = `ask/${keeper}/${side.address}`, there = await entries.get(key), r = readRoot(signed.value), { height } = entries;
+    const side = this.#side(keeper, terms.turn), entries = await this.#entries(), key = `root/${keeper}/${side.address}`, ask = `ask/${keeper}/${side.address}`, there = await entries.get(key), r = readRoot(signed.value), { height } = entries;
     const post = (body, more = {}) => this.tx.submit(this.sdk, this.node, body, side.key, (url, o) => { const s = this.sdk.signTransactionBody(body, side.key); return fetch(url, { ...o, body: JSON.stringify(this.sdk.transactionPayload({ [s.publicKey]: s.signature, ...more }, body)) }); });
-    const old = await entries.get(ask) ?? null, by = height + r.time + SLACK; if (old?.includes(r.root) || by > r.until) return "done";
+    const old = await entries.get(ask) ?? null, by = height + r.time + SLACK; if (old?.includes(r.root) || /^(asked|late) /.test(old ?? "") || by > r.until) return "done";
     const need = ASK + this.fee * (there === signed.value ? 1n : 2n); if (await this.balance(side.address) < Number(need)) { await this.#send({ actions: [], payments: [{ to: side.address, amount: need }] }); return "coin"; }
     if (there !== signed.value) {
       if (await this.#nonce(side.address) !== BigInt(terms.nonce)) return "done";
@@ -94,9 +96,16 @@ export class Ledger {
     for await (const [key, value] of (await this.#entries()).list(`ask/${this.address}/`)) { const [state, root, files, file, block, by] = value.split(" "); if (state === "asked") out.push({ key, value, owner: key.split("/")[2], root, files: Number(files), file: Number(file), block: Number(block), by: Number(by) }); }
     return out;
   }
-  async answer(ready) { const next = await this.height() + 1; await this.#send({ actions: ready.slice(0, 20).map(({ key, value, by, proof }) => ({ key, oldValue: value, newValue: `${next < by ? "kept" : "late"} ${by} ${proof}` })) }); }
+  /** In one transaction, or, when that is refused, the first that is taken alone: one bad demand must not stand in the way of others. */
+  async answer(ready) {
+    const some = ready.sort((a, b) => a.by - b.by).slice(0, 20); let last;
+    for (const x of [some, ...(some.length > 1 ? some.map((q) => [q]) : [])]) try { return await this.#answer(x); } catch (e) { last = e; }
+    throw last;
+  }
+  // Late in the day it offers more to be taken: others may be filling the blocks.
+  async #answer(ready) { const next = await this.height() + 1, fee = ready[0].by - next < this.day / 2 ? this.fee * 8n : this.fee; await this.#send({ fee, actions: ready.map(({ key, value, by, proof }) => ({ key, oldValue: value, newValue: `${next < by ? "kept" : "late"} ${by} ${proof}` })) }); }
   /** What the chain says became of an owner's demand of a keeper: null, asked, kept or late. */
-  async outcome(keeper) { return (await (await this.#entries()).get(`ask/${keeper}/${this.#side(keeper).address}`))?.split(" ")[0] ?? null; }
+  async outcome(keeper, turn = 0) { return (await (await this.#entries()).get(`ask/${keeper}/${this.#side(keeper, turn).address}`))?.split(" ")[0] ?? null; }
   async balance(address = this.address, chain = this.market) {
     // An address that never had coin is not there.
     try { return Number((await this.reader.account(chain, address)).balance); } catch (e) { if (e.status === 404) return 0; throw e; }

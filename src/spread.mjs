@@ -8,9 +8,9 @@ import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto"
 import http from "node:http";
 import { decode, encode } from "./code.mjs";
 import { fileLeaf, fileTree } from "./merkle.mjs";
-import { SEAL, answers, rootOf } from "./shelf.mjs";
+import { HEAD as PART, SEAL, answers, rootOf } from "./shelf.mjs";
 
-const V2 = "application/vnd.x.restic.rest.v2", TYPES = ["data", "index", "keys", "snapshots"], RECENT = 8, HEAD = 40;
+const V2 = "application/vnd.x.restic.rest.v2", TYPES = ["data", "index", "keys", "snapshots"], RECENT = 8, HEAD = SEAL + PART;
 export const MOST = 25; // parts of a file, when there are as many keepers
 /** How a file is cut for so many keepers: any m of n parts make it whole. It takes 2.5 times its room. */
 export const codeFor = (keepers) => { const n = Math.min(MOST, keepers), m = Math.max(1, Math.floor(n / 2.5)); return { m, n, enough: Math.min(n, m + Math.max(1, (n - m) >> 1)) }; };
@@ -33,11 +33,11 @@ export class Spread {
   order(name) { return this.keepers().map((k) => [sha256(`${k.id} ${name}`), k]).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, k]) => k); }
 
   // A part as a keeper holds it: seal (32), its number, m, n, 0, the file's length (4), then the part.
-  // The seal is over its name and the root of the rest, so a keeper's list of roots shows whose they are.
-  #sealed(path, leaf) { return createHmac("sha256", this.seal).update(path).update("\0").update(leaf).digest(); }
-  #mac(path, rest) { const t = fileTree(rest); return this.#sealed(path, fileLeaf(t.root, t.size)); }
+  // The seal is over its name, which part it is and the root of it all, so a keeper's list shows what each is.
+  #sealed(path, head, leaf) { return createHmac("sha256", this.seal).update(path).update("\0").update(head).update(leaf).digest(); }
+  #mac(path, rest) { const t = fileTree(rest); return this.#sealed(path, rest.subarray(0, PART), fileLeaf(t.root, t.size)); }
   #wrap(path, i, { m, n }, length, part) { const rest = Buffer.concat([Buffer.from([i, m, n, 0, 0, 0, 0, 0]), part]); rest.writeUInt32BE(length, 4); return Buffer.concat([this.#mac(path, rest), rest]); }
-  #head(b) { return { i: b[32], m: b[33], n: b[34], length: b.readUInt32BE(36) }; }
+  #head(b, at = SEAL) { return { i: b[at], m: b[at + 1], n: b[at + 2], length: b.readUInt32BE(at + 4) }; }
   #open(path, b) {
     if (b.length < HEAD || !timingSafeEqual(b.subarray(0, 32), this.#mac(path, b.subarray(32)))) throw new KeeperError("bad", "gave back something else");
     return { ...this.#head(b), part: b.subarray(HEAD) };
@@ -107,14 +107,15 @@ export class Spread {
     await Promise.all(Array.from({ length: 16 }, async () => { for (let name; (name = left.pop());) for (const k of has.get(name)) try { this.sizes.set(`${type}/${name}`, (await this.#peek(k, `${type}/${name}`)).length); break; } catch {} }));
     return names.map((name) => ({ name, size: this.sizes.get(`${type}/${name}`) ?? 0 }));
   }
-  /** What a keeper lists as held, each file under this owner's seal: { files, root, bytes }. Throws "bad" for one that is not. */
+  /** What a keeper lists as held, each file under this owner's seal: { files, root, bytes, parts: Map(path => { i, m, n, length }) }. Throws "bad" for one that is not. */
   async shelf(k) {
-    const list = JSON.parse(await this.#ask(k, "shelf")), names = new Set(); let bytes = 0;
-    for (const [path, root, blocks, seal] of list) {
-      if (names.has(path) || !timingSafeEqual(Buffer.from(seal, "hex"), this.#sealed(path, fileLeaf(Buffer.from(root, "hex"), blocks)))) throw new KeeperError("bad", "lists what it was not given");
-      names.add(path); bytes += SEAL + blocks * 1024;
+    const list = JSON.parse(await this.#ask(k, "shelf")), parts = new Map(); let bytes = 0;
+    for (const [path, root, blocks, seal, head] of list) {
+      const h = Buffer.from(head, "hex");
+      if (parts.has(path) || h.length !== PART || !timingSafeEqual(Buffer.from(seal, "hex"), this.#sealed(path, h, fileLeaf(Buffer.from(root, "hex"), blocks)))) throw new KeeperError("bad", "lists what it was not given");
+      parts.set(path, this.#head(h, 0)); bytes += SEAL + blocks * 1024;
     }
-    return { files: list, root: list.length ? rootOf(list) : null, bytes };
+    return { files: list, root: list.length ? rootOf(list) : null, bytes, parts };
   }
   /**
    * Asks a keeper for blocks it cannot foresee, under a root it signed: the same
@@ -127,23 +128,23 @@ export class Spread {
   }
   /** Asks a keeper to sign a root. */
   async sign(k, what) { return JSON.parse(await this.#ask(k, "sign", { method: "POST", body: JSON.stringify(what) })); }
-  /** Makes missing parts again and gives them to keepers that have none of that file. { made, short }. */
+  /**
+   * Makes missing parts again and gives them to keepers that have none of that
+   * file. { made, short }. A part counts as there when it is on its keeper's shelf,
+   * under the seal: what is on the shelf is what a keeper can be held to.
+   */
   async repair() {
-    let made = 0, short = 0;
-    for (const type of [...TYPES, "config"]) {
-      const { has } = type === "config" ? { has: new Map([["config", []]]) } : await this.holdings(type);
-      for (const [name, holders] of has) {
-        const path = type === "config" ? type : `${type}/${name}`;
-        try {
-          const line = this.order(path), there = new Map(), code = codeFor(line.length);
-          await Promise.all((type === "config" ? line : holders).map(async (k) => { try { const h = await this.#peek(k, path); if (!there.has(h.i)) there.set(h.i, k); } catch {} }));
-          const full = there.size ? Math.min((await this.#peek([...there.values()][0], path)).n, line.length) : code.n; if (there.size >= full) continue;
-          const { body, m, n } = await this.#gather(path), holding = new Set([...there.values()].map((k) => k.id));
-          const missing = encode(body, m, n).map((p, i) => [i, p]).filter(([i]) => !there.has(i)).slice(0, full - there.size).map(([i, p]) => this.#wrap(path, i, { m, n }, body.length, p));
-          const { done } = await this.#deal(path, missing, line.filter((k) => !holding.has(k.id))); made += done; if (done < missing.length) short++;
-        } catch (e) { short++; this.log(`repair of ${path.slice(0, 13)}: ${e.message}`); }
-      }
-    }
+    let made = 0, short = 0; const files = new Map();
+    await Promise.all(this.keepers().map(async (k) => { try { for (const [path, h] of (await this.shelf(k)).parts) { if (!files.has(path)) files.set(path, []); files.get(path).push([k, h]); } } catch (e) { this.log(`keeper ${k.id}: ${e.message}`); } }));
+    // One that no shelf has, though some keeper names it, is a file about to be lost.
+    for (const type of TYPES) for (const name of (await this.holdings(type)).has.keys()) if (!files.has(`${type}/${name}`)) files.set(`${type}/${name}`, []);
+    for (const [path, holders] of files) try {
+      const line = this.order(path), there = new Map(); for (const [k, h] of holders) if (!there.has(h.i)) there.set(h.i, k);
+      const full = Math.min(holders[0]?.[1].n ?? codeFor(line.length).n, line.length); if (there.size >= full) continue;
+      const { body, m, n } = await this.#gather(path), holding = new Set(holders.map(([k]) => k.id));
+      const missing = encode(body, m, n).map((p, i) => [i, p]).filter(([i]) => !there.has(i)).slice(0, full - there.size).map(([i, p]) => this.#wrap(path, i, { m, n }, body.length, p));
+      const { done } = await this.#deal(path, missing, line.filter((k) => !holding.has(k.id))); made += done; if (done < missing.length) short++;
+    } catch (e) { short++; this.log(`repair of ${path.slice(0, 13)}: ${e.message}`); }
     return { made, short };
   }
   /** Makes room for the repository at every keeper. One that has it says so, which is well. */

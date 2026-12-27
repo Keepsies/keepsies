@@ -10,9 +10,9 @@ import { join } from "node:path";
 import { Kept, freePort } from "./process.mjs";
 import { writeFile } from "./files.mjs";
 import { proxy } from "./keep.mjs";
-import { HOLD, Shelf, rootOf } from "./shelf.mjs";
+import { HOLD, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
 
-const DAY = 24 * 3600_000, WEEK = 7 * DAY;
+const DAY = 24 * 3600_000, WEEK = 7 * DAY, OWNERS = 20; // addresses an account may have roots under
 export const GRACE = 30, UNPAID = 1; // days to read after the credit ends; days an account may wait for its first coin
 const ID = /^p[0-9a-f]{32}$/;
 const folderBytes = (dir) => { let n = 0; if (existsSync(dir)) for (const e of readdirSync(dir, { withFileTypes: true, recursive: true })) if (e.isFile()) try { n += statSync(join(e.parentPath, e.name)).size; } catch {} return n; };
@@ -59,9 +59,11 @@ export class Keeper {
         x.spent = Math.min(received, x.spent + (Math.max(used, x.used) / 1e9) * x.price * Math.max(0, now - x.at) / WEEK);
         Object.assign(x, { received, used, at: now }); if (received - x.spent > 0) x.dry = null; else x.dry ??= now;
       });
-      const b = this.accounts[id]; if (b.dry && now - b.dry > (b.received ? GRACE : UNPAID) * DAY) await this.close(id);
+      const b = this.accounts[id]; if (b.dry && now - b.dry > (b.received ? GRACE : UNPAID) * DAY && !(await this.#owes(b))) await this.close(id);
     }
   }
+  /** Whether it can still be asked for what an account has: a slow chain must not make it break its word. */
+  async #owes(a) { const last = Math.max(0, ...Object.values(a.owners ?? {})); return last > 0 && last >= await this.money.height().catch(() => 0); }
   async close(id) { await this.servers.get(id)?.kept.stop(); this.servers.delete(id); this.state.change((s) => { delete s.accounts[id]; }); rmSync(this.#folder(id), { recursive: true, force: true }); rmSync(join(this.dir, `${id}.shelf`), { force: true }); }
   /**
    * Signs a root with an owner that has credit. Until it ends the keeper can be
@@ -70,14 +72,20 @@ export class Keeper {
   async sign(id, { files, ...terms }) {
     const { shelf } = this.servers.get(id), list = await shelf.list(); if (this.accounts[id].dry) throw Object.assign(new Error("Out of credit."), { status: 402 });
     if (!(files > 0 && files <= list.length)) throw new Error("Not so many files.");
-    const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: HOLD }); this.#edit(id, (a) => { a.owner = terms.owner; }); return signed;
+    // Every address it signed for can ask it later, and is one account's alone.
+    const { owner } = terms, mine = this.accounts[id].owners ?? {}; if (typeof owner !== "string" || Object.entries(this.accounts).some(([x, a]) => x !== id && a.owners?.[owner])) throw new Error("Bad request.");
+    if (!mine[owner] && Object.keys(mine).length >= OWNERS) throw new Error("Too many addresses.");
+    const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: HOLD }), { until } = readRoot(signed.value);
+    this.#edit(id, (a) => { (a.owners ??= {})[owner] = Math.max(a.owners[owner] ?? 0, until); }); return signed;
   }
   /** Answers what was asked of it on the chain. One it cannot answer stays there for all to see. */
   async watch() {
     const ready = [];
     for (const q of await this.money.asked()) {
-      const id = Object.keys(this.accounts).find((x) => this.accounts[x].owner === q.owner);
-      try { if (!id) throw new Error("no such owner"); const { shelf } = this.servers.get(id); await shelf.list(); ready.push({ ...q, proof: await shelf.prove(q.files, q.file, q.block) }); } catch (e) { this.log(`cannot answer ${q.owner}: ${e.message}`); }
+      const id = Object.keys(this.accounts).find((x) => this.accounts[x].owners?.[q.owner]);
+      try { if (!id) throw new Error("no such owner"); const { shelf } = this.servers.get(id); await shelf.list(); const proof = await shelf.prove(q.files, q.file, q.block);
+        // One the chain would refuse must not take the others down with it.
+        if (!answers(q.root, q.files, q.file, q.block, proof)) throw new Error("not what was signed for"); ready.push({ ...q, proof }); } catch (e) { this.log(`cannot answer ${q.owner}: ${e.message}`); }
     }
     if (ready.length) await this.money.answer(ready); return ready.length;
   }

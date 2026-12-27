@@ -35,7 +35,10 @@ const parts = {
   async owner() {
     sh("mkdir -p apps/passwords apps/photos data && for i in $(seq 100); do head -c 5000000 /dev/urandom > apps/photos/$i.jpg; done");
     vault(`${process.cwd()}/apps/passwords`); await until("Vaultwarden", async () => (await fetch("http://127.0.0.1:8099/alive")).ok);
-    const r = await fetch("http://127.0.0.1:8099/identity/accounts/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: user.email, name: "Ann", masterPasswordHash: user.hash, key: "2.AAAA|AAAA|AAAA", kdf: 0, kdfIterations: 600000, keys: { publicKey: "AAAA", encryptedPrivateKey: "2.AAAA|AAAA|AAAA" } }) });
+    const post = (path, body) => fetch(`http://127.0.0.1:8099/identity/accounts/register/${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
+    const b64 = (n) => Buffer.alloc(n, 7).toString("base64"), secret = `2.${b64(16)}|${b64(64)}|${b64(32)}`; // of the right shape; the server cannot read them anyway
+    const emailVerificationToken = await (await post("send-verification-email", { email: user.email, name: "Ann" })).json();
+    const r = await post("finish", { email: user.email, emailVerificationToken, masterPasswordHash: user.hash, userSymmetricKey: secret, kdf: 0, kdfIterations: 600000, userAsymmetricKeys: { publicKey: b64(294), encryptedPrivateKey: secret } });
     assert.ok(r.ok, `register: ${r.status} ${await r.text()}`); assert.equal((await signIn()).status, 200);
     await box("Ann"); const { key } = await call("makeKey"); await call("confirmKey", { end: key.slice(-9) }); const id = await connect();
     let s; await watched(() => did("first backup, 500 MB", async () => { await call("backUp"); s = await settled(); })); assert.ok(s.places[0].saved, JSON.stringify(s.places)); assert.deepEqual(s.safety.reasons, []);

@@ -1,7 +1,7 @@
 // What a keeper holds for one owner, as a tree: the root both sign, and the
 // answer to "show me block b of file f". Files are numbered in the order they
 // came and never change, so an older root is that of the first so many of them.
-import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Tree, blocksOf, fileLeaf, fileTree, proofText, readProof } from "./merkle.mjs";
@@ -10,6 +10,7 @@ import { Tree, blocksOf, fileLeaf, fileTree, proofText, readProof } from "./merk
 export const HOLD = 14, ANSWER = 1;
 export const SEAL = 32; // bytes before what a file's tree is of; HEAD more say which part of the file it is
 export const HEAD = 8;
+export const LARGEST = 256e6; // bytes of a file: one bigger is not taken, nor signed for
 const FILE = /^(config|(data|index|keys|snapshots)\/[0-9a-f]{64})$/, name = (path) => path.replace(/^data\/(..)/, "data/$1/$1");
 const leafOf = (f) => fileLeaf(Buffer.from(f[1], "hex"), f[2]);
 /** The root of the first `n` files of a list. */
@@ -31,6 +32,7 @@ export class Shelf {
     return (this.work = this.work.catch(() => {}).then(async () => {
       const there = existsSync(this.folder) ? readdirSync(this.folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(this.folder.length + 1).replace(/^data\/..\//, "data/")) : [];
       for (const path of there.filter((p) => FILE.test(p) && !this.known.has(p)).sort()) {
+        if (statSync(join(this.folder, name(path))).size > LARGEST) continue;
         const b = await readFile(join(this.folder, name(path))); if (b.length < SEAL + HEAD) continue; const t = fileTree(b.subarray(SEAL)), f = [path, t.root.toString("hex"), t.size, b.toString("hex", 0, SEAL), b.toString("hex", SEAL, SEAL + HEAD)];
         appendFileSync(this.index, `${JSON.stringify(f)}\n`); this.files.push(f); this.known.add(path);
       }

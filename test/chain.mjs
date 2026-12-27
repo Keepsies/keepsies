@@ -18,7 +18,7 @@ import { Ledger } from "../src/ledger.mjs";
 import { Network } from "../src/network.mjs";
 import { run } from "../src/process.mjs";
 
-const { LATTICE, HEARTH, RULES, MARKET } = process.env, BASE = 26540, node = `http://127.0.0.1:${BASE + 2}`, market = "Nexus/market", names = "Nexus/names";
+const { LATTICE, HEARTH, RULES, MARKET } = process.env, BASE = 26540, node = `http://127.0.0.1:${BASE + 2}`, market = "Nexus/market", kindling = "Nexus/kindling";
 const sdk = await import(join(HEARTH, "vendor/lattice-sdk.js")), { moduleCID } = await import(join(HEARTH, "client/records.mjs"));
 const root = mkdtempSync(join(tmpdir(), "keepsies-chain-")), chain = join(root, "chain"), ends = [], t0 = Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a), held = (value) => ({ value, change(f) { f(this.value); } });
@@ -28,14 +28,14 @@ const started = (args) => { const log = openSync(join(root, "node.log"), "a"), c
 try {
   mkdirSync(chain); const lattice = (...a) => execFileSync(LATTICE, [...a, "--root", chain], { encoding: "utf8" }); lattice("init");
   const conf = join(chain, "lattice.json"); writeFileSync(conf, JSON.stringify({ ...JSON.parse(readFileSync(conf)), listen: BASE, rpc: BASE + 1, publicRead: BASE + 2, webSocket: 0, publicSubmit: true, publicSubmitRate: 1000, publicReadMaxRate: 100000, minRelayFee: 1, peers: [] }));
-  const spec = JSON.parse(readFileSync(join(MARKET, "spec-v4.json"))), bank = randomBytes(32), as = (key) => Ledger.open({ hearth: HEARTH, node, market, names, key, day: 40 }), bankAddress = sdk.accountFromPrivateKey(new Uint8Array(bank)).address;
-  for (const [path, module] of [[market, RULES], [names]]) {
+  const spec = JSON.parse(readFileSync(join(MARKET, "spec-v4.json"))), bank = randomBytes(32), as = (key) => Ledger.open({ hearth: HEARTH, node, market, kindling, key, day: 40 }), bankAddress = sdk.accountFromPrivateKey(new Uint8Array(bank)).address;
+  for (const [path, module] of [[market, RULES], [kindling]]) {
     const file = join(root, "spec.json"); writeFileSync(file, JSON.stringify({ ...spec, targetBlockTime: 2000, wasmPolicies: module ? [{ ...spec.wasmPolicies[0], moduleCID: moduleCID(sdk, readFileSync(module).toString("base64")) }] : [] }));
     lattice("child", "create", path, "--spec", file, ...(module ? ["--policy-module", module] : []), "--premine-to", bankAddress);
   }
   started(["up"]); await until("the node", async () => (await fetch(`${node}/health`)).ok);
-  writeFileSync(join(chain, "miner.json"), JSON.stringify({ worker: "cpu", workers: 1, batchSize: 100000, recipients: { Nexus: bankAddress, [market]: bankAddress, [names]: bankAddress } })); started(["mine", "run"]);
-  const purse = await as(bank); await until("both chains", async () => (await purse.balance()) > 0 && (await purse.balance(bankAddress, names)) > 0, 30); say("the chains run");
+  writeFileSync(join(chain, "miner.json"), JSON.stringify({ worker: "cpu", workers: 1, batchSize: 100000, recipients: { Nexus: bankAddress, [market]: bankAddress, [kindling]: bankAddress } })); started(["mine", "run"]);
+  const purse = await as(bank); await until("both chains", async () => (await purse.balance()) > 0 && (await purse.balance(bankAddress, kindling)) > 0, 30); say("the chains run");
 
   const keepers = []; for (let i = 0; i < 14; i++) {
     const ledger = await as(randomBytes(32)), k = new Keeper({ dir: join(root, `keeper${i}`), money: ledger, settings: held({ offer: { on: true, bytes: 25e6, price: 100 + i } }), state: held({ accounts: {} }) });
@@ -43,8 +43,8 @@ try {
     const stop = async () => { if (off) return; off = true; clearInterval(timer); server.closeAllConnections(); server.close(); await k.stop(); }; ends.unshift(stop); keepers.push({ k, ledger, stop, at: `http://127.0.0.1:${server.address().port}`, dir: join(root, `keeper${i}`) });
   }
   const owner = newKey(), mine = await as(coinKey(owner)), send = async (chainPath, payments) => { const { nonce } = await purse.reader.account(chainPath, bankAddress); await purse.tx.submit(sdk, node, purse.tx.recordsBody({ signer: bankAddress, nonce, chainPath: chainPath.split("/"), actions: [], payments, fee: 1n }), new Uint8Array(bank)); };
-  await send(market, [{ to: mine.address, amount: 5000n }, ...keepers.map((x) => ({ to: x.ledger.address, amount: 50n }))]); await send(names, keepers.map((x) => ({ to: x.ledger.address, amount: 300n })));
-  await until("their coin", async () => (await mine.balance()) === 5000 && (await mine.balance(keepers[13].ledger.address, names)) === 300);
+  await send(market, [{ to: mine.address, amount: 5000n }, ...keepers.map((x) => ({ to: x.ledger.address, amount: 50n }))]); await send(kindling, keepers.map((x) => ({ to: x.ledger.address, amount: 300n })));
+  await until("their coin", async () => (await mine.balance()) === 5000 && (await mine.balance(keepers[13].ledger.address, kindling)) === 300);
   await Promise.all(keepers.map((x) => x.ledger.publish({ at: x.at, price: x.k.offer.price, free: x.k.free() }))); await until("the list", async () => (await mine.keepers()).length === 14); say("fourteen keepers offer 25 MB each on the public list");
   await Promise.all(keepers.slice(0, 13).map((x, i) => x.ledger.burn(i ? 100 : 200)));
   await until("the burns", async () => { const l = await mine.keepers(), of = (i) => l.find((e) => e.id === keepers[i].ledger.address).burned; return of(0) === 200 && of(12) === 100 && of(13) === 0; }); say("thirteen burned coin for their name, one did not");

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { Kept, freePort } from "./process.mjs";
 import { writeFile } from "./files.mjs";
 import { proxy } from "./keep.mjs";
-import { HOLD, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
+import { HOLD, LARGEST, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
 
 const DAY = 24 * 3600_000, WEEK = 7 * DAY, OWNERS = 20; // addresses an account may have roots under
 export const GRACE = 30, UNPAID = 1; // days to read after the credit ends; days an account may wait for its first coin
@@ -82,8 +82,9 @@ export class Keeper {
   async watch() {
     const ready = [];
     for (const q of await this.money.asked()) {
+      if (ready.length === 20) break; // the soonest due first, and no more than go at once
       const id = Object.keys(this.accounts).find((x) => this.accounts[x].owners?.[q.owner]);
-      try { if (!id) throw new Error("no such owner"); const { shelf } = this.servers.get(id); await shelf.list(); const proof = await shelf.prove(q.files, q.file, q.block);
+      try { if (!id) throw new Error("no such owner"); const { shelf } = this.servers.get(id); await shelf.list().catch((e) => this.log(`shelf: ${e.message}`)); const proof = await shelf.prove(q.files, q.file, q.block);
         // One the chain would refuse must not take the others down with it.
         if (!answers(q.root, q.files, q.file, q.block, proof)) throw new Error("not what was signed for"); ready.push({ ...q, proof }); } catch (e) { this.log(`cannot answer ${q.owner}: ${e.message}`); }
     }
@@ -108,6 +109,8 @@ export class Keeper {
           if (rest === "sign") return say(200, await this.sign(id, q));
           const out = []; for (const [f, b] of q.asked.slice(0, 200)) out.push(await server.shelf.prove(q.files, f, b).catch(() => null)); return say(200, out);
         }
+        // A file must be read whole to answer for it.
+        if (req.method === "POST" && !(Number(req.headers["content-length"] ?? (rest === "?create=true" ? 0 : NaN)) <= LARGEST)) { req.resume(); return say(413); }
         // 402: out of credit. Its folders may be made, and all of it read.
         if (req.method === "POST" && rest !== "?create=true" && this.accounts[id].dry) { req.resume(); return say(402); }
         proxy(req, res, server.port, req.url.slice(id.length + 1));

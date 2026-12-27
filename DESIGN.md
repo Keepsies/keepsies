@@ -103,7 +103,7 @@ still shows the friends version; the parts below are built and tested, not yet i
   what that address received is its credit, and storing uses it up. Nothing is taken
   before the first coin. When the credit ends, what is there can be read for 30 days:
   an owner whose box died must be able to come back.
-- **Coin burned is a keeper's name, on a chain of its own** (`draw` in `src/network.mjs`).
+- **Coin burned is a keeper's name, on a chain of its own, Kindling** (`draw` in `src/network.mjs`).
   A keeper burns that chain's coin at an address made from its own, a plain transfer
   nobody can undo; the chain needs no rules. A market's policy cannot be changed, only
   its chain begun again, with all coin on it gone: names must outlive that, and can serve
@@ -150,7 +150,7 @@ What this does not solve:
 - **A new box asks the whole list.** Fine for hundreds of keepers, slow for many thousands.
 - **The box sends all 2.5 times itself**, so a first backup takes 2.5 times as long as its
   size suggests. And to make one missing part again it must fetch a whole file's worth.
-- **The chain of names costs coin to host**, and must be mined well: whoever mines most
+- **Kindling costs coin to host**, and must be mined well: whoever mines most
   of a young one gets most of its coin, and so most of the names.
 
 ## Hearth

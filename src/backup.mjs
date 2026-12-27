@@ -1,6 +1,7 @@
 // Backs up the apps' folders to other places with restic, checks the copies,
 // and restores them. restic encrypts everything before it leaves.
 import { randomBytes } from "node:crypto";
+import { rm, statfs } from "node:fs/promises";
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,8 @@ import { findDatabases } from "./databases.mjs";
 const HOUR = 3600_000, DAY = 24 * HOUR;
 export const PARTS = 8; // a check reads one part of a copy; all of it in this many
 const SNAPSHOT = join(dirname(fileURLToPath(import.meta.url)), "snapshot-sqlite.mjs");
+const CHECK = join(dirname(fileURLToPath(import.meta.url)), "check-sqlite.mjs");
+const SPARE = 2e9; // a drill leaves this much of the disk free
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no I, O, 0 or 1
 
 /** 160 random bits, written to be copied by hand. */
@@ -26,9 +29,10 @@ const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
 export class Backup {
-  /** dirs: { apps, own, staging, cache, restore }; own: this box's files, backed up as the app `_box`. */
+  /** dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
   constructor({ dirs, restic = "restic", url = (place) => place.url, settings, state, log = () => {} }) {
     Object.assign(this, { dirs, program: restic, url, settings, state, log });
+    rmSync(dirs.drill, { recursive: true, force: true }); // from a drill that was cut short
     for (const d of ["staging", "cache", "restore"]) mkdirSync(dirs[d], { recursive: true });
   }
   /** Where each app's data is, by name: a folder in the apps' folder, or a Docker volume. Never this box's own data. */
@@ -193,16 +197,56 @@ export class Backup {
     if (!snapshot) throw new Error("That backup is not there any more.");
     const name = `${snapshot.app}-${snapshot.time.slice(0, 19).replace(/[:T]/g, "-")}-${randomBytes(2).toString("hex")}`;
     const to = join(this.dirs.restore, name);
-    if (snapshot.app === "_box") await this.restic(place, ["restore", id, "--target", to]);
-    // The app's folder first, then the copies of its databases, into their places.
-    else for (const path of snapshot.paths.sort((a, b) => a.includes("/staging/") - b.includes("/staging/"))) await this.restic(place, ["restore", `${id}:${path}`, "--target", to]);
+    await this.#fetch(place, snapshot, to);
     return { name, path: to };
+  }
+  async #fetch(place, { id, app, paths }, to, args = [], options = {}) {
+    if (app === "_box") return this.restic(place, ["restore", id, "--target", to, ...args], options);
+    // The app's folder first, then the copies of its databases, into their places.
+    for (const path of paths.sort((a, b) => a.includes("/staging/") - b.includes("/staging/"))) await this.restic(place, ["restore", `${id}:${path}`, "--target", to, ...args], options);
+  }
+  async #latest(place) {
+    const latest = new Map();
+    for (const x of await this.snapshots(place)) if (!latest.has(x.app)) latest.set(x.app, x);
+    return latest;
+  }
+  /**
+   * As if this box were gone: gets the newest backup of every app back from one
+   * place, using nothing kept here, opens its databases, and deletes it again.
+   * One app at a time, so it needs room for the largest only. Notes and returns
+   * { at, ms, bytes, databases, asOf, apps: [names], failed, gaps: [texts] }.
+   */
+  async drill(place, { step = () => {}, signal } = {}) {
+    const dir = this.dirs.drill, options = { signal }, fresh = ["--no-cache"], problems = this.state.value.problems ?? {};
+    const latest = await this.#latest(place), r = { ms: 0, bytes: 0, databases: 0, apps: [], failed: [], gaps: [] };
+    for (const app of this.chosen()) if (!latest.has(app)) r.gaps.push(`${app} is not in this backup.`);
+    try {
+      for (const [app, snapshot] of latest) {
+        const name = app === "_box" ? "This box's settings" : app; step(`${name}, ${r.apps.length + r.failed.length + 1} of ${latest.size}`);
+        await rm(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+        try {
+          const bytes = JSON.parse((await this.restic(place, ["stats", ...fresh, "--mode", "restore-size", "--json", snapshot.id], options)).out).total_size, disk = await statfs(dir);
+          if (disk.bavail * disk.bsize < bytes + SPARE) { r.gaps.push(`${name} was not tried: this box has no room for its ${Math.ceil(bytes / 1e9)} GB.`); continue; }
+          const began = Date.now(); await this.#fetch(place, snapshot, dir, fresh, options); r.ms += Date.now() - began; r.bytes += bytes;
+        } catch (e) {
+          if (e.kind !== "failed" || /no space left/i.test(e.message)) throw e;
+          await this.reach(place); // out of reach is not damage
+          r.failed.push(`${name} did not come back: ${e.message}`); continue;
+        }
+        const broken = [];
+        for (const path of findDatabases(dir).sqlite) { if ((await run(process.execPath, ["--no-warnings", CHECK, join(dir, path)], options)).code) broken.push(path); else r.databases++; }
+        if (broken.length) { r.failed.push(`${name} came back, but its database ${broken[0]} is broken.`); continue; }
+        r.apps.push(name); if (!r.asOf || snapshot.time < r.asOf) r.asOf = snapshot.time;
+        for (const x of problems[app] ?? []) r.gaps.push(`${name}: ${x}`);
+      }
+    } finally { await rm(dir, { recursive: true, force: true }); }
+    if (!latest.size) throw new Error(`There is no backup at ${place.name} yet.`);
+    r.at = Date.now(); this.#note(place, (p) => { p.drill = r; });
+    return r;
   }
   /** Restores a few files and reads them, as practice. restic verifies every byte as it does. */
   async practise(place) {
-    const latest = new Map();
-    for (const x of await this.snapshots(place)) if (!latest.has(x.app)) latest.set(x.app, x);
-    let files = 0;
+    const latest = await this.#latest(place); let files = 0;
     for (const { id } of latest.values()) {
       const small = [];
       await this.restic(place, ["ls", "--json", id], { onLine: (l) => { try { const n = JSON.parse(l); if (n.type === "file" && n.size < 20e6) { small.push(n); if (small.length > 5000) small.splice(Math.floor(Math.random() * small.length), 1); } } catch {} } });
@@ -240,6 +284,7 @@ export class Backup {
     if (!s.keyConfirmed) return list;
     for (const { id, name } of s.places) {
       const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "refused", "wrongKey"].includes(p.error.kind);
+      for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
       if (p.damage) list.push({ key: `${id} damage`, text: `The copy at ${name} is damaged: ${p.damage.message}` });
       else if (p.error && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
       if (p.saved && !p.damage && now - p.saved > 2 * DAY) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });

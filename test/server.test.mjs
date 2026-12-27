@@ -50,6 +50,9 @@ test("a friend's invitation, a backup, and a restore, all from the page", async 
   for (const x of snapshots) { await ann.call("restore", { id: s.places[0].id, snapshot: x.id }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
     const files = readdirSync(s.last.result.path, { recursive: true }); assert.ok(files.some((f) => f.endsWith(x.app === "notes" ? "a.txt" : "settings.json")), files.join()); }
   assert.equal(readFileSync(join(root, "ann/apps/notes/a.txt"), "utf8"), "remember");
+  assert.match((await ann.call("drill", { id: s.places[0].id, key: key.replace(/^./, (c) => c === "A" ? "B" : "A") })).error, /not this box's recovery key/);
+  await ann.call("drill", { id: s.places[0].id, key: key.toLowerCase() }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
+  assert.deepEqual([s.places[0].drill.apps.sort(), s.places[0].drill.failed, s.places[0].drill.gaps], [["This box's settings", "notes"], [], []]);
 });
 test("Docker volumes are apps too, and a box never backs itself up", async () => {
   const volumes = join(root, "volumes"), own = join(root, "ann/apps/keepsies/data");

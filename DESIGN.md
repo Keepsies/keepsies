@@ -44,6 +44,10 @@ backup format and no cryptography.
   copy (`restic check --read-data-subset`), so all of it is read over time. A
   host that lost data is found, and the copy made again elsewhere.
 - **Practise restoring.** Each month it restores a few files and compares them.
+- **The fire drill.** The owner starts it, with the key typed from paper. It uses no
+  cache and nothing else kept here but the place's login, which a lost box gets
+  again from its friend. One app at a time, so it needs room for the largest only.
+  What it could not try or find is named, and then it has not simply passed.
 - **The recovery key is on paper.** Without it nobody can restore, us included.
   Setup does not finish until the owner has typed part of it back.
 

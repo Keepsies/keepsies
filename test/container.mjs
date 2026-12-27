@@ -29,6 +29,7 @@ try {
   const snap = (await ann("snapshots", { id: s.places[0].id })).snapshots.find((x) => x.app === "notes");
   await ann("restore", { id: s.places[0].id, snapshot: snap.id }); s = await settled(); assert.equal(s.last.ok, true, s.last.error);
   assert.equal(docker("exec", "boxtest-ann", "cat", `${s.last.result.path}/a.txt`), "remember");
+  await ann("drill", { id: s.places[0].id, key }); s = await settled(); const d = s.places[0].drill; assert.ok(d, s.last.error); assert.deepEqual([d.failed, d.gaps], [[], []]); assert.equal(d.apps.length, 2); console.log(`drill passed in ${d.ms} ms`);
   await ann("mining", { on: true, threads: 1 }); await ann("timetable", { windows: [], always: false }); assert.equal((await ann("status")).mining.running, false);
   const t = Date.now(); docker("stop", "-t", "100", "boxtest-ann"); assert.ok(Date.now() - t < 60_000); assert.equal(docker("inspect", "-f", "{{.State.ExitCode}}", "boxtest-ann"), "0");
   docker("start", "boxtest-ann"); await until("the page again", () => ann("hello")); console.log("ok");

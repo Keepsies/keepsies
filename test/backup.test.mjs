@@ -21,7 +21,7 @@ async function keeper(name) {
   return { settings, keep };
 }
 function owner(name, apps) {
-  const dir = join(root, name), dirs = { apps, own: [], staging: join(dir, "staging"), cache: join(dir, "cache"), restore: join(dir, "restore") };
+  const dir = join(root, name), dirs = { apps, own: [], staging: join(dir, "staging"), cache: join(dir, "cache"), restore: join(dir, "restore"), drill: join(dir, "drill") };
   const settings = new Store(join(dir, "settings.json"), SETTINGS), state = new Store(join(dir, "state.json"), STATE);
   return { settings, state, dirs, backup: new Backup({ dirs, settings, state }) };
 }
@@ -73,6 +73,14 @@ test("a lost box comes back from a friend with the key and a new invitation", as
   ann.settings.change((s) => { s.places = [again, atCat]; }); atBob = again;
 });
 
+test("a fire drill gets everything back, opens the databases, and leaves nothing behind", async () => {
+  const steps = [], r = await ann.backup.drill(atBob, { step: (x) => steps.push(x) });
+  assert.deepEqual([r.apps.sort(), r.failed, r.gaps, r.databases], [["passwords", "photos"], [], [], 1]); assert.ok(r.bytes >= 4e6 && r.ms > 0); assert.equal(steps.length, 2);
+  assert.equal(existsSync(ann.dirs.drill), false); assert.equal(ann.state.value.places.b.drill.at, r.at);
+  mkdirSync(join(apps, "new")); writeFileSync(join(apps, "new/x"), "x");
+  try { assert.deepEqual((await ann.backup.drill(atBob)).gaps, ["new is not in this backup."]); } finally { rmSync(join(apps, "new"), { recursive: true }); }
+  const stop = new AbortController(); await assert.rejects(ann.backup.drill(atBob, { signal: stop.signal, step: () => stop.abort() }), { name: "AbortError" }); assert.equal(existsSync(ann.dirs.drill), false);
+});
 test("the keeper cannot read it, and another key cannot open it", async () => {
   const files = readdirSync(join(root, "Bob/keep"), { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
   for (const f of files) assert.equal(readFileSync(join(f.parentPath, f.name)).includes("-photo"), false);
@@ -112,6 +120,7 @@ test("a damaged or deleted copy is found, and never made anew quietly", async ()
   for (const f of data) { const p = join(f.parentPath, f.name); chmodSync(p, 0o600); const b = readFileSync(p); b[b.length >> 1] ^= 1; writeFileSync(p, b); }
   for (let i = 0; i < 8 && !ann.state.value.places.c.damage; i++) await ann.backup.check(atCat);
   assert.match(ann.backup.safety().reasons.join(), /Cat is damaged/);
+  const r = await ann.backup.drill(atCat).catch((e) => e); assert.ok(r instanceof Error || r.failed.length, JSON.stringify(r)); if (r.failed) assert.match(ann.backup.safety().reasons.join(), /fire drill at Cat failed/);
   rmSync(join(root, "Cat/keep", atCat.user), { recursive: true, force: true }); mkdirSync(join(root, "Cat/keep", atCat.user)); await cat.keep.renew(atCat.user);
   const now = place(cat.keep.invitation(atCat.user), "c"); await reachable(now); ann.settings.change((s) => { s.places = [now]; });
   await ann.backup.backUp();

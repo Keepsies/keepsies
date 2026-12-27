@@ -70,6 +70,12 @@ and give its address under *Settings*.
 | week | reads an eighth of each copy back and verifies it |
 | month | restores a few files as practice |
 
+**Fire drill.** Press it once your first backup is done, and after any big change.
+It acts as if this box were gone: you type the key from your paper, and it gets
+everything back from one friend, opens the SQLite databases, and says how long it
+took and what was missing. Then it deletes what it got. It needs free room for your
+largest app, and can take hours.
+
 **Databases.** SQLite databases are copied safely while in use. PostgreSQL and
 MySQL ones are not copied: the app must write a dump beside them each day. The
 page says which app has none.

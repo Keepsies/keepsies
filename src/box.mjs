@@ -32,7 +32,7 @@ export class Box {
     this.backup = new Backup({ url: (place) => this.door.url(place), settings: this.settings, state: this.state, log, restic: programs.restic, dirs: {
       // Its settings and its keys, not the chains: the network has those.
       apps, volumes, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
-      staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore") } });
+      staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore"), drill: join(data, "drill") } });
     this.keep = new Keep({ dir: join(data, "keep"), settings: this.settings, door: this.door, as, log, program: programs.restServer });
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
@@ -76,9 +76,10 @@ export class Box {
   job(what, place, work) {
     if (this.busy) throw new Error("It is busy with something else. Try again when that is done.");
     this.busy = { what, place: place?.name, since: Date.now() };
-    work().then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
+    const busy = this.busy, stopper = this.stopper = new AbortController();
+    work({ signal: stopper.signal, step: (text) => { busy.step = text; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
   }
-  async stop() { clearInterval(this.timer); clearTimeout(this.soon); await Promise.all([this.keep.stop(), this.door.stop(), this.node.stop()]); }
+  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); await Promise.all([this.keep.stop(), this.door.stop(), this.node.stop()]); }
 
   async #password(password) { const salt = randomBytes(16); return { salt: salt.toString("hex"), hash: (await hash(password, salt, 32)).toString("hex") }; }
   #session() { const id = randomBytes(32).toString("base64url"); this.sessions.set(id, Date.now() + 30 * 24 * 3600_000); return { session: id }; }
@@ -173,6 +174,13 @@ export class Box {
     backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, () => this.backup.backUp()); },
     check: ({ id }) => { const p = this.#place(id); this.job("check", p, () => this.backup.check(p)); },
     practise: ({ id }) => { const p = this.#place(id); this.job("practise", p, () => this.backup.practise(p)); },
+    /** The key is typed from paper: a drill that used the one kept here would not show that the paper is right. */
+    drill: ({ id, key }) => {
+      const p = this.#place(id);
+      if (cleanKey(key) !== this.settings.value.recoveryKey) throw new Error("That is not this box's recovery key. Compare your paper with the key shown under Recovery key.");
+      this.job("drill", p, (o) => this.backup.drill(p, o));
+    },
+    stopDrill: () => { if (this.busy?.what === "drill") this.stopper.abort(); },
     tidy: ({ id }) => { const p = this.#place(id); this.job("tidy", p, () => this.backup.tidy(p)); },
     snapshots: async ({ id }) => ({ snapshots: await this.backup.snapshots(this.#place(id)) }),
     restore: ({ id, snapshot }) => { const p = this.#place(id); if (!/^[0-9a-f]{64}$/.test(snapshot)) throw new Error("No such backup."); this.job("restore", p, () => this.backup.restore(p, snapshot)); },

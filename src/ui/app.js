@@ -46,7 +46,7 @@ const pages = {
       ...s.safety.reasons.map((r) => el("p", { class: "bad" }, r)),
       s.safety.level === "safe" && el("p", {}, `${s.safety.good} copies in other homes, each read back and checked.`),
       s.safety.level === "started" && el("p", {}, "A copy counts once another home has it and it was read back. The first check runs within a day of the first backup, or press Check."),
-      s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}.`) : s.last && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this box's data folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
+      s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this box's data folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
       s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every day at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
     if (!s.keyConfirmed) { out.push(keyCard()); return out; }
     if (!s.started && s.places.length) out.push(startCard());
@@ -54,6 +54,7 @@ const pages = {
       el("ul", {}, s.places.map(placeRow)),
       form([field("Invitation from a friend who has Keepsies too", { name: "invitation", rows: 2, placeholder: "keepsies1.…", required: true })], "Connect", async (v) => { say("Finding their box. This can take half a minute."); const r = await call("addPlace", v); setTimeout(() => say(r.problem ? `Added, but not connected yet: ${r.problem}` : `Connected to ${r.name}.`), 100); }),
       s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("addPlace", { disk: true })))));
+    if (s.places.some((p) => p.saved)) out.push(drillCard());
     out.push(card("What is backed up", s.apps.length ? el("ul", {}, s.apps.map((a) => el("li", {}, check(a.name, a.name, a.on, async (e) => { try { await call("chooseApp", { name: a.name, on: e.target.checked }); await draw(); } catch (x) { say(x.message); } }), a.problems.map((p) => el("p", { class: "bad" }, p)), a.on && a.skipped.length > 0 && el("p", { class: "warn" }, `Not backed up: ${a.skipped.join(", ")}`),
         a.on && button(shown[`app ${a.name}`] ? "Close folders" : "Choose folders…", async () => { shown[`app ${a.name}`] = !shown[`app ${a.name}`]; if (shown[`app ${a.name}`]) await openFolder(a.name, ""); }), shown[`app ${a.name}`] && folderList(a.name, "")))) : el("p", {}, "No apps were found. In the Compose file, put the folder that holds your apps' data in front of :/apps:ro."),
       el("p", { class: "soft" }, "Leave out what you could get again, such as films, or footage: it fills your friends' disks."),
@@ -115,7 +116,8 @@ const pages = {
     card("Daily backup", form([field("Hour, 0 to 23", { name: "hour", type: "number", min: 0, max: 23, value: s.backupHour })], "Save", (v) => call("backupHour", v), "Saved."))];
   },
 };
-const WHAT = { backup: "backing up", check: "checking a copy", practise: "a practice restore", tidy: "deleting old backups", restore: "restoring" };
+const WHAT = { backup: "backing up", check: "checking a copy", practise: "a practice restore", tidy: "deleting old backups", restore: "restoring", drill: "a fire drill" };
+const lasted = (ms) => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} seconds` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3600_000).toFixed(1)} hours`;
 /** The first backup waits for this: what it will send, and whether it fits. */
 function startCard() {
   if (!shown.weight) { shown.weight = "asked"; call("weigh").then((w) => { shown.weight = w; draw(); }, (e) => { shown.weight = null; say(e.message); }); }
@@ -123,6 +125,18 @@ function startCard() {
   const tight = s.places.filter((p) => p.bytes && p.bytes < shown.weight.bytes), big = Object.entries(shown.weight.apps).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(([, n]) => n);
   return card("Ready to start", el("p", {}, `The first backup sends about ${size(shown.weight.bytes)}. After that, only what changed.`), big.length > 0 && el("p", { class: "soft" }, `Largest: ${big.map(([n, b]) => `${n} ${size(b)}`).join(", ")}. Leave out below what you could get again.`),
     tight.map((p) => el("p", { class: "warn" }, `${p.name} gives you ${size(p.bytes)}, which may not hold it.`)), button("Start", () => call("backUp"), { kind: "go" }), " ", button("Add up again", async () => { shown.weight = null; }));
+}
+/** Proof that everything comes back, and how long it takes. */
+function drillCard() {
+  const from = s.places.filter((p) => p.saved);
+  return card("Fire drill", el("p", {}, "If this box died today, would everything come back? This gets all of it from a friend with only your paper key, opens the databases, times it, and deletes it again. Nothing you have is changed."),
+    from.filter((p) => p.drill).map(({ name, drill: d }) => el("div", {},
+      el("h3", { class: d.failed.length ? "bad" : d.gaps.length ? "warn" : "good" }, d.failed.length ? `Failed: not everything came back from ${name}` : d.gaps.length ? `Passed in part: ${name}` : `Passed: everything came back from ${name}`),
+      d.apps.length > 0 && el("p", {}, `${size(d.bytes)} in ${lasted(d.ms)}, as it was on ${new Date(d.asOf).toLocaleString()}: ${d.apps.join(", ")}.${d.databases ? ` Databases opened: ${d.databases}.` : ""}`),
+      d.failed.map((x) => el("p", { class: "bad" }, x)), d.gaps.map((x) => el("p", { class: "warn" }, x)), el("p", { class: "soft" }, `Done ${ago(d.at)}.`))),
+    s.busy?.what === "drill" ? el("div", { class: "row" }, el("span", {}, `Running, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`), button("Stop", () => call("stopDrill")))
+    : form([el("label", {}, "Get it back from", el("select", { name: "id" }, from.map((p) => el("option", { value: p.id }, p.name)))), field("Your recovery key, from the paper", { name: "key", autocomplete: "off", spellcheck: false, required: true })], "Start the drill", (v) => call("drill", v), "Started."),
+    el("p", { class: "soft" }, "It downloads everything, which can take hours. The daily backup waits until it ends."));
 }
 function keyCard() {
   if (shown.newKey) return card("Write this down on paper", el("p", {}, "If this box is lost, this key opens your backups. Without it they are gone: nobody else has it."), el("pre", { class: "key" }, shown.newKey),

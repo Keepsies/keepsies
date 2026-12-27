@@ -69,7 +69,9 @@ export class Keeper {
    * Signs a root with an owner that has credit. Until it ends the keeper can be
    * asked for any block under it; HOLD is well short of GRACE, so it still has them.
    */
-  async sign(id, { files, ...terms }) {
+  sign(id, terms) { const r = this.#signing.then(() => this.#sign(id, terms)); this.#signing = r.catch(() => {}); return r; }
+  #signing = Promise.resolve(); // one at a time: each counts those before it
+  async #sign(id, { files, ...terms }) {
     const { shelf } = this.servers.get(id), list = await shelf.list(); if (this.accounts[id].dry) throw Object.assign(new Error("Out of credit."), { status: 402 });
     if (!(files > 0 && files <= list.length)) throw new Error("Not so many files.");
     // Every address it signed for can ask it later, and is one account's alone.

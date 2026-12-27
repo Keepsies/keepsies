@@ -61,5 +61,7 @@ await onChains(26540, async ({ root, node, sdk, as, send, until, say, ends }) =>
   await net.fill(); await net.pay(0.016e9); await paidUp(net); const mended = await net.spread.repair(); assert.equal(mended.short, 0); say(`${mended.made} parts made again`);
 
   const again = network(await as(coinKey(owner))); assert.ok(await again.recover() >= 10); await same(again); say("a new box, with only the recovery key, got every photo back");
+  // What a node says of a second transaction at a nonce, at the same fee: the client goes by these words.
+  await until("a refusal of a second one", async () => { const { nonce } = await mine.reader.account(market, mine.address), pay = (n) => mine.tx.submit(sdk, node, mine.tx.recordsBody({ signer: mine.address, nonce, chainPath: market.split("/"), actions: [], payments: [{ to: keepers[0].ledger.address, amount: n }], fee: 1n }), mine.key); await pay(1n); try { await pay(2n); } catch (e) { return /feeTooLow/.test(e.message); } }); say("a node names a fee too low to take another's place");
   const income = await Promise.all(keepers.map(async ({ k }) => { let n = 0; for (const a of Object.values(k.accounts)) n += await mine.balance(a.address); return n; })); say("coin each keeper holds:", income.join(", "), "; the owner has", await again.ledger.balance());
 });

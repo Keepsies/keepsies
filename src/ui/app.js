@@ -127,7 +127,7 @@ function startCard() {
   if (shown.weight === "asked") return card("Ready to start", el("p", {}, "Adding up what there is…"));
   const paid = s.storage.on && s.storage.usual * shown.weight.bytes * s.storage.times / 1e9, big = Object.entries(shown.weight.apps).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(([, n]) => n);
   return card("Ready to start", el("p", {}, `The first backup sends about ${size(shown.weight.bytes)}. After that, only what changed.`), big.length > 0 && el("p", { class: "soft" }, `Largest: ${big.map(([n, b]) => `${n} ${size(b)}`).join(", ")}. Leave out below what you could get again.`),
-    paid > 0 && el("p", { class: s.storage.coin >= paid ? "" : "warn" }, `On the network that costs about ${number(Math.ceil(paid))} coin a week. You have ${number(s.storage.coin)}. Each keeper is paid a week ahead.`), button("Start", () => call("backUp"), { kind: "go" }), " ", button("Add up again", async () => { shown.weight = null; }));
+    paid > 0 && el("p", { class: s.storage.coin >= paid * 10 / 7 ? "" : "warn" }, `On the network that costs about ${number(Math.ceil(paid))} coin a week. You have ${number(s.storage.coin)}. Each keeper is paid about once a week, up to ten days ahead.`), button("Start", () => call("backUp"), { kind: "go" }), " ", button("Add up again", async () => { shown.weight = null; }));
 }
 /** Proof that everything comes back, and how long it takes. */
 function drillCard() {

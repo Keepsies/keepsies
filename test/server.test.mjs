@@ -66,7 +66,7 @@ test("a box offers room, burns kindling for its name, is hired, and what it earn
   // One of Ann's keepers is gone: Bob is the only other there is.
   const [gone] = net.keepers; await gone.stop(); net.books.list.delete(gone.id); ann.box.storage.members.change((m) => { m.members[gone.id].seen -= 4 * 86400e3; }); ann.box.storage.at = {}; await ann.box.tick(); s = await settled(ann);
   assert.ok(s.storage.keepers.some((k) => k.id === st.earner.address), JSON.stringify(s.storage)); await tick(); ann.box.storage.mend = true; await ann.box.tick(); s = await settled(ann); assert.equal(s.last.what, "mend"); assert.ok(s.last.result.made > 0); assert.equal(s.last.result.short, 0);
-  const [id] = Object.keys(st.keeper.accounts), was = net.has("m", st.purse.address); st.keeper.state.change((x) => { x.accounts[id].spent = 40; }); net.give(st.keeper.accounts[id].address, 50); net.give(st.earner.address, 100);
+  const [id] = Object.keys(st.keeper.accounts), was = net.has("m", st.purse.address); st.keeper.state.change((x) => { x.accounts[id].spent = 40; x.accounts[id].opened -= 8 * 86400e3; }); net.give(st.keeper.accounts[id].address, 50); net.give(st.earner.address, 200);
   await tick(); await st.tick(); await tick(); assert.equal(net.has("m", st.purse.address), was + 39); await tick(); assert.equal(st.keeper.accounts[id].taken, 40); assert.ok(st.keeper.view(id).credit >= 10, "what was not used up is still the owner's"); assert.equal(net.has("m", st.purse.address), was + 39, "nothing is fetched twice");
 });
 test("Docker volumes are apps too, and a box never backs itself up", async () => {

@@ -12,7 +12,7 @@ Object.assign(process.env, { MARKET: market, KINDLING: kindling }); const { Box 
 await onChains(26640, async ({ root, node, HEARTH, send, until, say, ends }) => {
   async function box(name, key) {
     const dir = join(root, name), apps = join(dir, "apps"); mkdirSync(join(apps, "notes"), { recursive: true }); if (name === "ann") for (let i = 0; i < 4; i++) writeFileSync(join(apps, "notes", `${i}`), randomBytes(2e6));
-    const b = new Box({ data: join(dir, "data"), apps, withNode: false, log: process.env.LOUD ? (l) => say(name, l) : () => {}, ledger: { hearth: HEARTH, node, day: 40, every: 1000 } }); await b.start(); clearInterval(b.timer); clearTimeout(b.soon);
+    const b = new Box({ data: join(dir, "data"), apps, withNode: false, log: process.env.LOUD ? (l) => say(name, l) : () => {}, ledger: { hearth: HEARTH, node, day: 40, blockMs: 40, every: 1000 } }); await b.start(); clearInterval(b.timer); clearTimeout(b.soon);
     const server = b.storage.keeper.listener().listen(0, "127.0.0.1"); await once(server, "listening"); const timer = setInterval(() => b.tick().catch((e) => say(name, e.message)), 1500);
     ends.unshift(async () => { clearInterval(timer); server.closeAllConnections(); server.close(); await b.stop(); });
     if (key) b.api.useKey({ key }); else { const made = b.api.makeKey().key; b.api.confirmKey({ end: made.slice(-9) }); } b.api.name({ name, address: `http://127.0.0.1:${server.address().port}` }); await b.storage.open(); return b;
@@ -26,7 +26,7 @@ await onChains(26640, async ({ root, node, HEARTH, send, until, say, ends }) => 
   ann.storage.at.list = 0; await ann.api.useNetwork({}); ann.api.backUp(); let s = await done(ann); assert.ok(s.places[0].saved, JSON.stringify(s.places)); assert.equal(s.storage.keepers.length, 5); say("a sixth hired them, paid, waited for its payment to arrive, and backed up");
   ann.api.check({ id: s.places[0].id }); s = await done(ann); assert.equal(s.safety.level, "safe", JSON.stringify(s.safety)); const key = ann.settings.value.recoveryKey;
   ann.api.drill({ id: s.places[0].id, key }); s = await done(ann); assert.deepEqual([s.places[0].drill.failed, s.places[0].drill.gaps], [[], []]); say("the fire drill passed, with nothing but the key");
-  const k = keepers[0], [id, a] = Object.entries(k.storage.keeper.accounts)[0]; k.storage.keeper.state.change((x) => { x.accounts[id].price = 1e9; }); // as if a long time went by
+  const k = keepers[0], [id, a] = Object.entries(k.storage.keeper.accounts)[0]; k.storage.keeper.state.change((x) => { x.accounts[id].price = 1e9; x.accounts[id].opened -= 8 * 864e5; }); // as if a long time went by
   await ann.storage.purse.pay([{ to: a.address, amount: 50 }]);
   await until("earnings to be fetched", () => k.storage.keeper.accounts[id].taken >= 10, 40); assert.ok(await ann.storage.purse.balance(a.address) < 50); say("a keeper fetched what it earned, and counted it once");
   const again = await box("again", key); await again.api.useNetwork({}); again.api.find(); s = await done(again); assert.equal(s.last.result, 5); const place = s.places[0].id, { snapshots } = await again.api.snapshots({ id: place });

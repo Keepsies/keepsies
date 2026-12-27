@@ -10,6 +10,7 @@ import { MOST, Spread, codeFor, pick } from "./spread.mjs";
 const ADDRESS = /^[a-z0-9]{1,200}$/;
 const DAY = 24 * 3600_000, WEEK = 7 * DAY;
 export const LATE = 2; // days in the last 90 a keeper may have been late on the chain and still be hired
+const LEAST = 3 / 7, AHEAD = 10 / 7; // weeks: with less than this left a keeper is paid, up to this: about once a week
 export const AWAY = 3; // days a keeper may be away before it is replaced
 /** What a byte takes, spread over so many keepers. */
 export const times = (keepers) => { const { m, n } = codeFor(Math.max(1, keepers)); return n / m; };
@@ -84,12 +85,12 @@ export class Network {
   }
   /** What a week costs at one keeper: for what it holds, or for its share of `expect` before it holds anything. */
   #week(m, expect) { return (Math.max(m.bytes, expect) / 1e9) * m.price; }
-  /** Pays each keeper so that it is a week ahead. `expect`: bytes about to go to each. */
+  /** Pays each keeper that has under three days left, so that it is ten ahead: chains are small, and each payment stays on them. `expect`: bytes about to go to each. */
   async pay(expect = 0) {
     // What an address holds was paid, though the word of it never came back.
     const there = await Promise.all(Object.entries(this.members).map(async ([id, m]) => [id, await this.ledger.received(m.address)]));
     this.state.change((s) => { for (const [id, n] of there) s.members[id].paid = Math.max(s.members[id].paid, n); });
-    const due = Object.entries(this.members).map(([id, m]) => ({ id, to: m.address, amount: Math.ceil(m.cost + this.#week(m, expect) - m.paid) })).filter((x) => x.amount > 0);
+    const due = Object.entries(this.members).map(([id, m]) => ({ id, to: m.address, short: m.cost + this.#week(m, expect) * LEAST > m.paid, amount: Math.ceil(m.cost + this.#week(m, expect) * AHEAD - m.paid) })).filter((x) => x.short && x.amount > 0);
     if (due.length) { await this.ledger.pay(due); this.state.change((s) => { for (const x of due) s.members[x.id].paid += x.amount; }); }
     return due;
   }

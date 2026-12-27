@@ -19,7 +19,7 @@ export async function onChains(base, test) {
   try {
     mkdirSync(chain); const lattice = (...a) => execFileSync(LATTICE, [...a, "--root", chain], { encoding: "utf8" }); lattice("init");
     const conf = join(chain, "lattice.json"); writeFileSync(conf, JSON.stringify({ ...JSON.parse(readFileSync(conf)), listen: base, rpc: base + 1, publicRead: base + 2, webSocket: 0, publicSubmit: true, publicSubmitRate: 1000, publicReadMaxRate: 100000, minRelayFee: 1, peers: [] }));
-    const spec = JSON.parse(readFileSync(file("storage.json"))), bank = randomBytes(32), as = (key) => Ledger.open({ hearth: HEARTH, node, market, kindling, key, day: 40 }), bankAddress = sdk.accountFromPrivateKey(new Uint8Array(bank)).address;
+    const spec = JSON.parse(readFileSync(file("storage.json"))), bank = randomBytes(32), as = (key) => Ledger.open({ hearth: HEARTH, node, market, kindling, key, day: 40, blockMs: 40 }), bankAddress = sdk.accountFromPrivateKey(new Uint8Array(bank)).address;
     for (const [path, module] of [[market, file("storage.wasm")], [kindling]]) {
       const own = join(root, "spec.json"); if (module) assert.equal(spec.wasmPolicies[0].moduleCID, moduleCID(sdk, readFileSync(module).toString("base64")), "chain/storage.json names chain/storage.wasm");
       writeFileSync(own, JSON.stringify({ ...spec, premine: 21000, targetBlockTime: 2000, wasmPolicies: module ? spec.wasmPolicies : [] })); // the premine is the test's only

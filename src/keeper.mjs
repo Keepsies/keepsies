@@ -12,11 +12,12 @@ import { join } from "node:path";
 import { Kept, freePort, listening } from "./process.mjs";
 import { writeFile } from "./files.mjs";
 import { proxy } from "./proxy.mjs";
+import { ANSWERS } from "./ledger.mjs";
 import { HOLD, LARGEST, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
 
 const DAY = 24 * 3600_000, WEEK = 7 * DAY, OWNERS = 20, ROOTS = 60; // addresses an account may have roots under; roots good at a time: each can be asked for
 const WAITING = 1000, PROOFS = 2; // accounts with no coin yet, the oldest going first; accounts shown proofs at a time: each file is read whole
-const COLLECT = 10; // coin worth a transaction to fetch
+const COLLECT = 10; // coin worth a transaction to fetch, once a week
 export const GRACE = 30, UNPAID = 1; // days to read after the credit ends; days an account may wait for its first coin
 const ID = /^p[0-9a-f]{32}$/;
 const folderBytes = (dir) => { let n = 0; if (existsSync(dir)) for (const e of readdirSync(dir, { withFileTypes: true, recursive: true })) if (e.isFile() && e.name !== ".htpasswd") try { n += statSync(join(e.parentPath, e.name)).size; } catch {} return n; };
@@ -97,7 +98,7 @@ export class Keeper {
   async watch() {
     const ready = [];
     for (const q of await this.money.asked()) {
-      if (ready.length === 20) break; // the soonest due first, and no more than go at once
+      if (ready.length === ANSWERS) break; // the soonest due first, and no more than go at once
       const id = Object.keys(this.accounts).find((x) => this.accounts[x].owners?.[q.owner]);
       try { if (!id) throw new Error("no such owner"); const { shelf } = this.servers.get(id); await shelf.list().catch((e) => this.log(`shelf: ${e.message}`)); const proof = await shelf.prove(q.files, q.file, q.block);
         // One the chain would refuse must not take the others down with it.
@@ -112,8 +113,8 @@ export class Keeper {
    */
   async collect(to) {
     for (const [id, a] of Object.entries(this.accounts)) {
-      const amount = a.taking?.amount ?? Math.floor(Math.min(a.spent, a.received)) - (a.taken ?? 0); if (amount < COLLECT) continue;
-      const taking = a.taking ?? { amount, nonce: await this.money.sent(id) }; if (!a.taking) this.#edit(id, (x) => { x.taking = taking; });
+      const amount = a.taking?.amount ?? Math.floor(Math.min(a.spent, a.received)) - (a.taken ?? 0); if (!a.taking && (amount < COLLECT || this.now() - (a.took ?? a.opened ?? 0) < WEEK)) continue;
+      const taking = a.taking ?? { amount, nonce: await this.money.sent(id) }; if (!a.taking) this.#edit(id, (x) => { x.taking = taking; x.took = this.now(); });
       try { await this.money.collect(id, { ...taking, to }); } catch (e) { this.log(`collecting: ${e.message}`); }
     }
   }

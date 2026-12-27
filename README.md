@@ -49,7 +49,7 @@ Experimental: it has not run on a real card yet.
 3. **Look at what it will send and what it costs a week**, leave out what you could get
    again, and press *Start*. From then on it is daily.
 
-The box hires keepers from a public list, pays each a week ahead, and asks each every
+The box hires keepers from a public list, pays each up to ten days ahead, and asks each every
 hour to show pieces it cannot foresee. One that fails is let go, asked for its proof on
 the chain for all to see, and replaced, and the lost pieces are made again. It takes at
 least 3 keepers to begin; with 25, 15 can vanish and nothing is lost.
@@ -66,7 +66,7 @@ and give its address under *Settings*.
 
 | Every | It |
 |---|---|
-| hour | asks every keeper for 100 pieces at random, then pays it up to a week ahead |
+| hour | asks every keeper for 100 pieces at random, then, about once a week, pays it up to ten days ahead |
 | day | backs up each app: a folder in your apps' folder, or a Docker volume |
 | week | checks the backup is whole; of a disk, reads an eighth back |
 | month | restores a few files as practice |

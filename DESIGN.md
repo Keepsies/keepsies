@@ -94,16 +94,13 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   days' coin or so, to whoever mines first. A block adds at most 250 KB that stays for
   good, a quarter of what the other chains allow: filling it costs next to nothing, and
   every home box has to hold it. That still takes 54 answers a block, 78,000 a day.
-- **To do before it opens to all** (two reviews, 2026-12-27; the rules themselves held):
-  - Judge a late answer by the clock, not only by height. After two days with no miner the
-    chain catches up in a minute or so, and a day's 1,440 blocks go by with it: an honest
-    keeper would be late. Nor ask while blocks run that fast.
-  - Offer for each answer, not for the batch, and more each time one is sent again: a node
-    may hold on to the first, and refuse another at the same price.
-  - Pay and collect about weekly. It is hourly now, which fills the chain at some 18,000
-    owners where weekly would take 360,000.
-  - Read demands and balances only of keepers with coin burned: anyone can write many.
-  - Never use this path, or a box's real key, on a test network: a root signed there is good here.
+- **Late by blocks, judged by the clock too.** The chain counts in blocks: an answer can only
+  come in one, so by the clock alone a stop in mining would make keepers late with no way to
+  answer, for good. But after two days with no miner 1,440 blocks go by in a minute or so. So
+  an owner's box holds nothing against a keeper that had less than three quarters of a day
+  since it was asked, an hour's blocks counting for an hour at most, and asks nobody while
+  blocks run that fast. This is the program's to judge, and can change; the chain's rule cannot.
+- **Never use this path, or a box's real key, on a test network**: a root signed there is good here.
 
 - **Any 2 parts in 5 make it whole** (`src/code.mjs`, `src/spread.mjs`). restic talks to a
   small server inside the box, which cuts each encrypted file into parts with
@@ -170,8 +167,9 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   A transaction is good only at its first signer's next nonce, so an owner has an address
   for each keeper: one root used leaves the others good. It has coin only in a dispute.
 - **Look, then pay** (`src/network.mjs`). The owner's box reads back pieces the keeper
-  cannot foresee, then pays so that it is one week ahead, by its own count and never
-  the keeper's. One that lost or changed something is dropped at once, one that is away
+  cannot foresee, and pays about once a week, when under three days are left, so that it
+  is ten ahead, by its own count and never the keeper's. Each payment stays on the chain:
+  paid every hour, some 18,000 owners would fill it, and weekly some 360,000. One that lost or changed something is dropped at once, one that is away
   after three days; another is hired and the missing parts made again.
 
 What this does not solve:

@@ -13,13 +13,13 @@ import { MOST, codeFor } from "./spread.mjs";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 export const FEWEST = 3; // keepers to begin with: any one of them is enough then
-const START = 20, FEES = 50; // coin a new keeper is given to get on the list; coin it holds back for its own fees
+const START = 20, FEES = 200; // coin a new keeper is given to get on the list; coin it holds back for its own fees
 export const MARKET = process.env.MARKET ?? "Nexus/keepsies", KINDLING = process.env.KINDLING ?? "Nexus/kindling";
 
 export class Storage {
   /** node: the public read address of this box's node; open: makes a Ledger. */
-  constructor({ data, settings, state, door, node, hearth = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", program, as, log = () => {}, open = Ledger.open, day, every = 5000 }) {
-    Object.assign(this, { settings, state, door, log, every, make: (key) => open({ hearth, node, market: MARKET, kindling: KINDLING, key, day }), seen: {}, at: {} });
+  constructor({ data, settings, state, door, node, hearth = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", program, as, log = () => {}, open = Ledger.open, day, blockMs, every = 5000 }) {
+    Object.assign(this, { settings, state, door, log, every, make: (key) => open({ hearth, node, market: MARKET, kindling: KINDLING, key, day, blockMs }), seen: {}, at: {} });
     this.members = new Store(join(data, "box/network.json"), { members: {}, disputes: {}, dropped: {} });
     this.keeper = new Keeper({ dir: join(data, "keep"), settings, state: new Store(join(data, "keeper.json"), { accounts: {} }), program, as, log });
   }
@@ -55,7 +55,7 @@ export class Storage {
   async #count(now) {
     const c = { coin: await this.purse.balance(), earned: await this.earner.balance(), kindling: await this.earner.balance(this.earner.address, this.earner.kindling) };
     // Its own burn or a new entry shows at once.
-    if (now - (this.at.list ?? 0) >= 10 * MINUTE || c.kindling !== this.counted?.kindling) { this.list = await this.purse.keepers(); this.at.list = now; }
+    if (now - (this.at.list ?? 0) >= 10 * MINUTE || c.kindling !== this.counted?.kindling) { this.list = await this.purse.keepers([this.earner.address]); this.at.list = now; }
     this.counted = c;
   }
   async #keep(now) {

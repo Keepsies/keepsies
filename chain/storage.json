@@ -1,6 +1,6 @@
 {
   "maxNumberOfTransactionsPerBlock": 1000,
-  "maxStateGrowth": 1000000,
+  "maxStateGrowth": 250000,
   "maxBlockSize": 1000000,
   "premine": 0,
   "targetBlockTime": 60000,

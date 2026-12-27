@@ -90,7 +90,20 @@ for the chance to earn, and every backup goes to the network. The app shows it s
 - **Its settings**, for good once it runs. A block a minute, as an owner waits for a few when
   it hires. 1,000 coin a block without end and no premine, as for Kindling: this coin is
   for spending, and a box that comes late must still be able to mine some. Difficulty
-  follows within an hour, so that not much is given away at the start.
+  follows within an hour, so that not much is given away at the start: one and a half
+  days' coin or so, to whoever mines first. A block adds at most 250 KB that stays for
+  good, a quarter of what the other chains allow: filling it costs next to nothing, and
+  every home box has to hold it. That still takes 54 answers a block, 78,000 a day.
+- **To do before it opens to all** (two reviews, 2026-12-27; the rules themselves held):
+  - Judge a late answer by the clock, not only by height. After two days with no miner the
+    chain catches up in a minute or so, and a day's 1,440 blocks go by with it: an honest
+    keeper would be late. Nor ask while blocks run that fast.
+  - Offer for each answer, not for the batch, and more each time one is sent again: a node
+    may hold on to the first, and refuse another at the same price.
+  - Pay and collect about weekly. It is hourly now, which fills the chain at some 18,000
+    owners where weekly would take 360,000.
+  - Read demands and balances only of keepers with coin burned: anyone can write many.
+  - Never use this path, or a box's real key, on a test network: a root signed there is good here.
 
 - **Any 2 parts in 5 make it whole** (`src/code.mjs`, `src/spread.mjs`). restic talks to a
   small server inside the box, which cuts each encrypted file into parts with

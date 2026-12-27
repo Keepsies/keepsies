@@ -93,7 +93,8 @@ boxes tell them after 3 days without a backup.
 **If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
 key, and add a new invitation from your friend (*New invitation*, which keeps
 your backup). **Restore…** puts each app in a new folder under `restore`
-in its data folder, and never touches what is there.
+in its data folder, and never touches what is there. The files belong to root, or
+to the user who owned them, so move them into place with `sudo`, with the app stopped.
 
 **Old backups.** Friends' boxes refuse deletions, so a thief with your box cannot
 wipe your copies. To free space, your friend allows it for a day, then you press

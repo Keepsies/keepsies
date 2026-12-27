@@ -1,12 +1,11 @@
-// Hearth's market policy, run as a node runs it, on trees and answers made here.
-// RULES=<policy-v5.wasm>, from policy-v5 in Hearth's repository.
+// The storage chain's policy (chain/storage.wasm, built from rules/), run as a node runs it, on trees and answers made here.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Tree, blocksOf, fileLeaf, fileTree, proofText, under } from "../src/merkle.mjs";
 
-const { RULES } = process.env, module = RULES && new WebAssembly.Module(readFileSync(RULES));
+const module = new WebAssembly.Module(readFileSync(new URL("../chain/storage.wasm", import.meta.url)));
 const cbor = (x) => { const head = (t, n) => { const b = Buffer.alloc(5); b[0] = (t << 5) | 26; b.writeUInt32BE(n, 1); return n < 24 ? Buffer.from([(t << 5) | n]) : b; }; return typeof x === "number" ? (x < 0 ? head(1, -1 - x) : head(0, x)) : typeof x === "string" ? Buffer.concat([head(3, Buffer.byteLength(x)), Buffer.from(x)]) : Array.isArray(x) ? Buffer.concat([head(4, x.length), ...x.map(cbor)]) : Buffer.concat([head(5, Object.keys(x).length), ...Object.entries(x).flatMap(([k, v]) => [cbor(k), cbor(v)])]); };
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
 function allows(height, signers, actions, pays = []) {
@@ -23,7 +22,7 @@ function shelf(sizes) {
 test("a tree of any size shows each of its leaves, and nothing else", () => {
   for (let n = 1; n < 40; n++) { const leaves = Array.from({ length: n }, () => randomBytes(9)), t = new Tree(leaves); for (let i = 0; i < n; i++) { assert.ok(under(t.root, leaves[i], i, n, t.path(i))); assert.ok(!under(t.root, leaves[i], (i + 1) % n, n, t.path(i)) || n === 1); assert.ok(!under(t.root, randomBytes(9), i, n, t.path(i))); } }
 });
-test("the chain takes the right answer for every file and block, and no other", { skip: !RULES }, () => {
+test("the chain takes the right answer for every file and block, and no other", () => {
   const s = shelf([0, 1, 1024, 1025, 5000, 70_001, 1024 * 8]), n = s.bodies.length;
   for (let f = 0; f < n; f++) for (let b = 0; b < Math.min(s.trees[f].size, 9) + 2; b++) {
     const KEY = at(s.root, 100), old = `asked ${n} ${f} ${b}`, good = s.proof(f, b), kept = (x, h = 100, by = [K]) => allows(h, by, [[KEY, old, x]]);
@@ -32,7 +31,7 @@ test("the chain takes the right answer for every file and block, and no other", 
     for (const wrong of [s.proof((f + 1) % n, b), ...(s.trees[f].size > 1 ? [s.proof(f, b + 1)] : []), good.replace(/^\d+/, (x) => x * 2 + 1), good.toUpperCase(), good + " ", good + " -", good.slice(0, -64) + "0".repeat(64)]) if (wrong !== good) assert.ok(!kept(`kept ${wrong}`), `${f} ${b} ${wrong.slice(0, 90)}`);
   }
 });
-test("who may write what", { skip: !RULES }, () => {
+test("who may write what", () => {
   const s = shelf([3000, 9000]), value = `${s.root} 2 1000 50 10`, held = [ROOT, value, value], KEY = at(s.root, 150), ask = (o = {}) => `asked ${o.files ?? 2} ${o.file ?? 1} 77`, pay = [[O, -11], [K, 10]];
   assert.ok(allows(1, [K], [[`storage/${K}`, null, "{}"]])); assert.ok(!allows(1, [O], [[`storage/${K}`, null, "{}"]])); assert.ok(allows(1, [K], [[`storage/${K}`, "{}", null]])); assert.ok(!allows(1, [K], [["other", null, "x"]]));
   // A root: both or nobody.

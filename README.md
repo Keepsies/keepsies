@@ -13,9 +13,9 @@ theirs. Keepsies is one box at home that:
 With three well-known apps it does most of what iCloud does:
 [In place of iCloud](everyday/README.md).
 
-**Status:** the storage network is **not open yet**. It needs new rules on Hearth's
-market, which are built and tested on a private chain but not live. Until then, back up
-to a disk of your own. The rest works, and is tested only by its makers: do not let it
+**Status:** the storage network is **not open yet**. It has a
+chain of its own, `Nexus/keepsies`, built and tested in private but not started. Until
+then, back up to a disk of your own. The rest works, and is tested only by its makers: do not let it
 be your only backup.
 
 ## Install
@@ -44,7 +44,7 @@ Experimental: it has not run on a real card yet.
 
 1. **Make your recovery key** and write it on paper. It is the only way back if the
    box is lost, and everything else comes from it: your coin, and your login at each keeper.
-2. **Use the network**, and send some of Hearth's coin to the address it shows. A box
+2. **Use the network**, and send some of the network's coin to the address it shows. A box
    that mines or keeps for others earns its own.
 3. **Look at what it will send and what it costs a week**, leave out what you could get
    again, and press *Start*. From then on it is daily.

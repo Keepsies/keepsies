@@ -1,9 +1,8 @@
-// What is on Hearth's market: the list of keepers, one entry each, that only its
+// What is on the storage chain: the list of keepers, one entry each, that only its
 // keeper can write; coin, paid by plain transfers; and, in a dispute, a root and a
-// demand. The market's policy has the rules. A keeper's
-// name is the coin burned for it on a chain of its own, Kindling, whatever becomes
-// of a market. Uses the
-// client that ships with Hearth. Short of a dispute, nothing here says who stores what.
+// demand. Its policy (rules/) has the rules. A keeper's name is the coin burned for
+// it on another chain, Kindling, whatever becomes of this one. Uses the client that
+// ships with Hearth, to read and write chains. Short of a dispute, nothing here says who stores what.
 import { hkdfSync } from "node:crypto";
 import { join } from "node:path";
 import { ANSWER, readRoot, rootValue } from "./shelf.mjs";

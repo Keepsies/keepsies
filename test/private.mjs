@@ -1,4 +1,5 @@
-// A private Nexus with a market on Hearth's policy and a chain to burn coin on, for the tests that need real ones.
+// A private Nexus with the storage chain and a chain to burn coin on, for the tests that need real ones.
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -7,10 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ledger } from "../src/ledger.mjs";
 
-export const market = "Nexus/market", kindling = "Nexus/kindling", sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const market = "Nexus/storage", kindling = "Nexus/kindling", sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Runs `test` on chains of its own, from port `base` on, and ends them. */
 export async function onChains(base, test) {
-  const { LATTICE, HEARTH, RULES, MARKET_SPEC } = process.env, node = `http://127.0.0.1:${base + 2}`, sdk = await import(join(HEARTH, "vendor/lattice-sdk.js")), { moduleCID } = await import(join(HEARTH, "client/records.mjs"));
+  const { LATTICE, HEARTH } = process.env, file = (name) => new URL(`../chain/${name}`, import.meta.url).pathname, node = `http://127.0.0.1:${base + 2}`, sdk = await import(join(HEARTH, "vendor/lattice-sdk.js")), { moduleCID } = await import(join(HEARTH, "client/records.mjs"));
   const root = mkdtempSync(join(tmpdir(), "keepsies-chain-")), chain = join(root, "chain"), ends = [], t0 = Date.now(), say = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
   let dead;
   async function until(what, f, seconds = 60) { let last; for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(300)) if (dead) throw new Error(`lattice ${dead} ended`); else try { const v = await f(); if (v) return v; } catch (e) { last = e; } throw new Error(`timed out: ${what} ${last?.message ?? ""}`); }
@@ -18,10 +19,11 @@ export async function onChains(base, test) {
   try {
     mkdirSync(chain); const lattice = (...a) => execFileSync(LATTICE, [...a, "--root", chain], { encoding: "utf8" }); lattice("init");
     const conf = join(chain, "lattice.json"); writeFileSync(conf, JSON.stringify({ ...JSON.parse(readFileSync(conf)), listen: base, rpc: base + 1, publicRead: base + 2, webSocket: 0, publicSubmit: true, publicSubmitRate: 1000, publicReadMaxRate: 100000, minRelayFee: 1, peers: [] }));
-    const spec = JSON.parse(readFileSync(join(MARKET_SPEC, "spec-v4.json"))), bank = randomBytes(32), as = (key) => Ledger.open({ hearth: HEARTH, node, market, kindling, key, day: 40 }), bankAddress = sdk.accountFromPrivateKey(new Uint8Array(bank)).address;
-    for (const [path, module] of [[market, RULES], [kindling]]) {
-      const file = join(root, "spec.json"); writeFileSync(file, JSON.stringify({ ...spec, targetBlockTime: 2000, wasmPolicies: module ? [{ ...spec.wasmPolicies[0], moduleCID: moduleCID(sdk, readFileSync(module).toString("base64")) }] : [] }));
-      lattice("child", "create", path, "--spec", file, ...(module ? ["--policy-module", module] : []), "--premine-to", bankAddress);
+    const spec = JSON.parse(readFileSync(file("storage.json"))), bank = randomBytes(32), as = (key) => Ledger.open({ hearth: HEARTH, node, market, kindling, key, day: 40 }), bankAddress = sdk.accountFromPrivateKey(new Uint8Array(bank)).address;
+    for (const [path, module] of [[market, file("storage.wasm")], [kindling]]) {
+      const own = join(root, "spec.json"); if (module) assert.equal(spec.wasmPolicies[0].moduleCID, moduleCID(sdk, readFileSync(module).toString("base64")), "chain/storage.json names chain/storage.wasm");
+      writeFileSync(own, JSON.stringify({ ...spec, premine: 21000, targetBlockTime: 2000, wasmPolicies: module ? spec.wasmPolicies : [] })); // the premine is the test's only
+      lattice("child", "create", path, "--spec", own, ...(module ? ["--policy-module", module] : []), "--premine-to", bankAddress);
     }
     started(["up"]); await until("the node", async () => (await fetch(`${node}/health`)).ok);
     writeFileSync(join(chain, "miner.json"), JSON.stringify({ worker: "cpu", workers: 1, batchSize: 100000, recipients: { Nexus: bankAddress, [market]: bankAddress, [kindling]: bankAddress } })); started(["mine", "run"]);

@@ -65,7 +65,7 @@ const pages = {
   earn() {
     const k = s.storage.keep, e = s.storage.errors;
     if (!s.keyConfirmed) return [card("Earn with your spare room", el("p", {}, "Make your recovery key first, on the Backup page. What you earn is behind it."))];
-    return [card("Earn with your spare room", el("p", {}, "Other people's boxes store encrypted pieces of their backups here and pay you in Hearth's coin each week. You cannot read what is in them."),
+    return [card("Earn with your spare room", el("p", {}, "Other people's boxes store encrypted pieces of their backups here and pay you in coin each week. You cannot read what is in them."),
       k.on && el("p", { class: k.listed ? "good" : "warn" }, k.listed ? "On the public list." : "Not on the public list yet."), k.on && (e.keeping || e.coin) && el("p", { class: "bad" }, e.keeping || e.coin),
       form([field("Room to give, in GB", { name: "gigabytes", type: "number", min: 1, value: Math.round(k.bytes / 1e9), required: true }), field(`Your price for a GB a week${s.storage.usual ? ` (usual: ${s.storage.usual})` : ""}`, { name: "price", type: "number", min: 1, value: k.price, required: true })], k.on ? "Change" : "Offer it", (v) => call("offer", { on: true, ...v }), "Saved."),
       k.on && el("p", {}, button("Take no one new", () => call("offer", { on: false }), { ask: "You go off the list. Those you keep for now stay, and go on paying." })),
@@ -159,7 +159,7 @@ const number = (n) => n === undefined ? "…" : Math.floor(n).toLocaleString();
 /** The network, what it costs, and the coin there is for it. */
 function networkCard() {
   const n = s.storage;
-  return card("The storage network", el("p", {}, "Your backup is encrypted, cut into pieces, and spread over up to 25 other people's boxes. Any 10 of 25 pieces bring it back. You pay in Hearth's coin, by the week, for what is stored."),
+  return card("The storage network", el("p", {}, "Your backup is encrypted, cut into pieces, and spread over up to 25 other people's boxes. Any 10 of 25 pieces bring it back. You pay in coin, by the week, for what is stored."),
     !n.on ? button("Use the network", () => call("useNetwork"), { kind: "go" }) : [
       !n.open && el("p", { class: "warn" }, "Waiting for the node to catch up. The Node page shows how far it is."), Object.entries(n.errors).filter(([k]) => k !== "keeping").map(([, x]) => el("p", { class: "bad" }, x)),
       n.open && el("p", {}, `${number(n.coin)} coin. ${n.weekly ? `Your backup costs ${number(Math.ceil(n.weekly))} a week: enough for ${n.coin / n.weekly > 520 ? "many years" : `${number(n.coin / n.weekly)} weeks`}.` : ""}`),

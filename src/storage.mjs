@@ -14,7 +14,7 @@ import { MOST, codeFor } from "./spread.mjs";
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 export const FEWEST = 3; // keepers to begin with: any one of them is enough then
 const START = 20, FEES = 50; // coin a new keeper is given to get on the list; coin it holds back for its own fees
-export const MARKET = process.env.MARKET ?? "Nexus/hearth", KINDLING = process.env.KINDLING ?? "Nexus/kindling";
+export const MARKET = process.env.MARKET ?? "Nexus/keepsies", KINDLING = process.env.KINDLING ?? "Nexus/kindling";
 
 export class Storage {
   /** node: the public read address of this box's node; open: makes a Ledger. */

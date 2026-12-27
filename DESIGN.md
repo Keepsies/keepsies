@@ -78,8 +78,19 @@ whom, until when, for what price.
 ### The network
 
 Decided 2026-12-26: no backups between friends. Anyone may offer room to the network
-for the chance to earn Hearth coin, and every backup goes to the network. The app
-shows it since 2026-12-27; it opens to all once Hearth's market has the rules below.
+for the chance to earn, and every backup goes to the network. The app shows it since
+2026-12-27; it opens to all once its chain is started.
+
+- **A chain of its own** (`rules/`, `chain/storage.json`), decided 2026-12-27. The rules
+  below were first added to Hearth's market. A policy cannot be changed, so that meant
+  beginning Hearth's chain again, and others had begun to host and mine there: they
+  would have lost their coin, and two chains at one path compete by work. Apart, neither
+  waits for the other, and this one's policy is only what storage needs. All of storage
+  is on it, payments too, so an owner needs one kind of coin.
+- **Its settings**, for good once it runs. A block a minute, as an owner waits for a few when
+  it hires. 1,000 coin a block without end and no premine, as for Kindling: this coin is
+  for spending, and a box that comes late must still be able to mine some. Difficulty
+  follows within an hour, so that not much is given away at the start.
 
 - **Any 2 parts in 5 make it whole** (`src/code.mjs`, `src/spread.mjs`). restic talks to a
   small server inside the box, which cuts each encrypted file into parts with
@@ -96,7 +107,7 @@ shows it since 2026-12-27; it opens to all once Hearth's market has the rules be
   whether it knows that login. Nothing public says who stores what, and two keepers
   cannot tell that they serve the same owner by its logins. (Payments can show it: one
   address pays them all.)
-- **The list** (`src/ledger.mjs`) is on Hearth's market: `storage/<address>`, one entry a
+- **The list** (`src/ledger.mjs`) is on that chain: `storage/<address>`, one entry a
   keeper, that only it can write, with where it is, its price and its room.
 - **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so
   what that address received is its credit, and storing uses it up. Nothing is taken
@@ -106,9 +117,9 @@ shows it since 2026-12-27; it opens to all once Hearth's market has the rules be
   paid nothing holds none, and no program is started for it.
 - **Coin burned is a keeper's name, on a chain of its own, Kindling** (`draw` in `src/network.mjs`).
   A keeper burns that chain's coin at an address made from its own, a plain transfer
-  nobody can undo; the chain needs no rules. A market's policy cannot be changed, only
-  its chain begun again, with all coin on it gone: names must outlive that, and can serve
-  more than one market. An owner draws its keepers by chance, weighted by coin burned;
+  nobody can undo; the chain needs no rules. The storage chain's policy cannot be
+  changed, only the chain begun again, with all coin on it gone: names must outlive that,
+  and can serve more than one market. An owner draws its keepers by chance, weighted by coin burned;
   none burned, never drawn. It is the share of all burned coin that counts, so splitting
   into many names wins nothing. In a simulation with 400 false names, 30% of all burned
   coin gets the 16 parts of 25 that can destroy a backup from 1 owner in 2,500; 20%, from
@@ -128,7 +139,7 @@ shows it since 2026-12-27; it opens to all once Hearth's market has the rules be
   month's coin is 8% of all after a year and 1% after ten. Difficulty follows within an hour:
   a new chain starts at the easiest, and blocks pour out until it has caught up. At 6 hours
   that is 8 days of coin for whoever is first; at 1 hour, a little over one.
-- **A root both sign, and proof only when asked** (`policy-v5` in Hearth, `src/merkle.mjs`, `src/shelf.mjs`).
+- **A root both sign, and proof only when asked** (`rules/`, `src/merkle.mjs`, `src/shelf.mjs`).
   What a keeper holds for an owner is a Merkle tree of 1 KB blocks. Every round both sign
   its root, good for 14 days, and the owner keeps it: nothing goes to the chain. The
   owner then asks, in private and for free, for 100 blocks at random. One in ten missing

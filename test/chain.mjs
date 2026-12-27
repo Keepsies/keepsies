@@ -1,9 +1,9 @@
 // The storage network on real chains, all on this machine: a private
-// Nexus, a market with Hearth's policy, and a chain to burn coin on. Fourteen keepers offer room,
+// Nexus, the storage chain, and a chain to burn coin on. Fourteen keepers offer room,
 // an owner pays them and backs up, two fail and are asked for their proof on the
 // chain, and a new box gets everything back with only the recovery key.
 //
-//   LATTICE=<dir>/lattice HEARTH=<dir of @hearthnet/hearth> RULES=<policy-v5.wasm> MARKET_SPEC=<dir with spec-v4.json> node test/chain.mjs
+//   LATTICE=<dir>/lattice HEARTH=<dir of @hearthnet/hearth> node test/chain.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";

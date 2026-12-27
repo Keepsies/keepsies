@@ -55,8 +55,8 @@ backup format and no cryptography.
   names what is not backed up.
 - **Say so when it goes wrong.** One address, ntfy or a webhook; Home Assistant
   turns that into email or anything else. One keeper being off
-  for a night is not worth a message. A dead box cannot speak, and nobody at the
-  other end nobody is told yet: to be solved.
+  for a night is not worth a message. A dead box cannot speak, and its
+  keepers do not know whose it is, so nobody is told yet: to be solved.
 
 Any other app that speaks restic, such as Backrest, can use the same space.
 

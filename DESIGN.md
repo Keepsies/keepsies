@@ -166,7 +166,7 @@ by day.
 | 1 | Back up your apps, and keep a friend's. | A box is destroyed and its apps come back from a friend's. |
 | 2 | Timetable, switch, and mining. | It mines only inside the hours, and gives way to other apps. |
 | 3 | Hearth selling from the dashboard. | A buyer's chain runs on a home box. |
-| 4 | Storage leases on Hearth. | Its own design is agreed first. |
+| 4 | Backups kept by strangers, for Hearth coin. | The trial between friends works. |
 
 ## Simple
 

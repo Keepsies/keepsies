@@ -116,6 +116,13 @@ still shows the friends version; the parts below are built and tested, not yet i
   none of 40,000. Coin buys a chance, not a price: one asking over twice the usual price
   is not hired. Burned, not locked: a lock needs someone to judge when it is returned or
   taken, and what it costs a cheat is only the wait.
+- **Kindling's settings** (`chain/kindling.json`), for good once it runs. A block each 10
+  minutes: burns are few, and it is cheap to host. 1,000 coin a block with no end to it
+  (a halving after 1,000 years) and no premine: it is the share of all coin burned that
+  counts, so if less were made each year the first would stay first. This way the first
+  month's coin is 8% of all after a year and 1% after ten. Difficulty follows within an hour:
+  a new chain starts at the easiest, and blocks pour out until it has caught up. At 6 hours
+  that is 8 days of coin for whoever is first; at 1 hour, a little over one.
 - **A root both sign, and proof only when asked** (`policy-v5` in Hearth, `src/merkle.mjs`, `src/shelf.mjs`).
   What a keeper holds for an owner is a Merkle tree of 1 KB blocks. Every round both sign
   its root, good for 14 days, and the owner keeps it: nothing goes to the chain. The

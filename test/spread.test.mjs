@@ -9,24 +9,24 @@ import { after, describe, test } from "node:test";
 import { freePort, run } from "../src/process.mjs";
 import { Spread } from "../src/spread.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "spread-")), ends = [];
+const seal = randomBytes(32), root = mkdtempSync(join(tmpdir(), "spread-")), ends = [];
 after(async () => { await Promise.all(ends.map((f) => f())); rmSync(root, { recursive: true, force: true }); });
 
 /** An append-only keeper, as a keeper's box runs it. */
-async function keeper(at, id) {
+async function keeper(at, id, room) {
   const path = join(at, id), port = await freePort(); mkdirSync(path, { recursive: true });
-  const child = spawn("rest-server", ["--listen", `127.0.0.1:${port}`, "--path", path, "--no-auth", "--append-only"], { stdio: "ignore" }), ended = once(child, "exit");
+  const child = spawn("rest-server", ["--listen", `127.0.0.1:${port}`, "--path", path, "--no-auth", "--append-only", "--no-verify-upload", ...(room ? ["--max-size", String(room)] : [])], { stdio: "ignore" }), ended = once(child, "exit");
   const stop = async () => { child.kill(); await ended; }; ends.push(stop);
   for (;;) { try { await fetch(`http://127.0.0.1:${port}/config`); break; } catch { await new Promise((r) => setTimeout(r, 50)); } }
   return { id, url: `http://127.0.0.1:${port}/`, path, stop };
 }
 const piecesOf = (k) => { const d = join(k.path, "data"); return existsSync(d) ? readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)) : []; };
 /** Photos backed up over five keepers. */
-async function backedUp(t, mb = 60) {
-  const at = mkdtempSync(join(root, "t-")), keepers = await Promise.all(["a", "b", "c", "d", "e"].map((id) => keeper(at, id))), photos = join(at, "photos"), said = [];
+async function backedUp(t, mb = 60, { count = 5, room } = {}) {
+  const at = mkdtempSync(join(root, "t-")), keepers = await Promise.all(Array.from({ length: count }, (_, i) => keeper(at, `k${i}`, room))), photos = join(at, "photos"), said = [];
   mkdirSync(photos); for (let i = 0; i < mb / 5; i++) writeFileSync(join(photos, `${i}.jpg`), randomBytes(5e6));
   const now = [...keepers], open = async (list) => {
-    const spread = new Spread({ keepers: () => list, log: (l) => said.push(l) }), server = spread.listener().listen(0, "127.0.0.1"); await once(server, "listening"); ends.push(() => { server.closeAllConnections(); server.close(); });
+    const spread = new Spread({ keepers: () => list, seal, log: (l) => said.push(l) }), server = spread.listener().listen(0, "127.0.0.1"); await once(server, "listening"); ends.push(() => { server.closeAllConnections(); server.close(); });
     const restic = async (...args) => { const r = await run("restic", args, { env: { RESTIC_REPOSITORY: `rest:http://127.0.0.1:${server.address().port}/`, RESTIC_PASSWORD: "k", RESTIC_CACHE_DIR: join(at, `cache${Math.random()}`) } }); assert.equal(r.code, 0, r.err); return r.out; };
     return { spread, restic };
   };
@@ -36,21 +36,23 @@ async function backedUp(t, mb = 60) {
 }
 
 describe("spread", { concurrency: true }, () => {
-test("each piece is with three keepers of five, and a new box finds them with only the list of keepers", async (t) => {
-  const { keepers, open, same } = await backedUp(t), count = new Map();
-  for (const k of keepers) for (const p of piecesOf(k)) { const n = p.split("/").at(-1); count.set(n, (count.get(n) ?? 0) + 1); }
-  assert.ok(count.size >= 3); assert.deepEqual([...new Set(count.values())], [3]);
+test("each file is with every keeper of five, a part to each, and a new box needs only the list of keepers and the key", async (t) => {
+  const { keepers, open, same } = await backedUp(t), count = new Map(); let bytes = 0;
+  for (const k of keepers) for (const p of piecesOf(k)) { const n = p.split("/").at(-1); count.set(n, (count.get(n) ?? 0) + 1); bytes += statSync(p).size; }
+  assert.deepEqual([...new Set(count.values())], [5]); assert.ok(bytes > 2.49 * 60e6 && bytes < 2.52 * 60e6);
   await same((await open([...keepers].reverse())).restic);
 });
-test("two keepers gone for good: everything still comes back, and repair makes three copies again", async (t) => {
-  const { keepers, now, open, same, spread } = await backedUp(t);
-  for (const k of keepers.slice(0, 2)) { await k.stop(); rmSync(k.path, { recursive: true }); }
-  await same((await open(now)).restic);
-  now.splice(0, 2);
-  assert.equal((await spread.repair()).short, 0); assert.equal((await spread.repair()).copied, 0);
-  const all = keepers.slice(2).map((k) => piecesOf(k).length); assert.ok(all[0] > 0 && all.every((n) => n === all[0]));
-  // The two that were left out of the first round can now go as well.
-  await keepers[2].stop(); await keepers[3].stop(); await same((await open([keepers[4]])).restic);
+test("three keepers of five gone for good: everything still comes back", async (t) => {
+  const { keepers, now, open, same } = await backedUp(t, 20);
+  for (const k of keepers.slice(0, 3)) { await k.stop(); rmSync(k.path, { recursive: true }); }
+  now.splice(0, 3); await same((await open(now)).restic);
+});
+test("more than any keeper has room for: spread over 30 small ones, 15 may go, and repair fills the gaps", async (t) => {
+  const { keepers, now, open, same, spread } = await backedUp(t, 60, { count: 30, room: 8e6 });
+  assert.ok(keepers.every((k) => piecesOf(k).reduce((n, p) => n + statSync(p).size, 0) <= 8e6));
+  for (const k of keepers.slice(0, 5)) await k.stop(); now.splice(0, 5);
+  const r = await spread.repair(); assert.ok(r.made > 0); assert.equal(r.short, 0); assert.equal((await spread.repair()).made, 0);
+  for (const k of now.slice(0, 10)) await k.stop(); await same((await open(now.slice(10))).restic);
 });
 test("a keeper that alters or drops what it holds is found out, and what it gives back is never used", async (t) => {
   const { keepers, now, open, same, spread } = await backedUp(t);
@@ -61,14 +63,14 @@ test("a keeper that alters or drops what it holds is found out, and what it give
   await same((await open(now)).restic);
   rmSync(piecesOf(bad)[0], { force: true });
   assert.equal((await spread.audit(bad, { had, sample: 0 })).lost, 1);
-  now.splice(now.indexOf(bad), 1); assert.equal((await spread.repair()).short, 0);
+  now.splice(now.indexOf(bad), 1); assert.equal((await spread.repair()).short, 0); await same((await open(now)).restic);
 });
 test("a backup goes on while a keeper is away, and stops when too few are left", async (t) => {
   const { keepers, restic, same } = await backedUp(t, 10);
   await keepers[0].stop(); const more = join(root, "more"); mkdirSync(more, { recursive: true }); writeFileSync(join(more, "x"), randomBytes(1e6));
   await restic("backup", "--quiet", more);
   for (const k of keepers.slice(1, 4)) await k.stop();
-  await assert.rejects(new Spread({ keepers: () => keepers }).put("data", "x", Buffer.from("x")), /does not match/);
-  await assert.rejects(new Spread({ keepers: () => keepers }).list("data"), /Too many keepers are away/);
+  await assert.rejects(new Spread({ seal, keepers: () => keepers }).put("data", "x", Buffer.from("x")), /does not match/);
+  await assert.rejects(new Spread({ seal, keepers: () => keepers }).list("data"), /Too many keepers are away/);
 });
 });

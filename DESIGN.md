@@ -82,11 +82,16 @@ Decided 2026-12-26: no backups between friends. Anyone may offer room to the net
 for the chance to earn Hearth coin, and every backup goes to the network. The app
 still shows the friends version; the parts below are built and tested, not yet in it.
 
-- **Spread** (`src/spread.mjs`). restic talks to a small server inside the box, which
-  puts each piece with three keepers of the owner's five. A piece is named by its
-  SHA-256, and that name decides which keepers hold it, so no list of places exists to
-  be lost. The small rest (index, snapshots, keys) is with all five. A restore reads
-  from all at once, and a piece that does not match its name is never used.
+- **Any 2 parts in 5 make it whole** (`src/code.mjs`, `src/spread.mjs`). restic talks to a
+  small server inside the box, which cuts each encrypted file into parts with
+  Reed-Solomon coding, one to a keeper: up to 25 parts, any 10 of which are enough; with
+  fewer keepers, the same share. It takes 2.5 times the room. Three whole copies take 3
+  times, and are lost with three keepers; this is lost only when 16 of 25 are.
+- **No list to lose.** A file's name decides which keepers hold it. Each part carries a
+  seal made with the recovery key, so a part that was changed, swapped or made up is
+  known, and nothing about it need be written down anywhere.
+- **Any amount.** More data is more keepers, each holding what it has room for. Nothing
+  stored has to move when one joins.
 - **The paper is all a new box needs** (`src/identity.mjs`). The coin and the login at
   each keeper come from the recovery key. A new box asks every keeper on the list
   whether it knows that login. Nothing public says who stores what, and two keepers
@@ -101,18 +106,21 @@ still shows the friends version; the parts below are built and tested, not yet i
 - **Look, then pay** (`src/network.mjs`). The owner's box reads back pieces the keeper
   cannot foresee, then pays so that it is one week ahead, by its own count and never
   the keeper's. One that lost or changed something is dropped at once, one that is away
-  after three days; another is hired and the copies made again.
+  after three days; another is hired and the missing parts made again.
 
 What this does not solve:
 
-- **One person as many keepers.** Three keepers may be one machine. Checks and pay do
-  not show it. Until keepers have a history, keep another copy, on a disk at home.
+- **One person as many keepers.** Checks and pay do not show it. It takes 16 of a file's
+  25 to lose it, or 4 of 5 while there are few. Until keepers have a history, keep
+  another copy, on a disk at home.
 - **The 30 days are a promise.** Nothing on a chain makes a keeper wait, or stops it
-  asking for more on the day of a restore. Three copies help.
+  asking for more on the day of a restore. Needing only 10 of 25 helps.
 - **No coin, no backup.** A new owner must first keep for others, mine or buy.
 - **Nothing is deleted yet**, so a backup only grows, and so does its price. A deletion
   should wait two weeks at the keeper, so that a thief with the box cannot wipe it.
 - **A new box asks the whole list.** Fine for hundreds of keepers, slow for many thousands.
+- **The box sends all 2.5 times itself**, so a first backup takes 2.5 times as long as its
+  size suggests. And to make one missing part again it must fetch a whole file's worth.
 - **The list costs coin to host**, and entries cost a fee on its chain.
 
 ## Hearth

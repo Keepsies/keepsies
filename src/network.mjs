@@ -1,35 +1,45 @@
 // The owner's side: finds keepers on the list, pays them week by week after
 // looking at what they hold, and replaces one that fails. It pays by its own
 // count, never by a keeper's word.
-import { loginAt, passwordHash } from "./identity.mjs";
-import { Spread } from "./spread.mjs";
+import { loginAt, passwordHash, sealKey } from "./identity.mjs";
+import { MOST, Spread } from "./spread.mjs";
 
 const DAY = 24 * 3600_000, WEEK = 7 * DAY;
-export const KEEPERS = 5, AWAY = 3; // keepers a box uses; days one may be away before it is replaced
+export const AWAY = 3, ROOM = 2.75; // days a keeper may be away before it is replaced; room to hire for each byte, a little over the 2.5 it takes
 
 export class Network {
   /** state: { members: { id: { at, price, address, since, paid, had, bytes, seen } }, dropped: { id: why } }. reach: entry's `at` to a URL. */
-  constructor({ ledger, recoveryKey, state, maxPrice = Infinity, bytes = 1e9, reach = async (at) => at, log = () => {}, now = Date.now }) {
-    Object.assign(this, { ledger, recoveryKey, state, maxPrice, bytes, reach, log, now, urls: new Map() });
-    this.spread = new Spread({ keepers: () => this.keepers(), log });
+  constructor({ ledger, recoveryKey, state, maxPrice = Infinity, bytes, wanted = MOST, reach = async (at) => at, log = () => {}, now = Date.now }) {
+    Object.assign(this, { ledger, recoveryKey, state, maxPrice, bytes, wanted, reach, log, now, urls: new Map() });
+    this.spread = new Spread({ keepers: () => this.keepers(), seal: sealKey(recoveryKey), log });
   }
   get members() { return this.state.value.members; }
   keepers() { return Object.keys(this.members).filter((id) => this.urls.has(id)).map((id) => { const l = loginAt(this.recoveryKey, id); return { id, url: `${this.urls.get(id)}/${l.user}/`, ...l }; }); }
   async #connect(id, at) { this.urls.set(id, (await this.reach(at)).replace(/\/*$/, "")); }
-  async #add(e) {
+  async #add(e, room) {
     await this.#connect(e.id, e.at); const { user, password } = loginAt(this.recoveryKey, e.id);
     try {
-      const r = await fetch(`${this.urls.get(e.id)}/open`, { method: "POST", body: JSON.stringify({ user, hash: passwordHash(password), bytes: this.bytes }), signal: AbortSignal.timeout(20_000) });
+      const r = await fetch(`${this.urls.get(e.id)}/open`, { method: "POST", body: JSON.stringify({ user, hash: passwordHash(password), bytes: room }), signal: AbortSignal.timeout(20_000) });
       if (!r.ok) throw new Error(`answered ${r.status}`);
       const a = await r.json(); if (typeof a.address !== "string" || !(a.price <= e.price)) throw new Error("asks more than it lists");
-      this.state.change((s) => { s.members[e.id] = { at: e.at, price: e.price, address: a.address, since: this.now(), paid: 0, had: 0, bytes: 0, seen: this.now(), cost: 0 }; });
+      this.state.change((s) => { s.members[e.id] = { at: e.at, price: e.price, address: a.address, room: a.bytes, since: this.now(), paid: 0, had: 0, bytes: 0, seen: this.now(), cost: 0 }; });
     } catch (x) { this.urls.delete(e.id); throw x; }
   }
-  /** Fills up to KEEPERS with the cheapest that have room. */
+  room() { return Object.values(this.members).reduce((n, m) => n + m.room, 0); }
+  /**
+   * Hires the cheapest until there are as many keepers as parts and room for
+   * `bytes`, however much that is. More data later is more keepers; nothing moves.
+   * Returns the bytes there is no room for.
+   */
   async fill() {
-    const list = (await this.ledger.keepers()).filter((e) => !this.members[e.id] && !this.state.value.dropped[e.id] && e.price <= this.maxPrice && e.free >= this.bytes).sort((a, b) => a.price - b.price || (a.id < b.id ? -1 : 1));
-    for (const e of list) { if (Object.keys(this.members).length >= KEEPERS) break; try { await this.#add(e); } catch (x) { this.log(`keeper ${e.id}: ${x.message}`); } }
-    return Object.keys(this.members).length;
+    const need = this.bytes * ROOM, list = (await this.ledger.keepers()).filter((e) => !this.members[e.id] && !this.state.value.dropped[e.id] && e.price <= this.maxPrice && e.free >= 1e6).sort((a, b) => a.price - b.price || (a.id < b.id ? -1 : 1));
+    for (const e of list) {
+      const count = Object.keys(this.members).length; if (count >= this.wanted && this.room() >= need) break;
+      // An even share, or all it has when it has less.
+      const share = Math.max(1e6, Math.ceil(need / this.wanted), count >= this.wanted ? need - this.room() : 0);
+      try { await this.#add(e, Math.floor(Math.min(e.free, share))); } catch (x) { this.log(`keeper ${e.id}: ${x.message}`); }
+    }
+    return Math.max(0, Math.round((need - this.room()) / ROOM));
   }
   /** What a week costs at one keeper: for what it holds, or for its share of `expect` before it holds anything. */
   #week(m, expect) { return (Math.max(m.bytes, expect) / 1e9) * m.price; }
@@ -60,7 +70,7 @@ export class Network {
         await this.#connect(e.id, e.at); const { user, password } = loginAt(this.recoveryKey, e.id);
         const r = await fetch(`${this.urls.get(e.id)}/${user}/account`, { headers: { authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}` }, signal: AbortSignal.timeout(20_000) });
         if (!r.ok) throw new Error("not here"); const a = await r.json();
-        this.state.change((s) => { s.members[e.id] = { at: e.at, price: a.price, address: a.address, since: this.now(), paid: 0, had: 0, bytes: 0, seen: this.now(), cost: 0 }; });
+        this.state.change((s) => { s.members[e.id] = { at: e.at, price: a.price, address: a.address, room: a.bytes, since: this.now(), paid: 0, had: 0, bytes: 0, seen: this.now(), cost: 0 }; });
       } catch { this.urls.delete(e.id); }
     }));
     return Object.keys(this.members).length;

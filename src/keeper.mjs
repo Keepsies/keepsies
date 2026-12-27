@@ -29,8 +29,9 @@ export class Keeper {
   async #serve(id) {
     const a = this.accounts[id], folder = this.#folder(id); mkdirSync(folder, { recursive: true }); if (this.as.uid) chownSync(folder, this.as.uid, this.as.gid);
     writeFile(join(folder, ".htpasswd"), `${id}:{SHA}${a.hash}\n`, 0o644);
+    // A part is not what its name is the hash of. Its owner has a seal on it, which is better.
     const port = await freePort(), kept = new Kept(`keeper ${id.slice(0, 7)}`, { log: this.log, grace: 10_000, command: () => ({ program: this.program, ...this.as,
-      args: ["--listen", `127.0.0.1:${port}`, "--path", folder, "--htpasswd-file", join(folder, ".htpasswd"), "--max-size", String(a.bytes), "--append-only"] }) });
+      args: ["--listen", `127.0.0.1:${port}`, "--path", folder, "--htpasswd-file", join(folder, ".htpasswd"), "--max-size", String(a.bytes), "--append-only", "--no-verify-upload"] }) });
     this.servers.set(id, { port, kept }); kept.start();
   }
   /** Opens an account, or says how one stands to whoever holds its password. */
@@ -38,7 +39,7 @@ export class Keeper {
     if (!ID.test(user) || !/^[A-Za-z0-9+/]{27}=$/.test(hash)) throw Object.assign(new Error("Bad request."), { status: 400 });
     const there = this.accounts[user];
     if (there) { if (there.hash !== hash) throw Object.assign(new Error("No."), { status: 403 }); return this.view(user); }
-    if (!this.offer.on || !Number.isSafeInteger(bytes) || bytes < 1e9 || bytes > this.free()) throw Object.assign(new Error("No room for that here."), { status: 507 });
+    if (!this.offer.on || !Number.isSafeInteger(bytes) || bytes < 1e6 || bytes > this.free()) throw Object.assign(new Error("No room for that here."), { status: 507 });
     const address = await this.money.addressFor(user);
     this.state.change((s) => { s.accounts[user] = { hash, bytes, price: this.offer.price, address, received: 0, spent: 0, used: 0, at: this.now(), opened: this.now(), dry: this.now() }; });
     await this.#serve(user); return this.view(user);

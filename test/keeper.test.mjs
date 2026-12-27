@@ -18,7 +18,7 @@ async function keeper(price = 7) {
   await k.start(); const server = k.listener().listen(0, "127.0.0.1"); await once(server, "listening"); ends.push(async () => { server.closeAllConnections(); server.close(); await k.stop(); });
   const url = `http://127.0.0.1:${server.address().port}`;
   const open = async (login, bytes = 2e9) => { const r = await fetch(`${url}/open`, { method: "POST", body: JSON.stringify({ user: login.user, hash: passwordHash(login.password), bytes }) }); return { status: r.status, ...(await r.json()) }; };
-  return { k, paid, clock, url, open, client: (login) => new Spread({ keepers: () => [{ id: "k", url: `${url}/${login.user}/`, ...login }] }) };
+  return { k, paid, clock, url, open, client: (login) => new Spread({ seal: Buffer.alloc(32, 7), keepers: () => [{ id: "k", url: `${url}/${login.user}/`, ...login }] }) };
 }
 const piece = (n = 1e6) => { const b = randomBytes(n); return [createHash("sha256").update(b).digest("hex"), b]; };
 /** The rest-server of a new account takes a moment. */

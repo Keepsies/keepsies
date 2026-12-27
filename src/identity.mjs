@@ -9,3 +9,5 @@ export const coinKey = (recoveryKey) => from(recoveryKey, "coin");
 export const loginAt = (recoveryKey, keeper) => ({ user: `p${from(recoveryKey, `user ${keeper}`).toString("hex").slice(0, 32)}`, password: from(recoveryKey, `password ${keeper}`).toString("base64url") });
 /** What a keeper is told of the password: the form rest-server reads. The password is 256 random bits. */
 export const passwordHash = (password) => createHash("sha1").update(password).digest("base64");
+/** What seals each part it gives out, so that it knows its own. */
+export const sealKey = (recoveryKey) => from(recoveryKey, "seal");

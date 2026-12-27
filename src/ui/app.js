@@ -8,7 +8,7 @@ function el(tag, props = {}, ...children) {
     if (v === undefined || v === false || v === null) continue;
     if (k.startsWith("on")) e[k] = v; else if (k in e && k !== "list") e[k === "class" ? "className" : k] = v; else e.setAttribute(k === "class" ? "class" : k, v === true ? "" : v);
   }
-  e.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false)); return e;
+  e.append(...children.flat(3).filter((c) => c !== null && c !== undefined && c !== false)); return e;
 }
 const size = (n) => n >= 1e12 ? `${(n / 1e12).toFixed(1)} TB` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.ceil((n ?? 0) / 1e6)} MB`;
 const ago = (t) => { if (!t) return "never"; const m = Math.floor((Date.now() - new Date(t)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
@@ -36,7 +36,7 @@ const card = (title, ...rest) => el("section", {}, title && el("h2", {}, title),
 
 let s, shown = {};
 const HEAD = {
-  none: ["Nothing is backed up yet", "warn"], started: ["Backed up, but not yet to another home", "warn"], one: ["One checked copy in another home. Add one more.", "warn"],
+  none: ["Nothing is backed up yet", "warn"], started: ["Backed up, but not yet checked away from home", "warn"],
   safe: ["Your backups are safe", "good"], trouble: ["Something needs your attention", "bad"],
 };
 const pages = {
@@ -44,34 +44,37 @@ const pages = {
     const [head, tone] = HEAD[s.safety.level], out = [];
     out.push(el("section", {}, el("h2", { class: tone }, head),
       ...s.safety.reasons.map((r) => el("p", { class: "bad" }, r)),
-      s.safety.level === "safe" && el("p", {}, `${s.safety.good} copies in other homes, each read back and checked.`),
-      s.safety.level === "started" && el("p", {}, "A copy counts once another home has it and it was read back. The first check runs within a day of the first backup, or press Check."),
+      s.safety.level === "safe" && el("p", {}, `Held by ${s.storage.keepers.length} keepers, each asked every hour to show pieces of it.`),
+      s.safety.level === "started" && el("p", {}, "It counts once the network has it and it was checked. The first check runs within a day of the first backup, or press Check."),
       s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this box's data folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
       s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every day at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
     if (!s.keyConfirmed) { out.push(keyCard()); return out; }
     if (!s.started && s.places.length) out.push(startCard());
-    out.push(card("Where your backups go", el("p", { class: "soft" }, "Two other homes, so that one can fail. Whoever keeps them cannot read them."),
-      el("ul", {}, s.places.map(placeRow)),
-      form([field("Invitation from a friend who has Keepsies too", { name: "invitation", rows: 2, placeholder: "keepsies1.…", required: true })], "Connect", async (v) => { say("Finding their box. This can take half a minute."); const r = await call("addPlace", v); setTimeout(() => say(r.problem ? `Added, but not connected yet: ${r.problem}` : `Connected to ${r.name}.`), 100); }),
-      s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("addPlace", { disk: true })))));
+    out.push(networkCard());
+    if (s.places.length || s.disk) out.push(card("Your copies", el("ul", {}, s.places.map(placeRow)),
+      s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("useDisk")))));
     if (s.places.some((p) => p.saved)) out.push(drillCard());
     out.push(card("What is backed up", s.apps.length ? el("ul", {}, s.apps.map((a) => el("li", {}, check(a.name, a.name, a.on, async (e) => { try { await call("chooseApp", { name: a.name, on: e.target.checked }); await draw(); } catch (x) { say(x.message); } }), a.problems.map((p) => el("p", { class: "bad" }, p)), a.on && a.skipped.length > 0 && el("p", { class: "warn" }, `Not backed up: ${a.skipped.join(", ")}`),
         a.on && button(shown[`app ${a.name}`] ? "Close folders" : "Choose folders…", async () => { shown[`app ${a.name}`] = !shown[`app ${a.name}`]; if (shown[`app ${a.name}`]) await openFolder(a.name, ""); }), shown[`app ${a.name}`] && folderList(a.name, "")))) : el("p", {}, "No apps were found. In the Compose file, put the folder that holds your apps' data in front of :/apps:ro."),
-      el("p", { class: "soft" }, "Leave out what you could get again, such as films, or footage: it fills your friends' disks."),
+      el("p", { class: "soft" }, "Leave out what you could get again, such as films, or footage: you pay for every GB."),
       el("p", { class: "soft" }, "This box's own settings and keys are backed up too.")));
     out.push(card("Recovery key", el("p", {}, "The only way to open your backups if this box is lost. Nobody can make it again."),
       shown.key ? el("pre", { class: "key" }, shown.key) : form([field("Your password, to show it", { name: "password", type: "password", autocomplete: "current-password" })], "Show", async (v) => { shown.key = (await call("showKey", v)).key; setTimeout(() => { shown.key = null; draw(); }, 60000); })));
     return out;
   },
-  others() {
-    return [card("Keep a friend's backups", el("p", {}, "They get their own space, up to the limit you give. You cannot read what is in it."),
-      form([field("Whose?", { name: "name", required: true, maxLength: 60 }), field("Space, in GB", { name: "gigabytes", type: "number", min: 1, value: 200, required: true })], "Make an invitation", async (v) => { shown.invitation = (await call("invite", v)).invitation; })),
-    shown.invitation && card("Send them this", el("p", {}, "It is a password: send it privately. They paste it into their own box."), el("pre", {}, shown.invitation), button("Copy", () => navigator.clipboard ? navigator.clipboard.writeText(shown.invitation) : Promise.reject(new Error("Select and copy it by hand: browsers allow this button only over https.")), { done: "Copied." }), " ", button("Done", async () => { shown.invitation = null; })),
-    s.people.length > 0 && card("Whose backups you keep", el("ul", {}, s.people.map((p) => el("li", {}, el("h3", {}, p.name), el("progress", { max: p.bytes, value: p.used, "aria-label": "space used" }), el("p", { class: "soft" }, `${size(p.used)} of ${size(p.bytes)}. Last backup ${ago(p.last)}.${p.tidyUntil > Date.now() ? ` They may delete old backups until ${new Date(p.tidyUntil).toLocaleString()}.` : ""}`),
-      el("div", { class: "row" }, el("span"), button("Show invitation", async () => { shown.invitation = (await call("invitation", { id: p.id })).invitation; }),
-        button("New invitation", async () => { shown.invitation = (await call("renew", { id: p.id })).invitation; }, { ask: "Their old invitation stops working. Their backup stays. Go on?" }),
-        button("Allow tidying for a day", () => call("allowTidy", { id: p.id }), { ask: `For 24 hours, ${p.name} can delete old backups. Allow it only if they asked you themselves.` }),
-        button("Delete", async () => { const name = prompt(`This deletes ${p.name}'s backup for good. Tell them first. Type their name to delete it.`); if (name !== null) await call("removePerson", { id: p.id, name }); }, { kind: "danger" }))))))];
+  earn() {
+    const k = s.storage.keep, e = s.storage.errors;
+    if (!s.keyConfirmed) return [card("Earn with your spare room", el("p", {}, "Make your recovery key first, on the Backup page. What you earn is behind it."))];
+    return [card("Earn with your spare room", el("p", {}, "Other people's boxes store encrypted pieces of their backups here and pay you in Hearth's coin each week. You cannot read what is in them."),
+      k.on && el("p", { class: k.listed ? "good" : "warn" }, k.listed ? "On the public list." : "Not on the public list yet."), k.on && (e.keeping || e.coin) && el("p", { class: "bad" }, e.keeping || e.coin),
+      form([field("Room to give, in GB", { name: "gigabytes", type: "number", min: 1, value: Math.round(k.bytes / 1e9), required: true }), field(`Your price for a GB a week${s.storage.usual ? ` (usual: ${s.storage.usual})` : ""}`, { name: "price", type: "number", min: 1, value: k.price, required: true })], k.on ? "Change" : "Offer it", (v) => call("offer", { on: true, ...v }), "Saved."),
+      k.on && el("p", {}, button("Take no one new", () => call("offer", { on: false }), { ask: "You go off the list. Those you keep for now stay, and go on paying." })),
+      el("p", { class: "soft" }, "It is a promise: keep the box on. Whoever stores here can ask for proof at any time. A box that cannot show a piece within a day is marked for all to see, and is not hired again.")),
+    (k.accounts > 0 || k.earned > 0) && card("So far", el("p", {}, `${number(k.earned)} coin earned. ${k.accounts} ${k.accounts === 1 ? "owner" : "owners"}, ${size(k.used)} of ${size(k.bytes)}.`), el("progress", { max: k.bytes, value: k.used, "aria-label": "room used" }), k.late > 0 && el("p", { class: "warn" }, `Late with a proof on ${k.late} of the last 90 days.`)),
+    card("Your name", el("p", {}, "Owners draw their keepers by chance. The more kindling a keeper has burned, the likelier it is drawn. One that burned none is never hired."),
+      el("p", {}, `Burned: ${number(k.burned)}${k.burned ? `, ${(k.share * 100).toFixed(k.share < 0.01 ? 3 : 1)}% of all keepers'` : ""}. You have ${number(k.kindling)} kindling.`),
+      k.kindling > 1 && form([field("Kindling to burn", { name: "amount", type: "number", min: 1, max: k.kindling - 1, required: true })], "Burn it", async (v) => { if (!confirm(`Burn ${v.amount} kindling? It is gone for good.`)) throw new Error("Nothing was burned."); await call("burn", v); }, "Burned. It counts once a block has it, in some minutes."),
+      el("p", { class: "soft" }, "This box gets kindling when it mines, or send some to this address:"), k.address && el("pre", {}, k.address))];
   },
   power() {
     const list = shown.windows ??= structuredClone(s.power.windows), m = s.mining;
@@ -107,29 +110,29 @@ const pages = {
     card("Log", el("pre", {}, n.lines.join("\n")))];
   },
   settings() {
-    return [card("This box", form([field("Name, as friends see it", { name: "name", value: s.name, maxLength: 60 }), field("Address where friends' boxes reach it (empty: they find each other)", { name: "address", value: s.address, placeholder: "http://mybox.example:8089" })], "Save", (v) => call("name", v), "Saved."),
-      el("p", { class: "soft" }, "Boxes connect straight to each other, encrypted, from behind any router. Give an address only to use a VPN or tunnel of your own: publish port 8089 in the Compose file, and make new invitations. Never expose this page, port 8088, to the internet.")),
+    return [card("This box", form([field("Name", { name: "name", value: s.name, maxLength: 60 }), field("Address where other boxes reach it (empty: they find each other)", { name: "address", value: s.address, placeholder: "http://mybox.example:8089" })], "Save", (v) => call("name", v), "Saved."),
+      el("p", { class: "soft" }, "Boxes connect straight to each other, encrypted, from behind any router. Give an address only to use a VPN or tunnel of your own: publish port 8089 in the Compose file. Never expose this page, port 8088, to the internet.")),
     card("Alerts", el("p", {}, s.alerts.url ? "On." : "Off: trouble shows only on this page."), s.alerts.error && el("p", { class: "bad" }, `The last alert was not delivered: ${s.alerts.error}. It tries again every minute.`),
       form([el("label", {}, "Send to", el("select", { name: "kind" }, el("option", { value: "ntfy", selected: s.alerts.kind === "ntfy" }, "ntfy, an app for phones"), el("option", { value: "webhook", selected: s.alerts.kind === "webhook" }, "Home Assistant or another webhook"))),
         field("Address (empty: off)", { name: "url", value: s.alerts.url, placeholder: "https://ntfy.sh/a-long-name-nobody-can-guess", spellcheck: false })], "Send a test and save", (v) => call("alerts", v), "Saved."),
-      el("p", { class: "soft" }, "Says when a backup is in trouble or solved, and when a friend's box goes quiet. Messages name your apps and friends; anyone who knows an ntfy.sh address can read them.")),
+      el("p", { class: "soft" }, "Says when a backup is in trouble or solved, and when your coin runs low. Messages name your apps; anyone who knows an ntfy.sh address can read them.")),
     card("Daily backup", form([field("Hour, 0 to 23", { name: "hour", type: "number", min: 0, max: 23, value: s.backupHour })], "Save", (v) => call("backupHour", v), "Saved."))];
   },
 };
-const WHAT = { backup: "backing up", check: "checking a copy", practise: "a practice restore", tidy: "deleting old backups", restore: "restoring", drill: "a fire drill" };
+const WHAT = { backup: "backing up", check: "checking a copy", practise: "a practice restore", tidy: "deleting old backups", restore: "restoring", drill: "a fire drill", find: "looking for your backup", mend: "making lost pieces again" };
 const lasted = (ms) => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} seconds` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3600_000).toFixed(1)} hours`;
 /** The first backup waits for this: what it will send, and whether it fits. */
 function startCard() {
   if (!shown.weight) { shown.weight = "asked"; call("weigh").then((w) => { shown.weight = w; draw(); }, (e) => { shown.weight = null; say(e.message); }); }
   if (shown.weight === "asked") return card("Ready to start", el("p", {}, "Adding up what there is…"));
-  const tight = s.places.filter((p) => p.bytes && p.bytes < shown.weight.bytes), big = Object.entries(shown.weight.apps).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(([, n]) => n);
+  const paid = s.storage.on && s.storage.usual * shown.weight.bytes * s.storage.times / 1e9, big = Object.entries(shown.weight.apps).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(([, n]) => n);
   return card("Ready to start", el("p", {}, `The first backup sends about ${size(shown.weight.bytes)}. After that, only what changed.`), big.length > 0 && el("p", { class: "soft" }, `Largest: ${big.map(([n, b]) => `${n} ${size(b)}`).join(", ")}. Leave out below what you could get again.`),
-    tight.map((p) => el("p", { class: "warn" }, `${p.name} gives you ${size(p.bytes)}, which may not hold it.`)), button("Start", () => call("backUp"), { kind: "go" }), " ", button("Add up again", async () => { shown.weight = null; }));
+    paid > 0 && el("p", { class: s.storage.coin >= paid ? "" : "warn" }, `On the network that costs about ${number(Math.ceil(paid))} coin a week. You have ${number(s.storage.coin)}. Each keeper is paid a week ahead.`), button("Start", () => call("backUp"), { kind: "go" }), " ", button("Add up again", async () => { shown.weight = null; }));
 }
 /** Proof that everything comes back, and how long it takes. */
 function drillCard() {
   const from = s.places.filter((p) => p.saved);
-  return card("Fire drill", el("p", {}, "If this box died today, would everything come back? This gets all of it from a friend with only your paper key, opens the databases, times it, and deletes it again. Nothing you have is changed."),
+  return card("Fire drill", el("p", {}, "If this box died today, would everything come back? This gets all of it back with only your paper key, opens the databases, times it, and deletes it again. Nothing you have is changed."),
     from.filter((p) => p.drill).map(({ name, drill: d }) => el("div", {},
       el("h3", { class: d.failed.length ? "bad" : d.gaps.length ? "warn" : "good" }, d.failed.length ? `Failed: not everything came back from ${name}` : d.gaps.length ? `Passed in part: ${name}` : `Passed: everything came back from ${name}`),
       d.apps.length > 0 && el("p", {}, `${size(d.bytes)} in ${lasted(d.ms)}, as it was on ${new Date(d.asOf).toLocaleString()}: ${d.apps.join(", ")}.${d.databases ? ` Databases opened: ${d.databases}.` : ""}`),
@@ -142,7 +145,7 @@ function keyCard() {
   if (shown.newKey) return card("Write this down on paper", el("p", {}, "If this box is lost, this key opens your backups. Without it they are gone: nobody else has it."), el("pre", { class: "key" }, shown.newKey),
     form([field("Type its last two groups, from the paper", { name: "end", autocomplete: "off", required: true })], "I have it on paper", async (v) => { await call("confirmKey", v); shown.newKey = null; }));
   return card("First, your recovery key", button("Make a key", async () => { shown.newKey = (await call("makeKey")).key; }, { kind: "go" }), el("p", {}), el("h3", {}, "Replacing a lost box?"),
-    form([field("The recovery key from paper", { name: "key", autocomplete: "off", required: true })], "Use it", (v) => call("useKey", v), "Now ask your friend for a new invitation, and add it."));
+    form([field("The recovery key from paper", { name: "key", autocomplete: "off", required: true })], "Use it", async (v) => { await call("useKey", v); await call("useNetwork"); }, "Now press Look for my backup."));
 }
 const openFolder = async (app, path) => { shown[`in ${app}/${path}`] = (await call("folders", { app, path })).folders; };
 /** An app's folders, opened one level at a time. */
@@ -152,18 +155,31 @@ function folderList(app, path) {
   return el("ul", { class: "in" }, list.map((f) => { const key = `in ${app}/${f.path}`; return el("li", {}, el("div", { class: "row" }, check(`${f.path.split("/").pop()} (${size(f.bytes)}${f.partly ? ", in part" : ""})`, "", f.on, (e) => again(() => call("chooseFolder", { app, path: f.path, on: e.target.checked }))),
     f.on && button(shown[key] ? "Close" : "Open", async () => { if (shown[key]) shown[key] = null; else await openFolder(app, f.path); })), f.on && shown[key] && folderList(app, f.path)); }));
 }
+const number = (n) => n === undefined ? "…" : Math.floor(n).toLocaleString();
+/** The network, what it costs, and the coin there is for it. */
+function networkCard() {
+  const n = s.storage;
+  return card("The storage network", el("p", {}, "Your backup is encrypted, cut into pieces, and spread over up to 25 other people's boxes. Any 10 of 25 pieces bring it back. You pay in Hearth's coin, by the week, for what is stored."),
+    !n.on ? button("Use the network", () => call("useNetwork"), { kind: "go" }) : [
+      !n.open && el("p", { class: "warn" }, "Waiting for the node to catch up. The Node page shows how far it is."), Object.entries(n.errors).filter(([k]) => k !== "keeping").map(([, x]) => el("p", { class: "bad" }, x)),
+      n.open && el("p", {}, `${number(n.coin)} coin. ${n.weekly ? `Your backup costs ${number(Math.ceil(n.weekly))} a week: enough for ${n.coin / n.weekly > 520 ? "many years" : `${number(n.coin / n.weekly)} weeks`}.` : ""}`),
+      n.open && el("p", { class: "soft" }, `${n.hireable} keepers can be hired. ${n.keepers.length} hold your backup.${n.dropped ? ` ${n.dropped} let go because they failed or went away.` : ""}`),
+      n.address && [el("p", { class: "soft" }, "This box earns coin when it mines or keeps for others. Or send some to this address:"), el("pre", {}, n.address)],
+      form([field("The most to pay for a GB a week (empty: twice the usual price)", { name: "maxPrice", type: "number", min: 1, value: n.maxPrice ?? "" })], "Save", (v) => call("useNetwork", { maxPrice: v.maxPrice || null }), "Saved."),
+      !n.keepers.length && n.open && el("p", {}, button("Look for my backup", () => call("find"), { done: "Asking every keeper on the list." }), el("span", { class: "soft" }, " For a new box with an old key."))]);
+}
 function placeRow(p) {
   const list = shown[`list${p.id}`];
   return el("li", {}, el("h3", {}, p.name), el("p", { class: "soft" }, `Saved ${ago(p.saved)}. Checked ${ago(p.checked)}. Practice restore ${ago(p.practised)}.`),
-    p.damage && el("p", { class: "bad" }, "Damaged. Remove it, and ask for new space."), el("div", { class: "row" }, el("span"),
+    p.damage && el("p", { class: "bad" }, "Damaged."), el("div", { class: "row" }, el("span"),
       button("Check", () => call("check", { id: p.id })), button("Restore…", async () => { shown[`list${p.id}`] = list ? null : (await call("snapshots", { id: p.id })).snapshots; }),
-      button("Delete old backups", () => call("tidy", { id: p.id }), { ask: `Keeps 7 daily, 4 weekly and 12 monthly backups. ${p.kind === "disk" ? "" : `${p.name} must allow it first, on their box. `}Go on?` }),
-      button("Remove", () => call("removePlace", { id: p.id }), { kind: "danger", ask: "This box stops using it. The copy stays there until they delete it." })),
+      p.kind === "disk" && button("Delete old backups", () => call("tidy", { id: p.id }), { ask: "Keeps 7 daily, 4 weekly and 12 monthly backups. Go on?" }),
+      button("Remove", () => call("removePlace", { id: p.id }), { kind: "danger", ask: p.kind === "disk" ? "This box stops using it. The copy stays on the disk." : "This box stops paying. The keepers delete what they hold about 30 days after your credit ends. Go on?" })),
     list && el("ul", {}, list.length ? list.slice(0, 60).map((x) => el("li", { class: "row" }, el("span", {}, `${x.app === "_box" ? "This box's settings and keys" : x.app}, ${new Date(x.time).toLocaleString()}`), button("Restore", () => call("restore", { id: p.id, snapshot: x.id }), { done: "Restoring into a new folder. Nothing you have is changed." }))) : el("li", {}, "No backups there yet.")));
 }
 async function draw() {
   s = await call("status"); const page = pages[location.hash.slice(1)] ? location.hash.slice(1) : "backup";
-  top_.replaceChildren(el("h1", {}, s.name), el("nav", {}, Object.entries({ backup: "Backup", others: "Friends' backups", power: "Power and mining", hosting: "Hosting", node: "Node", settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === page && "page" }, v))));
+  top_.replaceChildren(el("h1", {}, s.name), el("nav", {}, Object.entries({ backup: "Backup", earn: "Earn", power: "Power and mining", hosting: "Hosting", node: "Node", settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === page && "page" }, v))));
   main.replaceChildren(...pages[page]().flat().filter(Boolean));
 }
 async function start() {

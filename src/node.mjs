@@ -6,7 +6,7 @@ import { Kept, run } from "./process.mjs";
 import { readJSON, writeFile, writeJSON } from "./files.mjs";
 
 export const NODE_PORT = Number(process.env.NODE_PORT ?? 8090); // the operator listener, loopback only
-const PUBLIC_READ = 8082;
+export const PUBLIC_READ = Number(process.env.PUBLIC_READ ?? 8082); // what this box reads the chains and sends its transactions through
 
 export class Node {
   constructor({ root, home, settings, as = {}, log = () => {}, programs = {} }) {
@@ -44,7 +44,7 @@ export class Node {
     const dir = join(this.root, "config.d"); mkdirSync(dir, { recursive: true }); this.#own(dir);
     this.#write("config.d/00-box.json", {
       operatorListen: `127.0.0.1:${NODE_PORT}`, operatorTokens: "operator-tokens.json", state: "recent",
-      ...(hosting.state === "off" ? {} : { publicRead: PUBLIC_READ, publicSubmit: true, ...(hosting.url ? { publicReadURL: hosting.url } : {}) }),
+      publicRead: PUBLIC_READ, publicSubmit: true, ...(hosting.state !== "off" && hosting.url ? { publicReadURL: hosting.url } : {}),
     });
     writeFile(join(this.root, "box.token"), nodeToken); this.#own(join(this.root, "box.token"));
     const tokens = readJSON(join(this.root, "operator-tokens.json"), []), sha256 = createHash("sha256").update(nodeToken).digest("hex");
@@ -72,6 +72,13 @@ export class Node {
       }));
     } catch { return []; }
   }
+  /** Hosts the chains this box needs, once it runs and does not. */
+  async join(chains, paths) {
+    if (chains.length) for (const path of paths.filter((p) => !chains.some((c) => c.path === p))) {
+      const r = await run(this.programs.lattice, ["child", "host", path, "--root", this.root], { cwd: this.root, env: { HOME: this.home }, as: this.as });
+      if (r.code !== 0) this.log(`hosting ${path}: ${(r.err || r.out).trim().slice(-300)}`);
+    }
+  }
   async newAddress() {
     const file = join(this.root, "wallet.json");
     if (!existsSync(file)) {
@@ -80,12 +87,12 @@ export class Node {
     }
     return JSON.parse(readFileSync(file, "utf8")).address;
   }
-  /** Mines while it may. Every chain the node hosts is paid to the address; one left out would burn its reward. */
-  async mine(allowed, chains) {
+  /** Mines while it may. Every chain the node hosts is paid to the address, or to its own in `to`; one left out would burn its reward. */
+  async mine(allowed, chains, to = {}) {
     const { on, address, threads, gpu } = this.settings.value.mining;
     if (!on || !allowed || !address || !this.node.running || !chains[0]?.synced) { if (this.miner.wanted) await this.miner.stop(); return; }
     // The miner stops at the end of a batch. This is some seconds, at about 10 MH/s a thread or 1 GH/s a card.
-    const next = { worker: gpu ? this.programs.gpuWorker : "cpu", workers: gpu ? 1 : threads, batchSize: gpu ? 2_000_000_000 : 50_000_000, recipients: Object.fromEntries(chains.map((c) => [c.path, address])) };
+    const next = { worker: gpu ? this.programs.gpuWorker : "cpu", workers: gpu ? 1 : threads, batchSize: gpu ? 2_000_000_000 : 50_000_000, recipients: Object.fromEntries(chains.map((c) => [c.path, to[c.path] ?? address])) };
     const file = join(this.root, "miner.json"), old = readJSON(file, {});
     if (["worker", "workers", "batchSize", "recipients"].some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]))) {
       const changed = old.worker !== next.worker || old.workers !== next.workers;

@@ -1,9 +1,11 @@
 # Keepsies
 
-Your backups live at your friends' homes, and theirs live at yours. Keepsies is one
-box at home that:
+Your backups live in pieces on other people's machines, and yours can earn by keeping
+theirs. Keepsies is one box at home that:
 
-- **backs up your apps to friends' homes**, encrypted, and keeps theirs;
+- **backs up your apps to a storage network**, encrypted and cut into pieces: up to 25
+  boxes hold one each, and any 10 of them bring everything back;
+- **earns coin with your spare disk**, by keeping pieces for others;
 - runs a [Lattice](https://lattice.build) node;
 - if you turn them on, mines with spare power when it is cheap, and hosts other
   people's apps for coin through [Hearth](https://hearthnet.io).
@@ -11,7 +13,10 @@ box at home that:
 With three well-known apps it does most of what iCloud does:
 [In place of iCloud](everyday/README.md).
 
-**Status:** new, and tested only by its makers. Do not let it be your only backup yet.
+**Status:** the storage network is **not open yet**. It needs new rules on Hearth's
+market, which are built and tested on a private chain but not live. Until then, back up
+to a disk of your own. The rest works, and is tested only by its makers: do not let it
+be your only backup.
 
 ## Install
 
@@ -29,36 +34,31 @@ You need Docker on a Linux machine: a mini PC, a NAS or a Raspberry Pi will do.
 
 No domain, no VPN, no forwarded port.
 
-A Lattice node starts with it and stays on. It does not mine or host anything until
-you turn that on, and backups do not need it. To run without it, add this under
-`keepsies:` in the Compose file:
-
-```yaml
-    environment:
-      NODE: "off"
-```
+A Lattice node starts with it and stays on: the network's list, its payments and its
+proofs are on chains it reads itself. It does not mine or host apps until you turn that on.
 
 **With an NVIDIA card**, to mine on it, use [compose.gpu.yaml](compose.gpu.yaml) too.
 Experimental: it has not run on a real card yet.
 
-## Back up to a friend
+## Back up
 
 1. **Make your recovery key** and write it on paper. It is the only way back if the
-   box is lost.
-2. **Swap invitations.** Your friend, who has Keepsies too, opens *Friends' backups*,
-   gives you some space and sends you a code. Paste it under *Backup*. The two boxes
-   find each other from behind any router.
-3. **Look at what it will send**, leave out what you could get again, and press
-   *Start*. From then on it is daily.
+   box is lost, and everything else comes from it: your coin, and your login at each keeper.
+2. **Use the network**, and send some of Hearth's coin to the address it shows. A box
+   that mines or keeps for others earns its own.
+3. **Look at what it will send and what it costs a week**, leave out what you could get
+   again, and press *Start*. From then on it is daily.
 
-Do it with a second friend, or run a second box at a relative's. The page says
-**Your backups are safe** only when two other homes each have a fresh copy that was
-read back and checked. No friend yet? Add a line for `/disk` to start with a copy at
-home.
+The box hires keepers from a public list, pays each a week ahead, and asks each every
+hour to show pieces it cannot foresee. One that fails is let go, asked for its proof on
+the chain for all to see, and replaced, and the lost pieces are made again. It takes at
+least 3 keepers to begin; with 25, 15 can vanish and nothing is lost.
 
-Send a code privately: it is a password. **Never expose port 8088.**
+Add a line for `/disk` to keep a copy at home too. **Do that while the network is
+young.** The page says **Your backups are safe** once the network has a fresh copy that
+was checked; a disk at home alone does not count, as it burns down with the house.
 
-How boxes connect: straight to each other, encrypted, with
+**Never expose port 8088.** Boxes connect straight to each other, encrypted, with
 [iroh](https://www.iroh.computer). Where two routers will not allow that, the
 encrypted traffic passes through iroh's free public relays, which are slower and
 come with no promise. To use a VPN or tunnel of your own instead, publish port 8089
@@ -66,13 +66,14 @@ and give its address under *Settings*.
 
 | Every | It |
 |---|---|
+| hour | asks every keeper for 100 pieces at random, then pays it up to a week ahead |
 | day | backs up each app: a folder in your apps' folder, or a Docker volume |
-| week | reads an eighth of each copy back and verifies it |
+| week | checks the backup is whole; of a disk, reads an eighth back |
 | month | restores a few files as practice |
 
 **Fire drill.** Press it once your first backup is done, and after any big change.
-It acts as if this box were gone: you type the key from your paper, and it gets
-everything back from one friend, opens the SQLite databases, and says how long it
+It acts as if this box were gone: you type the key from your paper, and it finds the
+keepers and gets everything back with nothing else, opens the SQLite databases, and says how long it
 took and what was missing. Then it deletes what it got. It needs free room for your
 largest app, and can take hours.
 
@@ -81,24 +82,36 @@ MySQL ones are not copied: the app must write a dump beside them each day. The
 page says which app has none.
 
 **Leave out what you can get again.** Under each app, *Choose folders…* shows what
-its folders weigh. Films, downloads and camera footage would fill your friends'
-disks; an app's settings and your own files are what matter.
+its folders weigh. You pay for films, downloads and
+camera footage every week; an app's settings and your own files are what matter.
 
 **Alerts.** Under **Settings**, give an [ntfy](https://ntfy.sh) address, or a
 webhook such as Home Assistant's, which gets `{"title", "message", "ok"}` as JSON.
-Damage, a full space or a refused invitation is told at once; a friend's box that
-does not answer, after a day. A box that has died cannot say so: its friends'
-boxes tell them after 3 days without a backup.
+Damage, too few keepers or too little coin is told at once; keepers that do not answer,
+after a day. **A box that has died cannot say so**: nobody tells you yet.
 
 **If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
-key, and add a new invitation from your friend (*New invitation*, which keeps
-your backup). **Restore…** puts each app in a new folder under `restore`
+key, wait for the node to catch up, and press *Look for my backup*. Your pieces can be
+read for 30 days after your credit ends. **Restore…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.
 
-**Old backups.** Friends' boxes refuse deletions, so a thief with your box cannot
-wipe your copies. To free space, your friend allows it for a day, then you press
-*Delete old backups*.
+**Old backups.** Keepers delete nothing on request, so a thief with your box cannot wipe
+your backup. It also means it only grows for now. On a disk, press *Delete old backups*.
+
+## Earn
+
+Under *Earn*, say how much room you give and your price for a GB a week. You go on the
+public list, and other boxes store encrypted pieces with you. What you earn goes to the
+same coin address your own backup is paid from.
+
+**A name is burned for, not claimed.** Owners draw their keepers by chance, by how much
+[kindling](https://kindling.build) each has burned. One that burned none is never hired.
+Your box gets kindling when it mines.
+
+**It is a promise.** Keep the box on. An owner can ask on the chain for any piece you
+signed for, and you have a day to show it; the box does so by itself. One never shown is
+there for everyone to see, and what you burned is then worth nothing.
 
 ## Power
 
@@ -127,6 +140,6 @@ To run your own build: `docker build -t mine .`, and put `mine` as the image in 
 Compose file.
 
 `npm test` needs Node 22, `restic` and `rest-server`. `node test/container.mjs
-<image>` needs Docker.
+<image>` needs Docker. `test/chain.mjs` and `test/boxes.mjs` run the network on private chains.
 
 Why it is built this way: [DESIGN.md](DESIGN.md).

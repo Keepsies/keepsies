@@ -10,7 +10,7 @@ services:
       - "4002:4002"
       - "4002:4002/udp"
     volumes:
-      - ./data:/data                               # its own data, and your friends' backups
+      - ./data:/data                               # its own data, and the pieces it keeps for others
       - /opt/appdata:/apps:ro                      # CHANGE THIS: the folder that holds your apps' data
       - /var/lib/docker/volumes:/volumes:ro        # apps that keep their data in Docker volumes
       # - /mnt/backup:/disk                        # optional: a second disk, for a copy at home

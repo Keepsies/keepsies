@@ -36,17 +36,16 @@ backup format and no cryptography.
 - **Back up your apps.** Their folders are mounted read-only. A database is
   dumped before its files are copied; copying a live one can give a backup that
   does not restore.
-- **Keep other people's.** restic's own `rest-server`, one login and one space
-  limit per person, append-only: a stolen login cannot delete old backups.
-- **Two other homes at least.** One host can vanish. The dashboard shows a
-  backup as safe only with two copies elsewhere.
-- **Check, do not trust.** Each week the owner's box reads back part of every
-  copy (`restic check --read-data-subset`), so all of it is read over time. A
-  host that lost data is found, and the copy made again elsewhere.
+- **Keep other people's.** restic's own `rest-server`, one login a person,
+  append-only: a stolen login cannot delete old backups.
+- **Away from home.** The page shows a backup as safe only once the network has it.
+- **Check, do not trust.** Keepers are asked for blocks at random every hour, which costs
+  almost nothing to send. Each week restic checks its index, and of a disk at home it
+  reads an eighth back.
 - **Practise restoring.** Each month it restores a few files and compares them.
 - **The fire drill.** The owner starts it, with the key typed from paper. It uses no
-  cache and nothing else kept here but the place's login, which a lost box works
-  out again from the key. One app at a time, so it needs room for the largest only.
+  cache and nothing else kept here: it finds the keepers on the list with that key, as a
+  new box would. One app at a time, so it needs room for the largest only.
   What it could not try or find is named, and then it has not simply passed.
 - **The recovery key is on paper.** Without it nobody can restore, us included.
   Setup does not finish until the owner has typed part of it back.
@@ -56,7 +55,7 @@ backup format and no cryptography.
   names what is not backed up.
 - **Say so when it goes wrong.** One address, ntfy or a webhook; Home Assistant
   turns that into email or anything else. One keeper being off
-  for a night is not worth a message. A dead box cannot speak, and with no friend at the
+  for a night is not worth a message. A dead box cannot speak, and nobody at the
   other end nobody is told yet: to be solved.
 
 Any other app that speaks restic, such as Backrest, can use the same space.
@@ -80,7 +79,7 @@ whom, until when, for what price.
 
 Decided 2026-12-26: no backups between friends. Anyone may offer room to the network
 for the chance to earn Hearth coin, and every backup goes to the network. The app
-still shows the friends version; the parts below are built and tested, not yet in it.
+shows it since 2026-12-27; it opens to all once Hearth's market has the rules below.
 
 - **Any 2 parts in 5 make it whole** (`src/code.mjs`, `src/spread.mjs`). restic talks to a
   small server inside the box, which cuts each encrypted file into parts with
@@ -116,6 +115,12 @@ still shows the friends version; the parts below are built and tested, not yet i
   none of 40,000. Coin buys a chance, not a price: one asking over twice the usual price
   is not hired. Burned, not locked: a lock needs someone to judge when it is returned or
   taken, and what it costs a cheat is only the wait.
+- **Two wallets from one key** (`src/storage.mjs`). A keeper's address is on a public list; the one
+  that pays for the owner's own backup is another. They do meet: the first lends the
+  second its first fees, and gets what it earns. It fetches only what was used up, so an
+  owner's unused credit stays where a new box of theirs can count it.
+- **Any number to begin with, from 3.** With few keepers each takes a larger share, and an
+  account grows while its keeper has room. Three hold a whole copy each.
 - **Kindling's settings** (`chain/kindling.json`), for good once it runs. A block each 10
   minutes: burns are few, and it is cheap to host. 1,000 coin a block with no end to it
   (a halving after 1,000 years) and no premine: it is the share of all coin burned that
@@ -155,6 +160,8 @@ What this does not solve:
 - **The 30 days are a promise.** Nothing on a chain makes a keeper wait, or stops it
   asking for more on the day of a restore. Needing only 10 of 25 helps.
 - **No coin, no backup.** A new owner must first keep for others, mine or buy.
+- **A keeper cannot leave well.** It can take no one new, but those it keeps stay until they
+  go. Going dark costs it its name. An owner's box should move off one that left the list.
 - **Nothing is deleted yet**, so a backup only grows, and so does its price. A deletion
   should wait two weeks at the keeper, so that a thief with the box cannot wipe it.
 - **A new box asks the whole list.** Fine for hundreds of keepers, slow for many thousands.

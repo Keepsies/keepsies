@@ -170,6 +170,8 @@ export class Spread {
         if (type !== "config" && !name) return send(Buffer.from(JSON.stringify(await this.list(type))), 200, { "content-type": V2 });
         if (req.method === "POST") { await this.put(type, name ?? "config", body); return send(Buffer.alloc(0)); }
         if (req.method === "DELETE") return send(Buffer.alloc(0), 403);
+        // "Is it there?" is asked of the keepers anew: what is remembered here would hide that they are gone.
+        if (req.method === "HEAD" && type === "config") { await this.list("keys"); this.recent.delete("config"); }
         const file = await this.get(type, name), range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
         if (!range) return send(file);
         const from = Number(range[1]), to = Math.min(range[2] ? Number(range[2]) : Infinity, file.length - 1);

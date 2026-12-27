@@ -1,9 +1,11 @@
 // Runs programs: once, or kept running.
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { createInterface } from "node:readline";
 
 export const freePort = () => new Promise((resolve, reject) => { const s = createServer().once("error", reject).listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+/** Waits until something listens on a loopback port, for some seconds at most. */
+export async function listening(port) { for (let i = 0; i < 100; i++) { if (await new Promise((r) => { const s = connect(port, "127.0.0.1", () => { s.destroy(); r(true); }).on("error", () => r(false)); })) return; await new Promise((r) => setTimeout(r, 50)); } }
 
 /** RUN_AS=uid:gid: whom the programs run as when this one is root. */
 export function runAs(env = process.env) {

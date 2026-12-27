@@ -5,12 +5,14 @@
 import { randomInt } from "node:crypto";
 import { loginAt, passwordHash, sealKey } from "./identity.mjs";
 import { HOLD, rootOf } from "./shelf.mjs";
-import { MOST, Spread, pick } from "./spread.mjs";
+import { MOST, Spread, codeFor, pick } from "./spread.mjs";
 
 const ADDRESS = /^[a-z0-9]{1,200}$/;
 const DAY = 24 * 3600_000, WEEK = 7 * DAY;
 export const LATE = 2; // days in the last 90 a keeper may have been late on the chain and still be hired
-export const AWAY = 3, ROOM = 2.75; // days a keeper may be away before it is replaced; room to hire for each byte, a little over the 2.5 it takes
+export const AWAY = 3; // days a keeper may be away before it is replaced
+/** What a byte takes, spread over so many keepers. */
+export const times = (keepers) => { const { m, n } = codeFor(Math.max(1, keepers)); return n / m; };
 
 /**
  * An order to hire in, drawn by chance: twice the coin burned is twice the
@@ -29,22 +31,33 @@ export function usualPrice(list) {
 }
 
 export class Network {
-  /** state: { members: { id: { at, price, address, since, paid, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why } }. reach: entry's `at` to a URL. */
-  constructor({ ledger, recoveryKey, state, maxPrice = null, bytes, wanted = MOST, reach = async (at) => at, log = () => {}, now = Date.now }) {
-    Object.assign(this, { ledger, recoveryKey, state, maxPrice, bytes, wanted, reach, log, now, urls: new Map() });
+  /** state: { members: { id: { at, price, address, since, paid, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why } }. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. */
+  constructor({ ledger, recoveryKey, state, maxPrice = null, bytes, wanted = MOST, reach = async (at) => at, not = [], log = () => {}, now = Date.now }) {
+    Object.assign(this, { ledger, recoveryKey, state, maxPrice, bytes, wanted, reach, not, log, now, urls: new Map() });
     this.spread = new Spread({ keepers: () => this.keepers(), seal: sealKey(recoveryKey), log });
   }
   get members() { return this.state.value.members; }
   keepers() { return Object.keys(this.members).filter((id) => this.urls.has(id)).map((id) => { const l = loginAt(this.recoveryKey, id); return { id, url: `${this.urls.get(id)}/${l.user}/`, ...l }; }); }
   async #connect(id, at) { this.urls.set(id, (await this.reach(at)).replace(/\/*$/, "")); }
+  /** Finds the way to each keeper again, where the list says it is now. */
+  async connect(list) { for (const [id, m] of Object.entries(this.members)) { const at = list?.find((e) => e.id === id)?.at ?? m.at; if (at !== m.at) this.state.change((s) => { s.members[id].at = at; }); if (at !== m.at || !this.urls.has(id)) await this.#connect(id, at); } }
+  /** How many keepers say there is credit with them. */
+  async credited() {
+    const all = await Promise.all(this.keepers().map(async (k) => { try { const r = await fetch(`${k.url}account`, { headers: { authorization: `Basic ${Buffer.from(`${k.user}:${k.password}`).toString("base64")}` }, signal: AbortSignal.timeout(20_000) }); return r.ok && (await r.json()).credit > 0; } catch { return false; } }));
+    return all.filter(Boolean).length;
+  }
+  /** Opens an account of so much room with a keeper, or makes the one there is larger. */
+  async #account(id, room) {
+    const { user, password } = loginAt(this.recoveryKey, id), r = await fetch(`${this.urls.get(id)}/open`, { method: "POST", body: JSON.stringify({ user, hash: passwordHash(password), bytes: room }), signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new Error(`answered ${r.status}`);
+    // Of the room, no more than was asked for: its word for more would keep others from being hired.
+    const a = await r.json(); return { ...a, room: Math.min(Number(a.bytes) || 0, room) };
+  }
   async #add(e, room) {
-    await this.#connect(e.id, e.at); const { user, password } = loginAt(this.recoveryKey, e.id);
+    await this.#connect(e.id, e.at);
     try {
-      const r = await fetch(`${this.urls.get(e.id)}/open`, { method: "POST", body: JSON.stringify({ user, hash: passwordHash(password), bytes: room }), signal: AbortSignal.timeout(20_000) });
-      if (!r.ok) throw new Error(`answered ${r.status}`);
-      const a = await r.json(); if (!this.#payable(a.address)) throw new Error("gave no address of its own"); if (!(a.price <= e.price)) throw new Error("asks more than it lists");
-      // Of the room, no more than was asked for: its word for more would keep others from being hired.
-      this.state.change((s) => { s.members[e.id] = { at: e.at, price: e.price, address: a.address, room: Math.min(Number(a.bytes) || 0, room), since: this.now(), paid: 0, bytes: 0, seen: this.now(), cost: 0 }; });
+      const a = await this.#account(e.id, room); if (!this.#payable(a.address)) throw new Error("gave no address of its own"); if (!(a.price <= e.price)) throw new Error("asks more than it lists");
+      this.state.change((s) => { s.members[e.id] = { at: e.at, price: e.price, address: a.address, room: a.room, since: this.now(), paid: 0, bytes: 0, seen: this.now(), cost: 0 }; });
     } catch (x) { this.urls.delete(e.id); throw x; }
   }
   /** An address a transaction can pay beside the others: one bad one would stop them all. */
@@ -52,19 +65,22 @@ export class Network {
   room() { return Object.values(this.members).reduce((n, m) => n + m.room, 0); }
   /**
    * Hires, by a draw, until there are as many keepers as parts and room for
-   * `bytes`, however much that is. More data later is more keepers; nothing moves.
+   * `bytes`, however much that is. More data later is more keepers, or more room with
+   * those there are; nothing moves.
    * Returns the bytes there is no room for.
    */
   async fill() {
-    const need = this.bytes * ROOM, all = await this.ledger.keepers(), most = this.maxPrice ?? 2 * usualPrice(all);
-    const list = draw(all.filter((e) => !this.members[e.id] && !this.state.value.dropped[e.id] && !e.broken && e.late <= LATE && e.price <= most && e.free >= 1e6));
-    for (const e of list) {
-      const count = Object.keys(this.members).length; if (count >= this.wanted && this.room() >= need) break;
-      // An even share, or all it has when it has less.
-      const share = Math.max(1e6, Math.ceil(need / this.wanted), count >= this.wanted ? need - this.room() : 0);
+    const all = await this.ledger.keepers(), most = this.maxPrice ?? 2 * usualPrice(all);
+    const list = draw(all.filter((e) => !this.not.includes(e.id) && !this.members[e.id] && !this.state.value.dropped[e.id] && !e.broken && e.late <= LATE && e.price <= most && e.free >= 1e6));
+    const count = () => Object.keys(this.members).length, many = Math.min(this.wanted, count() + list.length), left = () => this.bytes * 1.1 * times(Math.max(many, count())) - this.room();
+    for (const [i, e] of list.entries()) {
+      if (count() >= this.wanted && left() <= 0) break;
+      // An even share of what is left among those still to come, or all it has when it has less.
+      const share = Math.max(1e6, Math.ceil(left() / Math.max(1, Math.min(this.wanted - count(), list.length - i))));
       try { await this.#add(e, Math.floor(Math.min(e.free, share))); } catch (x) { this.log(`keeper ${e.id}: ${x.message}`); }
     }
-    return Math.max(0, Math.round((need - this.room()) / ROOM));
+    for (const [i, [id, m]] of Object.entries(this.members).entries()) if (left() > 0 && this.urls.has(id)) try { const { room } = await this.#account(id, Math.ceil(m.room + left() / (count() - i))); if (room > m.room) this.state.change((s) => { s.members[id].room = room; }); } catch (x) { this.log(`keeper ${id}: ${x.message}`); }
+    return Math.max(0, Math.round(left() / times(count())));
   }
   /** What a week costs at one keeper: for what it holds, or for its share of `expect` before it holds anything. */
   #week(m, expect) { return (Math.max(m.bytes, expect) / 1e9) * m.price; }
@@ -124,13 +140,13 @@ export class Network {
   /** A new box with only the paper: asks every keeper on the list whether it holds this owner's pieces. */
   async recover() {
     const all = await this.ledger.keepers(), most = this.maxPrice ?? 2 * usualPrice(all);
-    await Promise.all(all.map(async (e) => {
+    await Promise.all(all.filter((e) => !this.not.includes(e.id)).map(async (e) => {
       try {
         await this.#connect(e.id, e.at); const { user, password } = loginAt(this.recoveryKey, e.id);
         const r = await fetch(`${this.urls.get(e.id)}/${user}/account`, { headers: { authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}` }, signal: AbortSignal.timeout(20_000) });
         if (!r.ok) throw new Error("not here"); const a = await r.json(); if (!this.#payable(a.address)) throw new Error("gave no address of its own");
         // What it was paid is on the chain; what of it is left, only it can say, and that decides at most a week's pay.
-        const paid = await this.ledger.received(a.address), room = Math.ceil(this.bytes * ROOM / this.wanted);
+        const paid = await this.ledger.received(a.address), room = Math.ceil(this.bytes * 2.75 / this.wanted);
         this.state.change((s) => { s.members[e.id] = { at: e.at, price: Math.max(0, Math.min(Number(a.price) || 0, e.price, most)), address: a.address, room: Math.min(Number(a.bytes) || 0, room), since: this.now(), paid, bytes: 0, seen: this.now(), cost: paid - Math.min(paid, Math.max(0, Number(a.credit) || 0)) }; });
       } catch { this.urls.delete(e.id); }
     }));

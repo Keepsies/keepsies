@@ -29,9 +29,9 @@ const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
 export class Backup {
-  /** dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
-  constructor({ dirs, restic = "restic", url = (place) => place.url, settings, state, log = () => {} }) {
-    Object.assign(this, { dirs, program: restic, url, settings, state, log });
+  /** url: where restic finds a place that is no disk; ready(place, bytes, step): called before anything is sent there. dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
+  constructor({ dirs, restic = "restic", url = (place) => place.url, ready = async () => {}, settings, state, log = () => {} }) {
+    Object.assign(this, { dirs, program: restic, url, ready, settings, state, log });
     rmSync(dirs.drill, { recursive: true, force: true }); // from a drill that was cut short
     for (const d of ["staging", "cache", "restore"]) mkdirSync(dirs[d], { recursive: true });
   }
@@ -88,7 +88,6 @@ export class Backup {
     return {
       RESTIC_REPOSITORY: place.kind === "disk" ? place.path : `rest:${this.url(place).replace(/\/*$/, "/")}`,
       RESTIC_PASSWORD: this.settings.value.recoveryKey, RESTIC_CACHE_DIR: this.dirs.cache,
-      ...(place.kind === "disk" ? {} : { RESTIC_REST_USERNAME: place.user, RESTIC_REST_PASSWORD: place.password }),
     };
   }
   async restic(place, args, options = {}) {
@@ -106,10 +105,8 @@ export class Backup {
     if (place.kind === "disk") { if (!existsSync(dirname(place.path))) throw new BackupError("unreachable", `${place.name} is not connected.`); return; }
     let status;
     try {
-      status = (await fetch(`${this.url(place).replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.timeout(15_000),
-        headers: { authorization: `Basic ${Buffer.from(`${place.user}:${place.password}`).toString("base64")}` } })).status;
+      status = (await fetch(`${this.url(place).replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.timeout(90_000) })).status;
     } catch { throw new BackupError("unreachable", `${place.name} cannot be reached.`); }
-    if (status === 401 || status === 403) throw new BackupError("refused", `${place.name} no longer accepts your invitation. Ask for a new one.`);
     if (status >= 500) throw new BackupError("unreachable", `${place.name} cannot be reached.`);
   }
   #note(place, edit) { this.state.change((s) => { edit(s.places[place.id] ??= {}); }); }
@@ -145,17 +142,19 @@ export class Backup {
     return { source, staged: existsSync(staged) ? staged : null, exclude, problems };
   }
   /** Backs every chosen app up to every place. One place failing does not stop another. */
-  async backUp() {
+  async backUp({ step = () => {} } = {}) {
     const s = this.settings.value;
     if (!s.keyConfirmed) throw new Error("Write down the recovery key first.");
     const jobs = [];
     for (const app of this.chosen()) jobs.push({ app, ...(await this.#prepare(app)) });
     if (this.dirs.own.some(existsSync)) jobs.push({ app: "_box", sources: this.dirs.own.filter(existsSync).map((d) => realpathSync(d)), exclude: [], problems: [] });
     this.state.change((st) => { st.problems = Object.fromEntries(jobs.filter((j) => j.problems.length).map((j) => [j.app, j.problems])); st.tried = Date.now(); });
+    const { bytes } = await this.weigh(); this.state.change((st) => { st.weight = bytes; });
     for (const place of s.places) {
       try {
-        await this.#open(place);
+        await this.ready(place, bytes, step); await this.#open(place);
         for (const job of jobs) {
+          step(`${job.app === "_box" ? "This box's settings" : job.app}, to ${place.name}`);
           const from = job.sources ?? [job.source, ...(job.staged ? [job.staged] : [])];
           const exclude = job.exclude.map((x) => x.replace(/[\\*?[\]]/g, "\\$&").replace(/\$/g, "$$$$")).join("\n");
           // 3: some files could not be read; the rest is saved.
@@ -171,12 +170,15 @@ export class Backup {
     }
     rmSync(this.dirs.staging, { recursive: true, force: true }); mkdirSync(this.dirs.staging, { recursive: true });
   }
-  /** Reads the next part of a copy back from its keeper and verifies it. */
+  /**
+   * Verifies a copy, and of one on a disk reads the next part back. On the network the
+   * keepers are asked for blocks at random every hour, so here the index is enough.
+   */
   async check(place) {
     const part = (this.state.value.places[place.id]?.part ?? 0) % PARTS + 1;
     try {
       await this.reach(place);
-      await this.restic(place, ["check", "--no-cache", `--read-data-subset=${part}/${PARTS}`]);
+      await this.restic(place, ["check", "--no-cache", ...(place.kind === "disk" ? [`--read-data-subset=${part}/${PARTS}`] : [])]);
       this.#note(place, (p) => { p.checked = Date.now(); p.checkTried = p.checked; p.part = part; delete p.damage; });
     } catch (e) {
       // Out of reach is not damage: a place that went away during the check is asked again later.
@@ -255,8 +257,9 @@ export class Backup {
     this.#note(place, (p) => { p.practised = Date.now(); p.practisedFiles = files; });
     return files;
   }
-  /** Drops old backups: keeps 7 daily, 4 weekly, 12 monthly. The keeper must allow it for a day first. */
+  /** Drops old backups: keeps 7 daily, 4 weekly, 12 monthly. On a disk only: keepers delete nothing yet. */
   async tidy(place) {
+    if (place.kind !== "disk") throw new Error("The network keeps every backup for now.");
     await this.reach(place);
     await this.restic(place, ["forget", "--prune", "--group-by", "tags", "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12"]);
     this.#note(place, (p) => { p.tidied = Date.now(); });
@@ -278,12 +281,12 @@ export class Backup {
     }
     return null;
   }
-  /** What is wrong: [{ key, text, patient }]. Patient: it may well pass by itself, as when a friend's box is off. */
+  /** What is wrong: [{ key, text, patient }]. Patient: it may well pass by itself, as when keepers are away. */
   issues(now = Date.now()) {
     const s = this.settings.value, st = this.state.value, list = [];
     if (!s.keyConfirmed) return list;
     for (const { id, name } of s.places) {
-      const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "refused", "wrongKey"].includes(p.error.kind);
+      const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "wrongKey", "coin", "few"].includes(p.error.kind);
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
       if (p.damage) list.push({ key: `${id} damage`, text: `The copy at ${name} is damaged: ${p.damage.message}` });
       else if (p.error && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
@@ -292,14 +295,14 @@ export class Backup {
     for (const [app, texts] of Object.entries(st.problems ?? {})) for (const x of texts) list.push({ key: `${app} ${x}`, text: `${app}: ${x}` });
     return list;
   }
-  /** How safe the data is: { level: "none" | "started" | "one" | "safe" | "trouble", good, reasons }. */
+  /** How safe the data is: { level: "none" | "started" | "safe" | "trouble", reasons }. */
   safety(now = Date.now()) {
     const s = this.settings.value, st = this.state.value, reasons = this.issues(now).map((x) => x.text);
-    if (!s.keyConfirmed || !s.places.length) return { level: "none", good: 0, reasons };
-    const good = s.places.filter(({ id, kind }) => {
+    if (!s.keyConfirmed || !s.places.length) return { level: "none", reasons };
+    const good = s.places.some(({ id, kind }) => {
       const p = st.places[id] ?? {};
       return kind !== "disk" && p.saved && !p.damage && p.error?.kind !== "gone" && now - p.saved <= 2 * DAY && p.checked && now - p.checked < 21 * DAY;
-    }).length;
-    return { level: reasons.length ? "trouble" : good >= 2 ? "safe" : good === 1 ? "one" : "started", good, reasons };
+    });
+    return { level: reasons.length ? "trouble" : good ? "safe" : "started", reasons };
   }
 }

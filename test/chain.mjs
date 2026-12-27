@@ -3,46 +3,28 @@
 // an owner pays them and backs up, two fail and are asked for their proof on the
 // chain, and a new box gets everything back with only the recovery key.
 //
-//   LATTICE=<dir>/lattice HEARTH=<dir of @hearthnet/hearth> RULES=<policy-v5.wasm> MARKET=<dir with spec-v4.json> node test/chain.mjs
+//   LATTICE=<dir>/lattice HEARTH=<dir of @hearthnet/hearth> RULES=<policy-v5.wasm> MARKET_SPEC=<dir with spec-v4.json> node test/chain.mjs
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { newKey } from "../src/backup.mjs";
 import { coinKey } from "../src/identity.mjs";
 import { Keeper } from "../src/keeper.mjs";
-import { Ledger } from "../src/ledger.mjs";
 import { Network } from "../src/network.mjs";
 import { run } from "../src/process.mjs";
+import { kindling, market, onChains } from "./private.mjs";
 
-const { LATTICE, HEARTH, RULES, MARKET } = process.env, BASE = 26540, node = `http://127.0.0.1:${BASE + 2}`, market = "Nexus/market", kindling = "Nexus/kindling";
-const sdk = await import(join(HEARTH, "vendor/lattice-sdk.js")), { moduleCID } = await import(join(HEARTH, "client/records.mjs"));
-const root = mkdtempSync(join(tmpdir(), "keepsies-chain-")), chain = join(root, "chain"), ends = [], t0 = Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const say = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a), held = (value) => ({ value, change(f) { f(this.value); } });
-let dead;
-async function until(what, f, seconds = 60) { let last; for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(300)) if (dead) throw new Error(`lattice ${dead} ended`); else try { const v = await f(); if (v) return v; } catch (e) { last = e; } throw new Error(`timed out: ${what} ${last?.message ?? ""}`); }
-const started = (args) => { const log = openSync(join(root, "node.log"), "a"), c = spawn(LATTICE, [...args, "--root", chain], { stdio: ["ignore", log, log] }), end = once(c, "exit").then(() => { dead = args.join(" "); }); ends.unshift(async () => { c.kill(); await end; }); };
-try {
-  mkdirSync(chain); const lattice = (...a) => execFileSync(LATTICE, [...a, "--root", chain], { encoding: "utf8" }); lattice("init");
-  const conf = join(chain, "lattice.json"); writeFileSync(conf, JSON.stringify({ ...JSON.parse(readFileSync(conf)), listen: BASE, rpc: BASE + 1, publicRead: BASE + 2, webSocket: 0, publicSubmit: true, publicSubmitRate: 1000, publicReadMaxRate: 100000, minRelayFee: 1, peers: [] }));
-  const spec = JSON.parse(readFileSync(join(MARKET, "spec-v4.json"))), bank = randomBytes(32), as = (key) => Ledger.open({ hearth: HEARTH, node, market, kindling, key, day: 40 }), bankAddress = sdk.accountFromPrivateKey(new Uint8Array(bank)).address;
-  for (const [path, module] of [[market, RULES], [kindling]]) {
-    const file = join(root, "spec.json"); writeFileSync(file, JSON.stringify({ ...spec, targetBlockTime: 2000, wasmPolicies: module ? [{ ...spec.wasmPolicies[0], moduleCID: moduleCID(sdk, readFileSync(module).toString("base64")) }] : [] }));
-    lattice("child", "create", path, "--spec", file, ...(module ? ["--policy-module", module] : []), "--premine-to", bankAddress);
-  }
-  started(["up"]); await until("the node", async () => (await fetch(`${node}/health`)).ok);
-  writeFileSync(join(chain, "miner.json"), JSON.stringify({ worker: "cpu", workers: 1, batchSize: 100000, recipients: { Nexus: bankAddress, [market]: bankAddress, [kindling]: bankAddress } })); started(["mine", "run"]);
-  const purse = await as(bank); await until("both chains", async () => (await purse.balance()) > 0 && (await purse.balance(bankAddress, kindling)) > 0, 30); say("the chains run");
-
+const held = (value) => ({ value, change(f) { f(this.value); } });
+await onChains(26540, async ({ root, node, sdk, as, send, until, say, ends }) => {
   const keepers = []; for (let i = 0; i < 14; i++) {
     const ledger = await as(randomBytes(32)), k = new Keeper({ dir: join(root, `keeper${i}`), money: ledger, settings: held({ offer: { on: true, bytes: 25e6, price: 100 + i } }), state: held({ accounts: {} }) });
     await k.start(); const server = k.listener().listen(0, "127.0.0.1"); await once(server, "listening"); const timer = setInterval(() => { k.tick().catch(() => {}); if (!keepers[i]?.deaf) k.watch().catch((e) => { if (process.env.LOUD) say("watch", i, e.message); }); }, 2500); let off = false;
     const stop = async () => { if (off) return; off = true; clearInterval(timer); server.closeAllConnections(); server.close(); await k.stop(); }; ends.unshift(stop); keepers.push({ k, ledger, stop, at: `http://127.0.0.1:${server.address().port}`, dir: join(root, `keeper${i}`) });
   }
-  const owner = newKey(), mine = await as(coinKey(owner)), send = async (chainPath, payments) => { const { nonce } = await purse.reader.account(chainPath, bankAddress); await purse.tx.submit(sdk, node, purse.tx.recordsBody({ signer: bankAddress, nonce, chainPath: chainPath.split("/"), actions: [], payments, fee: 1n }), new Uint8Array(bank)); };
+  const owner = newKey(), mine = await as(coinKey(owner));
   await send(market, [{ to: mine.address, amount: 5000n }, ...keepers.map((x) => ({ to: x.ledger.address, amount: 50n }))]); await send(kindling, keepers.map((x) => ({ to: x.ledger.address, amount: 300n })));
   await until("their coin", async () => (await mine.balance()) === 5000 && (await mine.balance(keepers[13].ledger.address, kindling)) === 300);
   await Promise.all(keepers.map((x) => x.ledger.publish({ at: x.at, price: x.k.offer.price, free: x.k.free() }))); await until("the list", async () => (await mine.keepers()).length === 14); say("fourteen keepers offer 25 MB each on the public list");
@@ -79,6 +61,5 @@ try {
   await net.fill(); await net.pay(0.016e9); await paidUp(net); const mended = await net.spread.repair(); assert.equal(mended.short, 0); say(`${mended.made} parts made again`);
 
   const again = network(await as(coinKey(owner))); assert.ok(await again.recover() >= 10); await same(again); say("a new box, with only the recovery key, got every photo back");
-  const income = await Promise.all(keepers.map(async ({ k }) => { let n = 0; for (const a of Object.values(k.accounts)) n += await mine.balance(a.address); return n; })); say("coin each keeper holds:", income.join(", "), "; the owner has", await again.ledger.balance()); console.log("PASSED");
-} catch (e) { console.log("FAILED", e.stack); try { console.log(readFileSync(join(root, "node.log"), "utf8").slice(-1500)); } catch {} process.exitCode = 1; } finally { for (const f of ends) await f(); rmSync(root, { recursive: true, force: true }); }
-process.exit();
+  const income = await Promise.all(keepers.map(async ({ k }) => { let n = 0; for (const a of Object.values(k.accounts)) n += await mine.balance(a.address); return n; })); say("coin each keeper holds:", income.join(", "), "; the owner has", await again.ledger.balance());
+});

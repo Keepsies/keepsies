@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import http from "node:http";
-import { proxy } from "../src/keep.mjs";
+import { proxy } from "../src/proxy.mjs";
 import { freePort, run } from "../src/process.mjs";
 import { Shelf } from "../src/shelf.mjs";
 import { Spread } from "../src/spread.mjs";

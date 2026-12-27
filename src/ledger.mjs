@@ -47,7 +47,11 @@ export class Ledger {
   /** Burns coin in this keeper's own name, for good. Hearth's hosts do the same, at an address made the same way. */
   burn(amount) { return this.pay([{ to: this.burnAddress(this.sdk, this.address), amount }], this.kindling); }
   /** Pays several at once: [{ to, amount }], in whole coin. */
-  async pay(payments, chain = this.market) { await this.#send({ actions: [], payments: payments.map(({ to, amount }) => ({ to, amount: BigInt(amount) })) }, chain); }
+  async pay(payments, chain = this.market) {
+    const need = payments.reduce((n, p) => n + p.amount, Number(this.fee)), has = await this.balance(this.address, chain);
+    if (has < need) throw Object.assign(new Error(`It takes ${need} coin and there is ${has}.`), { kind: "coin" });
+    await this.#send({ actions: [], payments: payments.map(({ to, amount }) => ({ to, amount: BigInt(amount) })) }, chain);
+  }
   async #send(what, chain = this.market) {
     const nonce = await this.#nonce(this.address, chain);
     return this.tx.submit(this.sdk, this.node, this.tx.recordsBody({ signer: this.address, nonce, chainPath: chain.split("/"), fee: this.fee, ...what }), this.key);
@@ -115,6 +119,11 @@ export class Ledger {
     try { return Number((await this.reader.account(chain, address)).balance); } catch (e) { if (e.status === 404) return 0; throw e; }
   }
   // A keeper's money: an address for each account, so what it holds is what was paid.
-  async addressFor(id) { return this.sdk.accountFromPrivateKey(new Uint8Array(hkdfSync("sha256", this.key, "keepsies/v1", `account ${id}`, 32))).address; }
+  #account(id) { const key = new Uint8Array(hkdfSync("sha256", this.key, "keepsies/v1", `account ${id}`, 32)); return { key, address: this.sdk.accountFromPrivateKey(key).address }; }
+  async addressFor(id) { return this.#account(id).address; }
+  /** How many transactions an account's address has sent. */
+  async sent(id) { return Number(await this.#nonce(this.#account(id).address)); }
+  /** Moves `amount`, the fee in it, from an account's address. Good once, at that nonce: sent again it cannot pay twice. */
+  async collect(id, { amount, nonce, to }) { const { key, address } = this.#account(id); await this.tx.submit(this.sdk, this.node, this.tx.recordsBody({ signer: address, nonce: BigInt(nonce), chainPath: this.market.split("/"), actions: [], payments: [{ to, amount: BigInt(amount) - this.fee }], fee: this.fee }), key); }
   received(address) { return this.balance(address); }
 }

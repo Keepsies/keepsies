@@ -81,10 +81,38 @@ whom, until when, for what price.
 1. **Friends.** Two people swap invitations: "I keep 200 GB of yours, you keep
    200 GB of mine." No coin. Needs a way for the boxes to reach each other: at
    first the VPN or tunnel people have.
-2. **Strangers, through Hearth.** Hearth's leases are for chains only, and a
-   market's policy cannot change after its genesis, so storage leases need
-   their own design: a size, a term, a price, and what a buyer can do when a
-   weekly check fails. Not started until friends works.
+2. **Strangers, for Hearth coin.** Below. Not started until friends works.
+
+### Strangers, for Hearth coin
+
+Not built. Coin, not swaps: a swap needs two strangers who want the same space from
+each other at the same time. With coin, a box earns from anyone and spends with
+anyone.
+
+- **The list of keepers is an ordinary Hearth app**: a small public chain, leased
+  from Hearth hosts, on which each address edits only its own entries (Hearth's
+  `own-keys` rules). An entry gives the space, the price for a week, and how to ask
+  for an invitation.
+- **The backup is the one friends use**: the same invitation, space limit,
+  append-only server and weekly check, straight from box to box. No chain holds it.
+- **Paid by the week, after the check.** It passes: the owner's box sends the next
+  week's coin, a plain transfer on `Nexus/hearth`. It fails: no more coin, and
+  another keeper gets a copy. A bad keeper costs about a week's coin, so there is
+  nothing to refund or judge.
+
+The market itself cannot list space: its offers describe hosting a chain, and its
+rules are fixed. It does allow plain transfers, so it needs no change.
+
+lattice-sponsor could help someone with no coin: it pays fees for a little mining
+work, and with payouts on, pays coin for more of it.
+
+What this does not solve:
+
+- **Trust.** One person can post many entries, so three keepers may be one machine.
+  Small first purchases, more copies than with friends, and a keeper's history help.
+- **Ransom.** A keeper can ask for more on the day of a restore. More copies help.
+- **The list costs coin to host**, from two hosts at least, and someone must pay it.
+- **More to follow**: the market and the list, beside Nexus.
 
 ## Hearth
 

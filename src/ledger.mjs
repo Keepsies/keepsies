@@ -29,12 +29,14 @@ export class Ledger {
     const found = [], said = new Map(), entries = await this.#entries(), { height } = entries;
     // What the chain says of each: demands past their time with no answer, and the days it was late.
     for await (const [key, value] of entries.list("ask/")) {
-      const id = key.split("/")[1], w = value.split(" "), by = Number(w[0] === "asked" ? w[4] : w[2]), n = said.get(id) ?? said.set(id, { broken: 0, late: new Set() }).get(id);
-      if (w[0] === "asked" && by < height) n.broken++; if (w[0] === "late" && by > height - 90 * this.day) n.late.add(Math.floor(by / this.day));
+      const id = key.split("/")[1], w = value.split(" "), by = Number(w[w[0] === "asked" ? 4 : 1]), lates = Number(w[{ asked: 5, kept: 2, late: 3 }[w[0]]]), last = w[0] === "late" ? Number(w[2]) : by, n = said.get(id) ?? said.set(id, { broken: 0, late: 0, days: new Set() }).get(id);
+      if (w[0] === "asked" && by < height) n.broken++; if (!lates || last <= height - 90 * this.day) continue;
+      // Many owners in one bad day are one day, by when they were due: the keeper has no say in that. One owner again and again is not.
+      const day = Math.floor(by / this.day); if (!n.days.has(day)) n.late++; n.days.add(day); n.late += lates - 1;
     }
     for await (const [key, value] of entries.list(PREFIX)) { const e = parseEntry(key.slice(PREFIX.length), value); if (e) found.push(e); }
     // What was burned in a keeper's name: the balance of an address nobody can spend from.
-    return Promise.all(found.map(async (e) => ({ ...e, broken: said.get(e.id)?.broken ?? 0, late: said.get(e.id)?.late.size ?? 0, burned: await this.balance(this.burnAddress(this.sdk, e.id), this.kindling) })));
+    return Promise.all(found.map(async (e) => ({ ...e, broken: said.get(e.id)?.broken ?? 0, late: said.get(e.id)?.late ?? 0, burned: await this.balance(this.burnAddress(this.sdk, e.id), this.kindling) })));
   }
   /** Writes this keeper's entry, or takes it off the list with null. */
   async publish(entry) {
@@ -74,26 +76,30 @@ export class Ledger {
   }
   /**
    * Owner: takes a dispute a step on: the root onto the chain, then the demand
-   * for the block. "coin", "root", "ask", or "done": both are there, or it is too late.
+   * for the block. "coin", "root", "ask", or "done": the demand is there, or it is
+   * too late. `was`: what stood in the demand's place before, from `demand`.
    */
-  async press(keeper, { terms, signed, file, block }) {
-    const side = this.#side(keeper), entries = await this.#entries(), key = `root/${keeper}/${side.address}`, there = await entries.get(key), r = readRoot(signed.value), ask = `ask/${keeper}/${side.address}/${r.root}/${r.until}`, { height } = entries;
+  async press(keeper, { terms, signed, file, block, was }) {
+    const side = this.#side(keeper), entries = await this.#entries(), key = `root/${keeper}/${side.address}`, there = await entries.get(key), r = readRoot(signed.value), ask = this.#ask(keeper, r), { height } = entries;
     const post = (body, more = {}) => this.tx.submit(this.sdk, this.node, body, side.key, (url, o) => { const s = this.sdk.signTransactionBody(body, side.key); return fetch(url, { ...o, body: JSON.stringify(this.sdk.transactionPayload({ [s.publicKey]: s.signature, ...more }, body)) }); });
-    const by = height + r.time + SLACK; if (await entries.get(ask) != null || by > r.until) return "done";
+    const by = height + r.time + SLACK; if ((await entries.get(ask) ?? null) !== was || was?.startsWith("asked ") || by > r.until) return "done";
     const need = ASK + this.fee * (there === signed.value ? 1n : 2n); if (await this.balance(side.address) < Number(need)) { await this.#send({ actions: [], payments: [{ to: side.address, amount: need }] }); return "coin"; }
     if (there !== signed.value) {
       if (await this.#nonce(side.address) !== BigInt(terms.nonce)) return "done";
       await post(this.#rootBody({ keeper, ...terms, value: signed.value }), { [signed.publicKey]: signed.signature }); return "root";
     }
     const body = this.tx.recordsBody({ signer: side.address, nonce: await this.#nonce(side.address), chainPath: this.market.split("/"), fee: this.fee, payments: [{ to: keeper, amount: BigInt(r.pay) }],
-      actions: [{ key, oldValue: there, newValue: there }, { key: ask, newValue: `asked ${r.files} ${file} ${block} ${by}` }] });
+      actions: [{ key, oldValue: there, newValue: there }, { key: ask, ...(was === null ? {} : { oldValue: was }), newValue: `asked ${r.files} ${file} ${block} ${by} ${was?.split(" ")[was.startsWith("late ") ? 3 : 2] ?? 0}` }] });
     await post(body); return "ask";
   }
-  /** Keeper: what is asked of it. */
+  #ask(keeper, r) { return `ask/${keeper}/${this.#side(keeper).address}/${r.root}/${r.until}`; }
+  /** What stands of a demand under a signed root, or null. */
+  async demand(keeper, signed) { return await (await this.#entries()).get(this.#ask(keeper, readRoot(signed.value))) ?? null; }
+  /** Keeper: what is asked of it: first what can still be in time, the soonest due first. */
   async asked() {
-    const out = [];
-    for await (const [key, value] of (await this.#entries()).list(`ask/${this.address}/`)) { const [state, files, file, block, by] = value.split(" "), [, , owner, root] = key.split("/"); if (state === "asked") out.push({ key, value, owner, root, files: Number(files), file: Number(file), block: Number(block), by: Number(by) }); }
-    return out.sort((a, b) => a.by - b.by);
+    const out = [], entries = await this.#entries(), over = (q) => q.by <= entries.height;
+    for await (const [key, value] of entries.list(`ask/${this.address}/`)) { const [state, files, file, block, by, lates] = value.split(" "), [, , owner, root] = key.split("/"); if (state === "asked") out.push({ key, value, owner, root, files: Number(files), file: Number(file), block: Number(block), by: Number(by), lates: Number(lates) }); }
+    return out.sort((a, b) => over(a) - over(b) || a.by - b.by);
   }
   /** In one transaction, or, when that is refused, the first that is taken alone: one bad demand must not stand in the way of others. */
   async answer(ready) {
@@ -102,9 +108,9 @@ export class Ledger {
     throw last;
   }
   // Late in the day it offers more to be taken: others may be filling the blocks.
-  async #answer(ready) { const next = await this.height() + 1, fee = ready[0].by - next < this.day / 2 ? this.fee * 8n : this.fee; await this.#send({ fee, actions: ready.map(({ key, value, by, proof }) => ({ key, oldValue: value, newValue: next < by ? `kept ${by} ${proof}` : `late ${by} ${next + SLACK} ${proof}` })) }); }
-  /** What the chain says became of an owner's demand of a keeper, the last if it made several: null, asked, kept or late. */
-  async outcome(keeper) { let last = null; for await (const [, v] of (await this.#entries()).list(`ask/${keeper}/${this.#side(keeper).address}/`)) last = v.split(" ")[0]; return last; }
+  async #answer(ready) { const next = await this.height() + 1, fee = ready[0].by - next < this.day / 2 ? this.fee * 8n : this.fee; await this.#send({ fee, actions: ready.map(({ key, value, by, lates, proof }) => ({ key, oldValue: value, newValue: next <= by ? `kept ${by} ${lates} ${proof}` : `late ${by} ${next + SLACK} ${lates + 1} ${proof}` })) }); }
+  /** What the chain says became of an owner's demand of a keeper, the worst if it made several: null, asked, kept or late. */
+  async outcome(keeper) { const all = []; for await (const [, v] of (await this.#entries()).list(`ask/${keeper}/${this.#side(keeper).address}/`)) all.push(v.split(" ")[0]); return ["asked", "late", "kept"].find((x) => all.includes(x)) ?? null; }
   async balance(address = this.address, chain = this.market) {
     // An address that never had coin is not there.
     try { return Number((await this.reader.account(chain, address)).balance); } catch (e) { if (e.status === 404) return 0; throw e; }

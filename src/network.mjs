@@ -77,7 +77,8 @@ export class Network {
   }
   /** Takes each dispute a step further. To be called now and then until there are none; how many are left. */
   async press() {
-    for (const [id, d] of Object.entries(this.state.value.disputes ?? {})) try { const step = await this.ledger.press(id, d); this.log(`dispute with ${id}: ${step}`); if (step === "done") this.state.change((s) => { delete s.disputes[id]; }); } catch (e) { this.log(`dispute with ${id}: ${e.message}`); }
+    for (const [id, d] of Object.entries(this.state.value.disputes ?? {})) try { if (d.was === undefined) { const was = await this.ledger.demand(id, d.signed); this.state.change((s) => { s.disputes[id].was = was; }); }
+      const step = await this.ledger.press(id, this.state.value.disputes[id]); this.log(`dispute with ${id}: ${step}`); if (step === "done") this.state.change((s) => { delete s.disputes[id]; }); } catch (e) { this.log(`dispute with ${id}: ${e.message}`); }
     return Object.keys(this.state.value.disputes ?? {}).length;
   }
   /** Checks what a keeper signed for, then has it sign for all it holds now. What it could not show, or null and what it holds. */

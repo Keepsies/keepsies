@@ -11,20 +11,20 @@ async function keeper(asks, ids) {
 const P = "p" + "0".repeat(32), Q = "p" + "1".repeat(32);
 test("the highest block number the chain takes is answered with the right block, and one bad demand does not stop the others", async () => {
   const asks = {}, { k, money, root } = await keeper(asks, [P]), r = await root(P), B = 2n ** 32n - 1n; await k.sign(P, { files: 1, owner: "A", nonce: 0, old: null });
-  asks[`ask/HOST/A/${r}/5000`] = `asked 1 0 ${B} 5000`; asks[`ask/HOST/Z/${"0".repeat(64)}/5000`] = `asked 1 0 0 5000`; assert.equal(await k.watch(), 1); const body = (await import("node:fs")).readFileSync(join(k.dir, P, "keys", "a".repeat(64))).subarray(32), want = Number(B % 3n);
+  asks[`ask/HOST/A/${r}/5000`] = `asked 1 0 ${B} 5000 0`; asks[`ask/HOST/Z/${"0".repeat(64)}/5000`] = `asked 1 0 0 5000 0`; assert.equal(await k.watch(), 1); const body = (await import("node:fs")).readFileSync(join(k.dir, P, "keys", "a".repeat(64))).subarray(32), want = Number(B % 3n);
   assert.equal(money.sent[0].proof.split(" ")[3], body.subarray(want * 1024, (want + 1) * 1024).toString("hex"));
 });
 test("a keeper answers a demand by an owner address it signed for earlier", async () => {
   const asks = {}, { k, root } = await keeper(asks, [P]), r = await root(P); await k.sign(P, { files: 1, owner: "A", nonce: 0, old: null }); await k.sign(P, { files: 1, owner: "B", nonce: 0, old: null });
-  asks[`ask/HOST/A/${r}/5000`] = `asked 1 0 0 5000`; assert.equal(await k.watch(), 1);
+  asks[`ask/HOST/A/${r}/5000`] = `asked 1 0 0 5000 0`; assert.equal(await k.watch(), 1);
 });
 test("no other account can name an owner's address and take its demands", async () => {
   const asks = {}, { k, root, money } = await keeper(asks, [P, Q]), r = await root(Q); await k.sign(Q, { files: 1, owner: "V", nonce: 0, old: null }); await assert.rejects(k.sign(P, { files: 1, owner: "V", nonce: 0, old: null }));
-  asks[`ask/HOST/V/${r}/5000`] = `asked 1 0 0 5000`; await k.watch(); const { answers } = await import("../src/shelf.mjs"); assert.ok(money.sent[0] && answers(r, 1, 0, 0, money.sent[0].proof));
+  asks[`ask/HOST/V/${r}/5000`] = `asked 1 0 0 5000 0`; await k.watch(); const { answers } = await import("../src/shelf.mjs"); assert.ok(money.sent[0] && answers(r, 1, 0, 0, money.sent[0].proof));
 });
-test("a demand left open is held against a keeper for as long as it is, and a late answer by the day it came", async () => {
+test("a demand left open is held against a keeper for as long as it is, and a late answer by when it came", async () => {
   const h = 200000, of = async (v) => { const { broken, late } = (await ledger({ "storage/HOST": JSON.stringify({ at: "http://x", price: 1, free: 1 }), "ask/HOST/A/r/9": v }, h).keepers())[0]; return [broken, late]; };
-  assert.deepEqual(await of(`asked 1 0 0 ${h - 500 * 1440}`), [1, 0]); assert.deepEqual(await of(`late 9 ${h - 5 * 1440} x`), [0, 1]); assert.deepEqual(await of(`asked 1 0 0 ${h + 5}`), [0, 0]);
+  assert.deepEqual(await of(`asked 1 0 0 ${h - 500 * 1440} 0`), [1, 0]); assert.deepEqual(await of(`late 9 ${h - 5 * 1440} 1 x`), [0, 1]); assert.deepEqual(await of(`asked 1 0 0 ${h + 5} 0`), [0, 0]);
 });
 test("a new box does not take any price a keeper names", async () => {
   const paid = [], net = new Network({ ledger: { keepers: async () => [{ id: "E", at: "http://e", price: 1, free: 1, burned: 1 }], pay: async (x) => paid.push(...x) }, recoveryKey: newKey(), state: held({ members: {}, dropped: {} }), bytes: 1e6, maxPrice: 100 });
@@ -44,9 +44,19 @@ test("a keeper that keeps 40 bytes of each part and leaves them off its shelf is
 });
 test("a file too large to read does not stop a keeper from answering for the rest", async () => {
   const { truncateSync } = await import("node:fs"), asks = {}, { k, root } = await keeper(asks, [P]), r = await root(P); await k.sign(P, { files: 1, owner: "A", nonce: 0, old: null });
-  const big = join(k.dir, P, "keys", "b".repeat(64)); writeFileSync(big, "x"); truncateSync(big, 3e9); asks[`ask/HOST/A/${r}/5000`] = "asked 1 0 0 5000"; assert.equal(await k.watch(), 1);
+  const big = join(k.dir, P, "keys", "b".repeat(64)); writeFileSync(big, "x"); truncateSync(big, 3e9); asks[`ask/HOST/A/${r}/5000`] = "asked 1 0 0 5000 0"; assert.equal(await k.watch(), 1);
 });
 test("a root signed in words the chain would not read is not taken", async () => {
   const l = ledger({}), t = { height: 0, owner: "A", nonce: 0, old: null }, w = { root: "r", files: 5, hold: 14 }; Object.assign(l, { tx: { recordsBody: (x) => x }, sdk: { signTransactionBody: () => ({}), addressFromMultikey: () => "HOST", verifyPreimage: () => true, transactionSigningPreimage: () => "", encodeTransactionBody: () => ({}) } });
   const takes = (value) => l.accepts("HOST", t, { value, publicKey: "", signature: "" }, w), good = "r 5 20160 1440 10"; assert.ok(takes(good)); for (const bad of [`${good} `, `${good} 1`, "r 05 20160 1440 10", "r 5 0x5000 1440 10", "r 5 1e400 1440 10"]) assert.ok(!takes(bad), bad);
+});
+test("late days are counted by when each was due, a second time by the same owner too, and stay when it is on time again", async () => {
+  const h = 200000, late = async (asks) => (await ledger({ "storage/HOST": JSON.stringify({ at: "http://x", price: 1, free: 1 }), ...asks }, h).keepers())[0].late, due = (d) => h - d * 1440;
+  assert.equal(await late({ "ask/HOST/A/r/1": `late ${due(9)} ${h + 5} 1 x`, "ask/HOST/B/r/1": `late ${due(8)} ${h + 5} 1 x`, "ask/HOST/C/r/1": `late ${due(8)} ${h + 5} 1 x` }), 2);
+  assert.equal(await late({ "ask/HOST/A/r/1": `late ${due(9)} ${due(8)} 3 x` }), 3); assert.equal(await late({ "ask/HOST/A/r/1": `kept ${due(9)} 1 x` }), 1); assert.equal(await late({ "ask/HOST/A/r/1": `kept ${due(9)} 0 x` }), 0);
+});
+test("an answer in the last block it is due is sent as in time, what can be in time goes first, and roots have a limit", async () => {
+  const asks = { "ask/HOST/A/r/1": "asked 1 0 0 990 0", "ask/HOST/B/r/1": "asked 1 0 0 1000 0" }, l = ledger(asks, 999), sent = []; Object.assign(l, { fee: 1n, node: "", tx: { recordsBody: (x) => x, submit: async (a, b, x) => { sent.push(...x.actions); } } }); delete l.answer;
+  const q = await l.asked(); assert.deepEqual(q.map((x) => x.by), [1000, 990]); await l.answer(q.map((x) => ({ ...x, proof: "p" }))); assert.deepEqual(sent.map((x) => x.newValue), ["kept 1000 0 p", "late 990 1010 1 p"]);
+  const { k } = await keeper({}, [P]); for (let i = 0; i < 60; i++) await k.sign(P, { files: 1, owner: "A", nonce: 0, old: null }); await assert.rejects(k.sign(P, { files: 1, owner: "A", nonce: 0, old: null }), /Too many roots/);
 });

@@ -4,7 +4,9 @@ name: Three machines
 # are for boxes that are gone when it ends.
 on:
   workflow_dispatch:
-    inputs: { image: { default: 'ghcr.io/keepsies/keepsies:latest', description: 'The image to test' } }
+    inputs:
+      image: { default: 'ghcr.io/keepsies/keepsies:latest', description: 'The image to test' }
+      only_keeper: { type: boolean, default: false, description: 'Only Bob, for 15 minutes, for a box somewhere else' }
 permissions: { contents: read, actions: read }
 env:
   IMAGE: ${{ inputs.image }}
@@ -22,12 +24,19 @@ jobs:
       - run: node test/homes.mjs keeper
       - uses: actions/upload-artifact@v4
         with: { name: invitation, path: invitation, retention-days: 1 }
-      - run: until gh run download "$GITHUB_RUN_ID" -n lost -D lost 2>/dev/null; do sleep 5; done
-      - run: node test/homes.mjs renew
-      - uses: actions/upload-artifact@v4
+      - if: ${{ inputs.only_keeper }}
+        run: sleep 900
+      - if: ${{ !inputs.only_keeper }}
+        run: until gh run download "$GITHUB_RUN_ID" -n lost -D lost 2>/dev/null; do sleep 5; done
+      - if: ${{ !inputs.only_keeper }}
+        run: node test/homes.mjs renew
+      - if: ${{ !inputs.only_keeper }}
+        uses: actions/upload-artifact@v4
         with: { name: invitation-again, path: invitation, retention-days: 1 }
-      - run: until gh run download "$GITHUB_RUN_ID" -n back -D back 2>/dev/null; do sleep 5; done
+      - if: ${{ !inputs.only_keeper }}
+        run: until gh run download "$GITHUB_RUN_ID" -n back -D back 2>/dev/null; do sleep 5; done
   ann:
+    if: ${{ !inputs.only_keeper }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

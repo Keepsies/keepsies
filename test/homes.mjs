@@ -26,7 +26,7 @@ async function watched(f) {
 }
 const vault = (dir) => sh(`docker run -d --name vault -p 8099:80 -e I_REALLY_WANT_VOLATILE_STORAGE=false -v "${dir}:/data" ${VAULTWARDEN}`);
 const user = { email: "ann@example.test", hash: createHash("sha256").update("throwaway").digest("base64") };
-const signIn = () => fetch("http://127.0.0.1:8099/identity/connect/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "password", username: user.email, password: user.hash, scope: "api offline_access", client_id: "web", deviceType: "9", deviceIdentifier: "0b2f3c1e-3f53-4c43-9a86-1f0b1f3c2d11", deviceName: "test" }) });
+const signIn = () => fetch("http://127.0.0.1:8099/identity/connect/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "bitwarden-client-version": "2026.10.2" }, body: new URLSearchParams({ grant_type: "password", username: user.email, password: user.hash, scope: "api offline_access", client_id: "web", deviceType: "9", deviceIdentifier: "0b2f3c1e-3f53-4c43-9a86-1f0b1f3c2d11", deviceName: "test" }) });
 const photos = (dir) => sh(`cd "${dir}" && sudo find . -type f | sort | sudo xargs sha256sum | sha256sum`);
 
 const parts = {

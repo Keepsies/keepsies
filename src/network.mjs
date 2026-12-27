@@ -7,9 +7,25 @@ import { MOST, Spread } from "./spread.mjs";
 const DAY = 24 * 3600_000, WEEK = 7 * DAY;
 export const AWAY = 3, ROOM = 2.75; // days a keeper may be away before it is replaced; room to hire for each byte, a little over the 2.5 it takes
 
+/**
+ * An order to hire in, drawn by chance: twice the coin burned is twice the
+ * chance to come next. So many false names win nothing over one, and to hold most
+ * of anyone's parts takes about half of all the coin ever burned. None burned, no chance.
+ */
+export function draw(list, random = Math.random) {
+  // The smallest of -log(u)/weight comes first with chance weight / all weights.
+  return list.filter((e) => e.burned > 0).map((e) => [-Math.log(1 - random()) / e.burned, e]).sort(([a], [b]) => a - b).map(([, e]) => e);
+}
+/** The price that half the burned coin stands at or below. Coin buys a chance to be hired, not any price. */
+export function usualPrice(list) {
+  const by = list.filter((e) => e.burned > 0).sort((a, b) => a.price - b.price), half = by.reduce((n, e) => n + e.burned, 0) / 2; let sum = 0;
+  for (const e of by) if ((sum += e.burned) >= half) return e.price;
+  return 0;
+}
+
 export class Network {
   /** state: { members: { id: { at, price, address, since, paid, had, bytes, seen } }, dropped: { id: why } }. reach: entry's `at` to a URL. */
-  constructor({ ledger, recoveryKey, state, maxPrice = Infinity, bytes, wanted = MOST, reach = async (at) => at, log = () => {}, now = Date.now }) {
+  constructor({ ledger, recoveryKey, state, maxPrice = null, bytes, wanted = MOST, reach = async (at) => at, log = () => {}, now = Date.now }) {
     Object.assign(this, { ledger, recoveryKey, state, maxPrice, bytes, wanted, reach, log, now, urls: new Map() });
     this.spread = new Spread({ keepers: () => this.keepers(), seal: sealKey(recoveryKey), log });
   }
@@ -27,12 +43,13 @@ export class Network {
   }
   room() { return Object.values(this.members).reduce((n, m) => n + m.room, 0); }
   /**
-   * Hires the cheapest until there are as many keepers as parts and room for
+   * Hires, by a draw, until there are as many keepers as parts and room for
    * `bytes`, however much that is. More data later is more keepers; nothing moves.
    * Returns the bytes there is no room for.
    */
   async fill() {
-    const need = this.bytes * ROOM, list = (await this.ledger.keepers()).filter((e) => !this.members[e.id] && !this.state.value.dropped[e.id] && e.price <= this.maxPrice && e.free >= 1e6).sort((a, b) => a.price - b.price || (a.id < b.id ? -1 : 1));
+    const need = this.bytes * ROOM, all = await this.ledger.keepers(), most = this.maxPrice ?? 2 * usualPrice(all);
+    const list = draw(all.filter((e) => !this.members[e.id] && !this.state.value.dropped[e.id] && e.price <= most && e.free >= 1e6));
     for (const e of list) {
       const count = Object.keys(this.members).length; if (count >= this.wanted && this.room() >= need) break;
       // An even share, or all it has when it has less.

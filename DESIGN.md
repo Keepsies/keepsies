@@ -103,6 +103,15 @@ still shows the friends version; the parts below are built and tested, not yet i
   what that address received is its credit, and storing uses it up. Nothing is taken
   before the first coin. When the credit ends, what is there can be read for 30 days:
   an owner whose box died must be able to come back.
+- **Coin burned is a keeper's name** (`draw` in `src/network.mjs`). A keeper burns Hearth
+  coin at Hearth's own burn address for it, a plain transfer nobody can undo. An owner
+  draws its keepers by chance, weighted by coin burned; none burned, never drawn. It is
+  the share of all burned coin that counts, so splitting into many names wins nothing. In
+  a simulation with 400 false names, 30% of all burned coin gets the 16 parts of 25 that
+  can destroy a backup from 1 owner in 2,500; 20%, from none of 40,000. Coin buys a chance,
+  not a price: one asking over twice the usual price is not hired.
+  Burned, not locked: a lock needs a new chain rule and someone to judge when it is
+  returned or taken, and what it costs a cheat is only the wait.
 - **Look, then pay** (`src/network.mjs`). The owner's box reads back pieces the keeper
   cannot foresee, then pays so that it is one week ahead, by its own count and never
   the keeper's. One that lost or changed something is dropped at once, one that is away
@@ -110,9 +119,10 @@ still shows the friends version; the parts below are built and tested, not yet i
 
 What this does not solve:
 
-- **One person as many keepers.** Checks and pay do not show it. It takes 16 of a file's
-  25 to lose it, or 4 of 5 while there are few. Until keepers have a history, keep
-  another copy, on a disk at home.
+- **A young network is cheap to capture.** With little burned in all, a little more is
+  most of it. Until much is burned, keep another copy, on a disk at home.
+- **A cheat is found by each owner alone.** One dropped by one owner goes on with others
+  until they find out as well: a report could be a lie, so none is shared.
 - **The 30 days are a promise.** Nothing on a chain makes a keeper wait, or stops it
   asking for more on the day of a restore. Needing only 10 of 25 helps.
 - **No coin, no backup.** A new owner must first keep for others, mine or buy.

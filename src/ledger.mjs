@@ -16,14 +16,15 @@ export function parseEntry(id, text) {
 export class Ledger {
   /** hearth: the folder of @hearthnet/hearth; node: a node's public read address; list, market: the two chains. */
   static async open({ hearth, node, list, market, key, fee = 1n }) {
-    const [sdk, { reader }, tx, records] = await Promise.all(["vendor/lattice-sdk.js", "client/market.mjs", "client/tx.mjs", "client/state.mjs"].map((f) => import(join(hearth, f))));
-    return Object.assign(new Ledger(), { sdk, tx, records, node, list, market, key: new Uint8Array(key), fee, reader: reader(sdk, node), address: sdk.accountFromPrivateKey(new Uint8Array(key)).address });
+    const [sdk, { reader }, tx, state, { burnAddress }] = await Promise.all(["vendor/lattice-sdk.js", "client/market.mjs", "client/tx.mjs", "client/state.mjs", "client/records.mjs"].map((f) => import(join(hearth, f))));
+    return Object.assign(new Ledger(), { sdk, tx, records: state, burnAddress, node, list, market, key: new Uint8Array(key), fee, reader: reader(sdk, node), address: sdk.accountFromPrivateKey(new Uint8Array(key)).address });
   }
   async #entries() { const { state } = await this.reader.tip(this.list); return this.records.view(this.records.volumeLoader(this.reader.volumes, this.sdk.decodeDagCbor), state.generalStateCID); }
   async keepers() {
     const found = [];
     for await (const [key, value] of (await this.#entries()).list(PREFIX)) { const e = parseEntry(key.slice(PREFIX.length), value); if (e) found.push(e); }
-    return found;
+    // What was burned in a keeper's name: the balance of an address nobody can spend from.
+    return Promise.all(found.map(async (e) => ({ ...e, burned: await this.balance(this.burnAddress(this.sdk, e.id)) })));
   }
   /** Writes this keeper's entry, or takes it off the list with null. */
   async publish(entry) {
@@ -31,6 +32,8 @@ export class Ledger {
     if (old === now) return;
     await this.#send(this.list, { actions: [{ key, ...(old === null ? {} : { oldValue: old }), ...(now === null ? {} : { newValue: now }) }] });
   }
+  /** Burns coin in this keeper's own name, for good. Hearth's hosts do the same, at the same address. */
+  burn(amount) { return this.pay([{ to: this.burnAddress(this.sdk, this.address), amount }]); }
   /** Pays several at once: [{ to, amount }], in whole coin. */
   async pay(payments) { await this.#send(this.market, { actions: [], payments: payments.map(({ to, amount }) => ({ to, amount: BigInt(amount) })) }); }
   async #send(chain, what) {

@@ -97,22 +97,24 @@ still shows the friends version; the parts below are built and tested, not yet i
   whether it knows that login. Nothing public says who stores what, and two keepers
   cannot tell that they serve the same owner by its logins. (Payments can show it: one
   address pays them all.)
-- **The list** (`src/ledger.mjs`) is a small chain with Hearth's `own-keys` rules: one
-  entry a keeper, saying where it answers, its price for a GB a week, and its room.
+- **The list** (`src/ledger.mjs`) is on Hearth's market: `storage/<address>`, one entry a
+  keeper, that only it can write, with where it is, its price and its room.
 - **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so
   what that address received is its credit, and storing uses it up. Nothing is taken
   before the first coin. When the credit ends, what is there can be read for 30 days:
   an owner whose box died must be able to come back.
-- **Coin burned is a keeper's name** (`draw` in `src/network.mjs`). A keeper burns Hearth
-  coin at Hearth's own burn address for it, a plain transfer nobody can undo. An owner
-  draws its keepers by chance, weighted by coin burned; none burned, never drawn. It is
-  the share of all burned coin that counts, so splitting into many names wins nothing. In
-  a simulation with 400 false names, 30% of all burned coin gets the 16 parts of 25 that
-  can destroy a backup from 1 owner in 2,500; 20%, from none of 40,000. Coin buys a chance,
-  not a price: one asking over twice the usual price is not hired.
-  Burned, not locked: a lock needs a new chain rule and someone to judge when it is
-  returned or taken, and what it costs a cheat is only the wait.
-- **A root both sign, and proof only when asked** (`rules/`, `src/merkle.mjs`, `src/shelf.mjs`).
+- **Coin burned is a keeper's name, on a chain of its own** (`draw` in `src/network.mjs`).
+  A keeper burns that chain's coin at an address made from its own, a plain transfer
+  nobody can undo; the chain needs no rules. A market's policy cannot be changed, only
+  its chain begun again, with all coin on it gone: names must outlive that, and can serve
+  more than one market. An owner draws its keepers by chance, weighted by coin burned;
+  none burned, never drawn. It is the share of all burned coin that counts, so splitting
+  into many names wins nothing. In a simulation with 400 false names, 30% of all burned
+  coin gets the 16 parts of 25 that can destroy a backup from 1 owner in 2,500; 20%, from
+  none of 40,000. Coin buys a chance, not a price: one asking over twice the usual price
+  is not hired. Burned, not locked: a lock needs someone to judge when it is returned or
+  taken, and what it costs a cheat is only the wait.
+- **A root both sign, and proof only when asked** (`policy-v5` in Hearth, `src/merkle.mjs`, `src/shelf.mjs`).
   What a keeper holds for an owner is a Merkle tree of 1 KB blocks. Every round both sign
   its root, good for 14 days, and the owner keeps it: nothing goes to the chain. The
   owner then asks, in private and for free, for 100 blocks at random. One in ten missing
@@ -122,7 +124,9 @@ still shows the friends version; the parts below are built and tested, not yet i
   answered: every owner's box then passes that keeper by, and the coin it burned is worth
   nothing. A late answer is taken and marked late; three such days in 90 and it is not
   hired. Both must sign, or an owner could post a root for data it never gave.
-  The rule knows of roots, blocks and paths, nothing of how a file was cut or where its
+  Only the owner may show a root unchanged, and only with its demand: a free
+  one in every block could hold off the answer. The policy knows of roots, blocks and
+  paths, nothing of how a file was cut or where its
   other parts are. That is the owner's business, and can change without the chain.
   A transaction is good only at its first signer's next nonce, so an owner has an address
   for each keeper: one root used leaves the others good. It has coin only in a dispute.
@@ -146,7 +150,8 @@ What this does not solve:
 - **A new box asks the whole list.** Fine for hundreds of keepers, slow for many thousands.
 - **The box sends all 2.5 times itself**, so a first backup takes 2.5 times as long as its
   size suggests. And to make one missing part again it must fetch a whole file's worth.
-- **The list costs coin to host**, and entries cost a fee on its chain.
+- **The chain of names costs coin to host**, and must be mined well: whoever mines most
+  of a young one gets most of its coin, and so most of the names.
 
 ## Hearth
 

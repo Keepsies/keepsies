@@ -1,5 +1,2 @@
 data/
 .env
-rules/target/
-rules/Cargo.lock
-rules/lattice-policy-rules/Cargo.lock

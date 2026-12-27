@@ -13,8 +13,8 @@ const FILE = /^(config|(data|index|keys|snapshots)\/[0-9a-f]{64})$/, name = (pat
 const leafOf = (f) => fileLeaf(Buffer.from(f[1], "hex"), f[2]);
 /** The root of the first `n` files of a list. */
 export const rootOf = (files, n = files.length) => new Tree(files.slice(0, n).map(leafOf)).root.toString("hex");
-export const rootValue = (root, files, until, time) => `${root} ${files} ${until} ${time}`;
-export const readRoot = (value) => { const [root, files, until, time] = value.split(" "); return { root, files: Number(files), until: Number(until), time: Number(time) }; };
+export const rootValue = (root, files, until, time, pay) => `${root} ${files} ${until} ${time} ${pay}`;
+export const readRoot = (value) => { const [root, ...n] = value.split(" "), [files, until, time, pay] = n.map(Number); return { root, files, until, time, pay }; };
 /** Whether `text` is block b (of as many as there are) of file f under a root. */
 export const answers = (root, files, f, b, text) => { try { return readProof(text, Buffer.from(root, "hex"), files, f, b); } catch { return false; } };
 

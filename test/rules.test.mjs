@@ -1,4 +1,5 @@
-// The chain's own rule, run as a node runs it. RULES=<keepers.wasm>, see rules/.
+// Hearth's market policy, run as a node runs it, on trees and answers made here.
+// RULES=<policy-v5.wasm>, from policy-v5 in Hearth's repository.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -10,7 +11,7 @@ const cbor = (x) => { const head = (t, n) => { const b = Buffer.alloc(5); b[0] =
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
 function allows(height, signers, actions, pays = []) {
   const body = cbor({ signers, actions: actions.map(([key, oldValue, newValue]) => ({ key, ...(oldValue === null ? {} : { oldValue }), ...(newValue === null ? {} : { newValue }) })), accountActions: pays.map(([owner, delta]) => ({ owner, delta })) }), h = Buffer.alloc(16); h.writeBigUInt64BE(BigInt(height));
-  const context = Buffer.concat([Buffer.from("LWPCTX"), Buffer.from([0, 2, 0, 1, 0]), h, u32(0), u32(0), Buffer.from([1]), u32(body.length), body]), { exports: x } = new WebAssembly.Instance(module), p = x.lattice_alloc(context.length);
+  const context = Buffer.concat([Buffer.from("LWPCTX"), Buffer.from([0, 2, 0, 1, 0]), h, u32(0), u32(1), u32(5), Buffer.from("Nexus"), Buffer.from([1]), u32(body.length), body]), { exports: x } = new WebAssembly.Instance(module), p = x.lattice_alloc(context.length);
   new Uint8Array(x.memory.buffer).set(context, p); return x.lattice_validate_transaction(p, context.length) === 1;
 }
 const who = (c) => `bafyreia${c.repeat(50)}a`, K = who("k"), O = who("o"), X = who("x"), KEY = `ask/${K}/${O}`, ROOT = `root/${K}/${O}`;
@@ -32,8 +33,8 @@ test("the chain takes the right answer for every file and block, and no other", 
   }
 });
 test("who may write what", { skip: !RULES }, () => {
-  const s = shelf([3000, 9000]), value = `${s.root} 2 1000 50`, held = [ROOT, value, value], ask = (o = {}) => `asked ${o.root ?? s.root} ${o.files ?? 2} ${o.file ?? 1} 77 ${o.by ?? 150}`, pay = [[O, -11], [K, 10]];
-  assert.ok(allows(1, [K], [[`keeper/${K}`, null, "{}"]])); assert.ok(!allows(1, [O], [[`keeper/${K}`, null, "{}"]])); assert.ok(allows(1, [K], [[`keeper/${K}`, "{}", null]])); assert.ok(!allows(1, [K], [["other", null, "x"]]));
+  const s = shelf([3000, 9000]), value = `${s.root} 2 1000 50 10`, held = [ROOT, value, value], ask = (o = {}) => `asked ${o.root ?? s.root} ${o.files ?? 2} ${o.file ?? 1} 77 ${o.by ?? 150}`, pay = [[O, -11], [K, 10]];
+  assert.ok(allows(1, [K], [[`storage/${K}`, null, "{}"]])); assert.ok(!allows(1, [O], [[`storage/${K}`, null, "{}"]])); assert.ok(allows(1, [K], [[`storage/${K}`, "{}", null]])); assert.ok(!allows(1, [K], [["other", null, "x"]]));
   // A root: both or nobody.
   assert.ok(allows(1, [O, K], [[ROOT, null, value]])); for (const one of [[O], [K], [O, X]]) assert.ok(!allows(1, one, [[ROOT, null, value]])); assert.ok(!allows(1, [O, K], [[ROOT, value, null]])); assert.ok(!allows(1, [O, K], [[ROOT, null, "nonsense"]]));
   // A demand: the owner's, about the root as it stands, paid for, with time to answer, one at a time.

@@ -5,9 +5,9 @@ after it. Keepsies: what children say of a thing that is yours to keep. Steps 0 
 
 ## The product
 
-**Your backups live in other people's homes, and theirs live in yours.** The
-same box runs a Lattice node, hosts apps through Hearth, and mines when power
-is cheap.
+**Your backups are kept by a network of other people's machines, and yours can earn by
+keeping theirs.** The same box runs a Lattice node, hosts apps through Hearth, and
+mines when power is cheap.
 
 Backup leads because people need it already. Hosting and mining give a machine
 that is on anyway something to do, and are off until the owner turns them on.
@@ -45,19 +45,19 @@ backup format and no cryptography.
   host that lost data is found, and the copy made again elsewhere.
 - **Practise restoring.** Each month it restores a few files and compares them.
 - **The fire drill.** The owner starts it, with the key typed from paper. It uses no
-  cache and nothing else kept here but the place's login, which a lost box gets
-  again from its friend. One app at a time, so it needs room for the largest only.
+  cache and nothing else kept here but the place's login, which a lost box works
+  out again from the key. One app at a time, so it needs room for the largest only.
   What it could not try or find is named, and then it has not simply passed.
 - **The recovery key is on paper.** Without it nobody can restore, us included.
   Setup does not finish until the owner has typed part of it back.
 
 - **Leave out what can be had again.** Folders within an app can be skipped, with
-  their sizes shown: a film library must not fill a friend's disk. The page always
+  their sizes shown: a film library must not be paid for every week. The page always
   names what is not backed up.
 - **Say so when it goes wrong.** One address, ntfy or a webhook; Home Assistant
-  turns that into email or anything else. A friend's box being off for a night is
-  not worth a message, so that waits a day. A dead box cannot speak, so whoever
-  keeps its backup is told after 3 days of silence.
+  turns that into email or anything else. One keeper being off
+  for a night is not worth a message. A dead box cannot speak, and with no friend at the
+  other end nobody is told yet: to be solved.
 
 Any other app that speaks restic, such as Backrest, can use the same space.
 
@@ -76,43 +76,44 @@ this today:
 Lattice should hold what is small and must be agreed on: who keeps what for
 whom, until when, for what price.
 
-### Friends first, then strangers
+### The network
 
-1. **Friends.** Two people swap invitations: "I keep 200 GB of yours, you keep
-   200 GB of mine." No coin. Needs a way for the boxes to reach each other: at
-   first the VPN or tunnel people have.
-2. **Strangers, for Hearth coin.** Below. Not started until friends works.
+Decided 2026-12-26: no backups between friends. Anyone may offer room to the network
+for the chance to earn Hearth coin, and every backup goes to the network. The app
+still shows the friends version; the parts below are built and tested, not yet in it.
 
-### Strangers, for Hearth coin
-
-Not built. Coin, not swaps: a swap needs two strangers who want the same space from
-each other at the same time. With coin, a box earns from anyone and spends with
-anyone.
-
-- **The list of keepers is an ordinary Hearth app**: a small public chain, leased
-  from Hearth hosts, on which each address edits only its own entries (Hearth's
-  `own-keys` rules). An entry gives the space, the price for a week, and how to ask
-  for an invitation.
-- **The backup is the one friends use**: the same invitation, space limit,
-  append-only server and weekly check, straight from box to box. No chain holds it.
-- **Paid by the week, after the check.** It passes: the owner's box sends the next
-  week's coin, a plain transfer on `Nexus/hearth`. It fails: no more coin, and
-  another keeper gets a copy. A bad keeper costs about a week's coin, so there is
-  nothing to refund or judge.
-
-The market itself cannot list space: its offers describe hosting a chain, and its
-rules are fixed. It does allow plain transfers, so it needs no change.
-
-lattice-sponsor could help someone with no coin: it pays fees for a little mining
-work, and with payouts on, pays coin for more of it.
+- **Spread** (`src/spread.mjs`). restic talks to a small server inside the box, which
+  puts each piece with three keepers of the owner's five. A piece is named by its
+  SHA-256, and that name decides which keepers hold it, so no list of places exists to
+  be lost. The small rest (index, snapshots, keys) is with all five. A restore reads
+  from all at once, and a piece that does not match its name is never used.
+- **The paper is all a new box needs** (`src/identity.mjs`). The coin and the login at
+  each keeper come from the recovery key. A new box asks every keeper on the list
+  whether it knows that login. Nothing public says who stores what, and two keepers
+  cannot tell that they serve the same owner by its logins. (Payments can show it: one
+  address pays them all.)
+- **The list** (`src/ledger.mjs`) is a small chain with Hearth's `own-keys` rules: one
+  entry a keeper, saying where it answers, its price for a GB a week, and its room.
+- **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so
+  what that address received is its credit, and storing uses it up. Nothing is taken
+  before the first coin. When the credit ends, what is there can be read for 30 days:
+  an owner whose box died must be able to come back.
+- **Look, then pay** (`src/network.mjs`). The owner's box reads back pieces the keeper
+  cannot foresee, then pays so that it is one week ahead, by its own count and never
+  the keeper's. One that lost or changed something is dropped at once, one that is away
+  after three days; another is hired and the copies made again.
 
 What this does not solve:
 
-- **Trust.** One person can post many entries, so three keepers may be one machine.
-  Small first purchases, more copies than with friends, and a keeper's history help.
-- **Ransom.** A keeper can ask for more on the day of a restore. More copies help.
-- **The list costs coin to host**, from two hosts at least, and someone must pay it.
-- **More to follow**: the market and the list, beside Nexus.
+- **One person as many keepers.** Three keepers may be one machine. Checks and pay do
+  not show it. Until keepers have a history, keep another copy, on a disk at home.
+- **The 30 days are a promise.** Nothing on a chain makes a keeper wait, or stops it
+  asking for more on the day of a restore. Three copies help.
+- **No coin, no backup.** A new owner must first keep for others, mine or buy.
+- **Nothing is deleted yet**, so a backup only grows, and so does its price. A deletion
+  should wait two weeks at the keeper, so that a thief with the box cannot wipe it.
+- **A new box asks the whole list.** Fine for hundreds of keepers, slow for many thousands.
+- **The list costs coin to host**, and entries cost a fee on its chain.
 
 ## Hearth
 
@@ -163,18 +164,17 @@ by day.
 | Step | Holds | Done when |
 |---|---|---|
 | 0 | Node and dashboard in one container. | The container test passes in CI. |
-| 1 | Back up your apps, and keep a friend's. | A box is destroyed and its apps come back from a friend's. |
+| 1 | Back up your apps to the network, and earn by keeping others'. | A stranger's machine keeps a backup for a month, paid each week, and it restores on a new box from the paper alone. |
 | 2 | Timetable, switch, and mining. | It mines only inside the hours, and gives way to other apps. |
 | 3 | Hearth selling from the dashboard. | A buyer's chain runs on a home box. |
-| 4 | Backups kept by strangers, for Hearth coin. Not before friends works. | A stranger keeps a backup for a month, paid each week, and it restores. |
 
 ## Simple
 
-One file to paste, one line to change, one code to swap. Each of these was a step,
+One file to paste, one line to change. Each of these was a step,
 and is not any more:
 
 - **A VPN or forwarded port**, by iroh's dumbpipe: a small program that connects two
-  boxes by key. An invitation holds the friend's ticket and password.
+  boxes by key. A keeper's entry on the list holds its ticket.
 - **A time zone**, taken from the browser at setup.
 - **Where apps keep data**: the apps' folder and Docker's volumes, both.
 - **Guessing what is sent**: the first backup shows its size, and waits.
@@ -198,9 +198,7 @@ which is what the backup is for.
 
 ## Found out while building
 
-- `rest-server` limits space per process, so each friend has their own.
-- Old copies are deleted only on a day the keeper allows. A stolen login alone
-  cannot.
+- `rest-server` limits space per process, so each account has its own.
 - restic keeps trying a silent host for many minutes, so the box asks first
   whether it answers.
 - The node's miner stops only at the end of a batch, so batches are kept to seconds.

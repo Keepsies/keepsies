@@ -1,6 +1,6 @@
 // What a hostile reviewer found, and must not work again.
 import test from "node:test"; import assert from "node:assert/strict"; import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os"; import { randomBytes, createHash } from "node:crypto";
-import { Keeper } from "../src/keeper.mjs"; import { Shelf, rootOf } from "../src/shelf.mjs"; import { Ledger } from "../src/ledger.mjs"; import { Network } from "../src/network.mjs"; import { Spread } from "../src/spread.mjs"; import { newKey } from "../src/backup.mjs";
+import { Keeper } from "../src/keeper.mjs"; import { Shelf, rootOf } from "../src/shelf.mjs"; import { Ledger } from "../src/ledger.mjs"; import { Network } from "../src/network.mjs"; import { Spread } from "../src/spread.mjs"; import { loginAt, passwordHash } from "../src/identity.mjs"; import { appendFileSync, chmodSync, truncateSync } from "node:fs"; import { once } from "node:events"; import { newKey } from "../src/backup.mjs";
 const held = (value) => ({ value, change(f) { f(this.value); } });
 const ledger = (asks, height = 10) => { const l = Object.assign(new Ledger(), { market: "m", names: "n", address: "HOST", day: 1440, sdk: {}, burnAddress: () => "x", reader: { tip: async () => ({ state: {}, height }), account: async () => ({ balance: 5n, nonce: 0n }) }, records: { volumeLoader: () => 0, view: () => ({ get: async (k) => asks[k], async *list(p) { for (const e of Object.entries(asks)) if (e[0].startsWith(p)) yield e; } }) } }); l.sent = []; l.answer = async (r) => { l.sent.push(...r); }; l.signRoot = async (x) => ({ value: `${x.root} ${x.files} 5000 1440 10` }); return l; };
 async function keeper(asks, ids) {
@@ -27,7 +27,7 @@ test("a demand left open is held against a keeper for as long as it is, and a la
   assert.deepEqual(await of("asked 1 0 0", h - 500 * 1440), [1, 0]); assert.deepEqual(await of(`late ${h - 5 * 1440} x`, h - 6 * 1440), [0, 1]); assert.deepEqual(await of(`late ${h - 91 * 1440} x`, h - 92 * 1440), [0, 0]); assert.deepEqual(await of("asked 1 0 0", h + 5), [0, 0]);
 });
 test("a new box does not take any price a keeper names", async () => {
-  const paid = [], net = new Network({ ledger: { keepers: async () => [{ id: "E", at: "http://e", price: 1, free: 1, burned: 1 }], pay: async (x) => paid.push(...x) }, recoveryKey: newKey(), state: held({ members: {}, dropped: {} }), bytes: 1e6, maxPrice: 100 });
+  const paid = [], net = new Network({ ledger: { keepers: async () => [{ id: "E", at: "http://e", price: 1, free: 1, burned: 1 }], pay: async (x) => paid.push(...x), received: async () => 0 }, recoveryKey: newKey(), state: held({ members: {}, dropped: {} }), bytes: 1e6, maxPrice: 100 });
   const old = fetch; globalThis.fetch = async () => new Response(JSON.stringify({ price: 1e12, address: "thief", bytes: 1e9 })); try { await net.recover(); await net.pay(1e6); } finally { globalThis.fetch = old; }
   assert.ok((paid[0]?.amount ?? 0) <= 100, `pays ${paid[0]?.amount}`);
 });
@@ -43,12 +43,12 @@ test("a keeper that keeps 40 bytes of each part and leaves them off its shelf is
   } finally { globalThis.fetch = old; }
 });
 test("a file too large to read does not stop a keeper from answering for the rest", async () => {
-  const { truncateSync } = await import("node:fs"), asks = {}, { k, root } = await keeper(asks, [P]), r = await root(P); await k.sign(P, { files: 1, owner: "A", nonce: 0, old: null });
+  const asks = {}, { k, root } = await keeper(asks, [P]), r = await root(P); await k.sign(P, { files: 1, owner: "A", nonce: 0, old: null });
   const big = join(k.dir, P, "keys", "b".repeat(64)); writeFileSync(big, "x"); truncateSync(big, 3e9); asks[`ask/HOST/A/${r}/5000`] = "asked 1 0 0"; assert.equal(await k.watch(), 1);
 });
 test("a root signed in words the chain would not read is not taken", async () => {
   const l = ledger({}), t = { height: 0, owner: "A", nonce: 0, old: null }, w = { root: "r", files: 5, hold: 14 }; Object.assign(l, { tx: { recordsBody: (x) => x }, sdk: { signTransactionBody: () => ({}), addressFromMultikey: () => "HOST", verifyPreimage: () => true, transactionSigningPreimage: () => "", encodeTransactionBody: () => ({}) } });
-  const takes = (value) => l.accepts("HOST", t, { value, publicKey: "", signature: "" }, w), good = "r 5 20160 1440 10"; assert.ok(takes(good)); for (const bad of [`${good} `, `${good} 1`, "r 05 20160 1440 10", "r 5 0x5000 1440 10", "r 5 1e400 1440 10"]) assert.ok(!takes(bad), bad);
+  const takes = (value) => l.accepts("HOST", t, { value, publicKey: "", signature: "" }, w), good = "r 5 20160 1440 10"; assert.ok(takes(good)); for (const bad of [`r 5 ${2 ** 53 - 1} 1440 10`, `${good} `, `${good} 1`, "r 05 20160 1440 10", "r 5 0x5000 1440 10", "r 5 1e400 1440 10"]) assert.ok(!takes(bad), bad);
 });
 test("late days are counted by when each was due, whoever asked and whenever it was answered, and no demand since changes that", async () => {
   const h = 200000, late = async (asks) => (await ledger({ "storage/HOST": JSON.stringify({ at: "http://x", price: 1, free: 1 }), ...asks }, h).keepers())[0].late, due = (d, who = "A") => `ask/HOST/${who}/r/${h - d * 1440}`, x = `late ${h + 5} x`;
@@ -68,7 +68,59 @@ test("an answer in the last block it is due is sent as in time, what can be in t
   const { k } = await keeper({}, [P]), all = await Promise.allSettled(Array.from({ length: 80 }, () => k.sign(P, { files: 1, owner: "A", nonce: 0, old: null }))); assert.equal(all.filter((x) => x.status === "fulfilled").length, 60); assert.match(all[70].reason.message, /Too many roots/);
 });
 test("an owner that looks every hour asks for four signatures a day, and lets no keeper go for it", async () => {
-  let height = 1000, signed = 0; const { rootValue } = await import("../src/shelf.mjs"), files = [["keys/a", "0".repeat(64), 1]], top = rootOf(files), net = new Network({ ledger: { day: 1440, terms: async () => ({ height, owner: "O", nonce: 0, old: null }), accepts: () => true, keepers: async () => [], pay: async () => {} }, recoveryKey: newKey(), state: held({ members: { K: { price: 1, address: "a", room: 1, paid: 0, bytes: 1, seen: 0, cost: 0, held: null } }, dropped: {} }), bytes: 1, now: () => height * 60_000 });
+  let height = 1000, signed = 0; const { rootValue } = await import("../src/shelf.mjs"), files = [["keys/a", "0".repeat(64), 1]], top = rootOf(files), net = new Network({ ledger: { day: 1440, terms: async () => ({ height, owner: "O", nonce: 0, old: null }), accepts: () => true, keepers: async () => [], pay: async () => {}, received: async () => 0 }, recoveryKey: newKey(), state: held({ members: { K: { price: 1, address: "a", room: 1, paid: 0, bytes: 1, seen: 0, cost: 0, held: null } }, dropped: {} }), bytes: 1, now: () => height * 60_000 });
   net.urls.set("K", "http://k"); net.spread = { check: async () => null, shelf: async () => ({ files, root: top, bytes: 1 }), sign: async () => { signed++; return { value: rootValue(top, 1, height + 14 * 1440, 1440, 10n) }; } };
   net.state.value.members.K.seen = net.now(); for (let h = 0; h < 20 * 24; h++) { await net.round(); height += 60; } assert.ok(net.members.K); assert.ok(signed >= 60 && signed <= 82, `${signed}`);
+});
+const tmp = () => mkdtempSync(join(tmpdir(), "h-")), DAY = 864e5, HASH = `${"A".repeat(27)}=`, name = (x) => "p" + String(x).padStart(32, "0");
+function seller(coin = {}) {
+  const clock = { now: 1e12 }, program = join(tmp(), "prog"); writeFileSync(program, "#!/bin/sh\nexec sleep 60\n"); chmodSync(program, 0o755);
+  return { clock, coin, k: new Keeper({ dir: tmp(), program, now: () => clock.now, settings: held({ offer: { on: true, bytes: 5e9, price: 7 } }), state: held({ accounts: {} }), money: { addressFor: async (id) => id, received: async (a) => coin[a] ?? 0, height: async () => 0 } }) };
+}
+const buyer = (ledger, o = {}) => new Network({ ledger: { day: 1440, address: "me", received: async () => 0, keepers: async () => [], pay: async () => {}, accepts: () => true, ...ledger }, recoveryKey: newKey(), state: held({ members: {}, dropped: {} }), bytes: 1, ...o });
+const member = (o = {}) => ({ price: 1, address: "a", room: 1, paid: 0, bytes: 1, seen: 0, cost: 0, held: null, ...o });
+const answering = async (reply, f) => { const old = fetch; globalThis.fetch = async (u, o) => reply(new URL(u), o); try { return await f(); } finally { globalThis.fetch = old; } };
+test("one keeper's false address does not stop the others being paid: it is not hired", async () => {
+  const net = buyer({ keepers: async () => ["g", "e", "f", "h"].map((id) => ({ id, at: `http://${id}`, price: 5, free: 5e9, burned: 1, broken: 0, late: 0 })) }, { maxPrice: 10 });
+  await answering((u) => new Response(JSON.stringify({ address: { g: "good", e: "not an address", f: "me", h: "good" }[u.hostname], price: 5, bytes: 2e6 })), () => net.fill()); assert.equal(Object.keys(net.members).length, 1); assert.equal(Object.values(net.members)[0].address, "good");
+});
+test("storing is not free by letting the credit end again and again", async () => {
+  const { k, clock, coin } = seller(), id = name(1); await k.open({ user: id, hash: HASH, bytes: 5e9 }); coin[id] = 1; await k.tick(); const f = join(k.dir, id, "data"); mkdirSync(f, { recursive: true }); writeFileSync(join(f, "x"), ""); truncateSync(join(f, "x"), 2e9);
+  for (let d = 1; d <= 100 * 6; d++) { clock.now += DAY / 6; if (d % (29 * 6) === 0) coin[id]++; await k.tick(); } await k.stop(); assert.equal(k.accounts[id], undefined);
+});
+test("strangers start no programs and hold no room, and one coin holds little and not for long", async () => {
+  const { k, clock, coin } = seller(); for (let i = 0; i < 1100; i++) await k.open({ user: name(i), hash: HASH, bytes: 5e9 }); assert.equal(k.servers.size, 0); assert.equal(k.free(), 5e9); assert.equal(Object.keys(k.accounts).length, 1000); assert.ok(k.accounts[name(1099)] && !k.accounts[name(0)]);
+  coin[name(1099)] = 1; await k.tick(); assert.equal(k.servers.size, 1); assert.ok(k.free() > 4.8e9 && k.free() < 5e9); clock.now += 8 * DAY; await k.tick(); assert.equal(k.free(), 5e9); await k.stop();
+});
+test("a list cut off by a power cut keeps the order that was signed for", async () => {
+  for (const torn of ['["keys/bb', '["keys/bb"]']) { const f = tmp(), idx = join(tmp(), "i"), put = (c) => { mkdirSync(join(f, "keys"), { recursive: true }); writeFileSync(join(f, "keys", c.repeat(64)), randomBytes(3000)); };
+    put("c"); await new Shelf(f, idx).list(); appendFileSync(idx, torn); put("b"); let s = new Shelf(f, idx); await s.list(); put("a"); const root = rootOf(await s.list()); s = new Shelf(f, idx); assert.equal(rootOf(await s.list()), root); assert.equal(s.files.length, 3); }
+});
+test("a keeper that is silent about what it lost is asked for the same again, and on the chain for one of those", async () => {
+  let height = 1000, survived = 0, right = 0; const files = Array.from({ length: 1000 }, (_, i) => [`data/${i}`, "0".repeat(64), 1]), top = rootOf(files), LOST = 30;
+  for (let run = 0; run < 40; run++) {
+    const net = buyer({ terms: async () => ({ height }) }, { now: () => height * 60_000 }), asked = new Set(); net.members.K = member({ seen: net.now() }); net.urls.set("K", "http://k");
+    net.spread = { shelf: async () => ({ files, root: top, bytes: 1 }), sign: async () => ({}), check: async (k, h, look) => { asked.add(JSON.stringify(look)); if (look.some(([f]) => f < LOST)) throw new Error("answered 503"); return null; } };
+    for (let r = 0; r < 14 * 24 && net.members.K; r++) { await net.round(); height += 60; } survived += !!net.members.K; const d = net.state.value.disputes?.K; if (d) right += [...asked].at(-1).includes(`[${d.file},${d.block}]`);
+  }
+  assert.equal(survived, 0); assert.equal(right, 40);
+});
+test("a file still being written is not signed for until it is all there", async () => {
+  const f = tmp(), s = new Shelf(f, join(tmp(), "i")); s.coming.add("config"); writeFileSync(join(f, "config"), randomBytes(50)); assert.equal((await s.list()).length, 0); appendFileSync(join(f, "config"), randomBytes(50)); s.coming.delete("config"); await s.list(); const { answers } = await import("../src/shelf.mjs"); assert.ok(answers(rootOf(s.files), 1, 0, 0, await s.prove(1, 0, 0)));
+});
+test("a payment whose reply was lost is not made again, nor by a new box", async () => {
+  let got = 0; const chain = { received: async () => got, pay: async (x) => { got += x[0].amount; throw new Error("fetch failed"); } }, net = buyer(chain); net.members.K = member({ price: 100, bytes: 1e9 }); for (let i = 0; i < 5; i++) await net.pay().catch(() => {}); assert.equal(got, 100);
+  const box = buyer({ ...chain, keepers: async () => [{ id: "K", at: "http://k", price: 100, free: 1, burned: 1 }] }, { maxPrice: 100 }); await answering(() => new Response(JSON.stringify({ address: "a", price: 100, bytes: 1e15, credit: 100 })), () => box.recover()); await box.pay(1e9).catch(() => {}); assert.equal(got, 100); assert.ok(box.room() < 1e6, "nor is its word taken for its room");
+});
+test("small questions about a large file do not take all the memory", async () => {
+  const { k, coin } = seller(), l = loginAt(newKey(), "k"); await k.open({ user: l.user, hash: passwordHash(l.password), bytes: 5e9 }); coin[l.user] = 9; await k.tick(); const d = join(k.dir, l.user, "data", "aa"); mkdirSync(d, { recursive: true }); writeFileSync(join(d, "a".repeat(64)), Buffer.alloc(50e6, 1)); await k.servers.get(l.user).shelf.list();
+  const srv = k.listener().listen(0, "127.0.0.1"); await once(srv, "listening"); const r = await Promise.all(Array.from({ length: 12 }, () => fetch(`http://127.0.0.1:${srv.address().port}/${l.user}/prove`, { method: "POST", headers: { authorization: `Basic ${Buffer.from(`${l.user}:${l.password}`).toString("base64")}` }, body: JSON.stringify({ files: 1, asked: [[0, 1]] }) }).then((x) => x.status)));
+  srv.closeAllConnections(); srv.close(); await k.stop(); assert.equal(r.filter((x) => x === 200).length, 1); assert.equal(r.filter((x) => x === 429).length, 11);
+});
+test("a keeper's word for its room does not stop others being hired", async () => {
+  const net = buyer({ keepers: async () => [..."abcd"].map((id) => ({ id, at: `http://${id}`, price: 5, free: 2e6, burned: 1, broken: 0, late: 0 })) }, { bytes: 2.9e6, wanted: 1 }); await answering((u) => new Response(JSON.stringify({ address: u.hostname, price: 5, bytes: 1e15 })), () => net.fill()); assert.equal(Object.keys(net.members).length, 4);
+});
+test("the fee for an answer grows as its time runs out, to no more than the keeper has, and not once it is late", async () => {
+  const fee = async (by, has) => { const l = ledger({}, 1000), sent = []; Object.assign(l, { fee: 1n, node: "", tx: { recordsBody: (x) => x, submit: async (a, b, x) => { sent.push(x.fee); } } }); l.reader.account = async () => ({ balance: BigInt(has), nonce: 0n }); delete l.answer; await l.answer([{ key: "k", value: "v", by, proof: "p" }]); return Number(sent[0]); };
+  assert.deepEqual([await fee(2400, 500), await fee(1600, 500), await fee(1100, 500), await fee(1100, 40), await fee(900, 500)], [1, 8, 64, 40, 1]);
 });

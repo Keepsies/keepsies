@@ -102,7 +102,9 @@ still shows the friends version; the parts below are built and tested, not yet i
 - **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so
   what that address received is its credit, and storing uses it up. Nothing is taken
   before the first coin. When the credit ends, what is there can be read for 30 days:
-  an owner whose box died must be able to come back.
+  an owner whose box died must be able to come back. What that time costs is owed,
+  not forgiven. A payment holds its room for a week, stored in or not; an account that
+  paid nothing holds none, and no program is started for it.
 - **Coin burned is a keeper's name, on a chain of its own, Kindling** (`draw` in `src/network.mjs`).
   A keeper burns that chain's coin at an address made from its own, a plain transfer
   nobody can undo; the chain needs no rules. A market's policy cannot be changed, only

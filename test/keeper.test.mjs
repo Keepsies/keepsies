@@ -34,16 +34,16 @@ test("nothing is stored before it is paid for; storing uses the credit up; what 
   paid.set(account.address, 10); await k.tick(); await c.put("data", name, body); await k.tick();
   clock.now += 7 * DAY; await k.tick(); // 1 MB for a week at 7 coin a GB
   assert.ok(Math.abs(k.view(login.user).credit - (10 - 0.007)) < 0.001); assert.ok(k.earned() > 0.006);
-  clock.now += 20000 * DAY; await k.tick(); assert.equal(k.view(login.user).credit, 0);
+  clock.now += 10000 * DAY; await k.tick(); const { credit } = k.view(login.user); assert.ok(credit < 0 && credit > -0.1, "what is owed is not forgiven"); assert.equal(k.earned(), 10);
   const [n2, b2] = piece(); await assert.rejects(c.put("data", n2, b2)); clock.now += 29 * DAY; await k.tick();
   assert.deepEqual(await client(login).get("data", name), body);
   paid.set(account.address, 20); await k.tick(); await c.put("data", n2, b2); // paying again carries on
   clock.now += 20000 * DAY; await k.tick(); clock.now += 31 * DAY; await k.tick(); assert.equal(k.accounts[login.user], undefined);
 });
 test("an account is its owner's alone, and no more is promised than there is", async () => {
-  const { k, open, url, clock } = await keeper(), login = loginAt(newKey(), "k");
-  assert.equal((await open(login, 4e9)).status, 200); assert.equal((await open(login)).bytes, 4e9);
+  const { k, open, url, clock, paid } = await keeper(), login = loginAt(newKey(), "k");
+  const { address } = await open(login, 4e9); assert.equal(k.free(), 5e9, "nothing is held for one that paid nothing"); assert.equal(k.servers.size, 0); paid.set(address, 28); await k.tick(); assert.equal(k.free(), 1e9); assert.equal((await open(login)).bytes, 4e9);
   assert.equal((await open({ ...login, password: "x" })).status, 403); assert.equal((await fetch(`${url}/${login.user}/account`)).status, 401);
   assert.equal((await open(loginAt(newKey(), "k"), 2e9)).status, 507);
-  clock.now += 2 * DAY; await k.tick(); assert.equal(k.free(), 5e9); // never paid: its place is free again
+  clock.now += 8 * DAY; await k.tick(); assert.equal(k.free(), 5e9); // it stored nothing for a week: its place is free again
 });

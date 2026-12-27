@@ -71,7 +71,7 @@ export class Ledger {
   /** Owner: whether what came back is what was meant, and good on the chain. */
   accepts(keeper, terms, { value, publicKey, signature }, { root, files, hold }) {
     const r = readRoot(value), body = this.#rootBody({ keeper, ...terms, value });
-    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === ANSWER * this.day && r.pay === Number(ASK) && r.until >= terms.height + (hold - 1) * this.day && this.sdk.addressFromMultikey(publicKey) === keeper
+    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === ANSWER * this.day && r.pay === Number(ASK) && r.until >= terms.height + (hold - 1) * this.day && r.until <= terms.height + (hold + 1) * this.day && this.sdk.addressFromMultikey(publicKey) === keeper
       && this.sdk.verifyPreimage(this.sdk.transactionSigningPreimage(this.sdk.encodeTransactionBody(body).cid, body.chainPath, body.nonce), signature, Buffer.from(publicKey, "hex").subarray(2));
   }
   /**
@@ -105,8 +105,9 @@ export class Ledger {
     for (const x of [some, ...(some.length > 1 ? some.map((q) => [q]) : [])]) try { return await this.#answer(x); } catch (e) { last = e; }
     throw last;
   }
-  // Late in the day it offers more to be taken: others may be filling the blocks.
-  async #answer(ready) { const next = await this.height() + 1, fee = ready[0].by - next < this.day / 2 ? this.fee * 8n : this.fee; await this.#send({ fee, actions: ready.map(({ key, value, by, proof }) => ({ key, oldValue: value, newValue: next <= by ? `kept ${proof}` : `late ${next + SLACK} ${proof}` })) }); }
+  // The later in the day, the more it offers to be taken: others may be filling the blocks, and its name is
+  // worth more. Never more than it has; and once late there is no hurry.
+  async #answer(ready) { const next = await this.height() + 1, left = ready[0].by - next, more = this.fee * (left < 0 ? 1n : left < this.day / 8 ? 64n : left < this.day / 2 ? 8n : 1n), has = BigInt(await this.balance()), fee = more <= has ? more : has > this.fee ? has : this.fee; await this.#send({ fee, actions: ready.map(({ key, value, by, proof }) => ({ key, oldValue: value, newValue: next <= by ? `kept ${proof}` : `late ${next + SLACK} ${proof}` })) }); }
   /** What the chain says became of an owner's demand of a keeper, the worst if it made several: null, asked, kept or late. */
   async outcome(keeper) { const all = []; for await (const [, v] of (await this.#entries()).list(`ask/${keeper}/${this.#side(keeper).address}/`)) all.push(v.split(" ")[0]); return ["asked", "late", "kept"].find((x) => all.includes(x)) ?? null; }
   async balance(address = this.address, chain = this.market) {

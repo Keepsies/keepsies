@@ -4,9 +4,10 @@
 // count, never by a keeper's word.
 import { randomInt } from "node:crypto";
 import { loginAt, passwordHash, sealKey } from "./identity.mjs";
-import { HOLD, readRoot, rootOf } from "./shelf.mjs";
-import { MOST, Spread } from "./spread.mjs";
+import { HOLD, rootOf } from "./shelf.mjs";
+import { MOST, Spread, pick } from "./spread.mjs";
 
+const ADDRESS = /^[a-z0-9]{1,200}$/;
 const DAY = 24 * 3600_000, WEEK = 7 * DAY;
 export const LATE = 2; // days in the last 90 a keeper may have been late on the chain and still be hired
 export const AWAY = 3, ROOM = 2.75; // days a keeper may be away before it is replaced; room to hire for each byte, a little over the 2.5 it takes
@@ -41,10 +42,13 @@ export class Network {
     try {
       const r = await fetch(`${this.urls.get(e.id)}/open`, { method: "POST", body: JSON.stringify({ user, hash: passwordHash(password), bytes: room }), signal: AbortSignal.timeout(20_000) });
       if (!r.ok) throw new Error(`answered ${r.status}`);
-      const a = await r.json(); if (typeof a.address !== "string" || !(a.price <= e.price)) throw new Error("asks more than it lists");
-      this.state.change((s) => { s.members[e.id] = { at: e.at, price: e.price, address: a.address, room: a.bytes, since: this.now(), paid: 0, bytes: 0, seen: this.now(), cost: 0 }; });
+      const a = await r.json(); if (!this.#payable(a.address)) throw new Error("gave no address of its own"); if (!(a.price <= e.price)) throw new Error("asks more than it lists");
+      // Of the room, no more than was asked for: its word for more would keep others from being hired.
+      this.state.change((s) => { s.members[e.id] = { at: e.at, price: e.price, address: a.address, room: Math.min(Number(a.bytes) || 0, room), since: this.now(), paid: 0, bytes: 0, seen: this.now(), cost: 0 }; });
     } catch (x) { this.urls.delete(e.id); throw x; }
   }
+  /** An address a transaction can pay beside the others: one bad one would stop them all. */
+  #payable(address) { return ADDRESS.test(address) && address !== this.ledger.address && !Object.values(this.members).some((m) => m.address === address); }
   room() { return Object.values(this.members).reduce((n, m) => n + m.room, 0); }
   /**
    * Hires, by a draw, until there are as many keepers as parts and room for
@@ -66,13 +70,18 @@ export class Network {
   #week(m, expect) { return (Math.max(m.bytes, expect) / 1e9) * m.price; }
   /** Pays each keeper so that it is a week ahead. `expect`: bytes about to go to each. */
   async pay(expect = 0) {
+    // What an address holds was paid, though the word of it never came back.
+    const there = await Promise.all(Object.entries(this.members).map(async ([id, m]) => [id, await this.ledger.received(m.address)]));
+    this.state.change((s) => { for (const [id, n] of there) s.members[id].paid = Math.max(s.members[id].paid, n); });
     const due = Object.entries(this.members).map(([id, m]) => ({ id, to: m.address, amount: Math.ceil(m.cost + this.#week(m, expect) - m.paid) })).filter((x) => x.amount > 0);
     if (due.length) { await this.ledger.pay(due); this.state.change((s) => { for (const x of due) s.members[x.id].paid += x.amount; }); }
     return due;
   }
   /** Lets a keeper go. With a root it signed, it is asked for a block of it on the chain: the one it could not show, or any. */
   drop(id, why, [file, block] = []) {
-    this.log(`keeper ${id} dropped: ${why}`); this.urls.delete(id); const { held } = this.members[id];
+    this.log(`keeper ${id} dropped: ${why}`); this.urls.delete(id); const { held, look } = this.members[id];
+    // One that would not answer is asked for what it was silent about.
+    if (file === undefined && look) [file, block] = look[randomInt(look.length)];
     this.state.change((s) => { delete s.members[id]; s.dropped[id] = why; if (held) (s.disputes ??= {})[id] = { terms: held.terms, signed: held.signed, file: file ?? randomInt(held.files), block: block ?? randomInt(2 ** 32) }; });
   }
   /** Takes each dispute a step further. To be called now and then until there are none; how many are left. */
@@ -82,13 +91,18 @@ export class Network {
   }
   /** Checks what a keeper signed for, then has it sign for all it holds now. What it could not show, or null and what it holds. */
   async #look(k, held, sample) {
-    const failed = held && await this.spread.check(k, held, sample); if (failed) return { failed };
+    if (held) {
+      // The same blocks until it answers for them: silence must not buy it easier ones.
+      if (!this.members[k.id].look) { const look = pick(held.files, sample); this.state.change((s) => { s.members[k.id].look = look; }); }
+      const failed = await this.spread.check(k, held, this.members[k.id].look); if (failed) return { failed };
+      this.state.change((s) => { delete s.members[k.id].look; });
+    }
     const { files, root, bytes } = await this.spread.shelf(k); if (!files.length && !held) return { bytes, held: null };
     // All it signed for before is still in the list, or it could not have made that root.
     if (held && (files.length < held.files || rootOf(files, held.files) !== held.root)) return { failed: [randomInt(held.files), randomInt(2 ** 32)] };
     const terms = await this.ledger.terms(k.id);
     // One signed in the last quarter of a day will do: a keeper has a limit to how many are good at a time.
-    if (held && readRoot(held.signed.value).until > terms.height + (HOLD - 1 / 4) * this.ledger.day) return { bytes, held };
+    if (held && held.terms.height > terms.height - this.ledger.day / 4) return { bytes, held };
     const { owner, nonce, old } = terms, signed = await this.spread.sign(k, { owner, nonce, old, files: files.length });
     if (!this.ledger.accepts(k.id, terms, signed, { root, files: files.length, hold: HOLD })) throw new Error("signed something else");
     return { bytes, held: { root, files: files.length, terms, signed } };
@@ -114,8 +128,10 @@ export class Network {
       try {
         await this.#connect(e.id, e.at); const { user, password } = loginAt(this.recoveryKey, e.id);
         const r = await fetch(`${this.urls.get(e.id)}/${user}/account`, { headers: { authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}` }, signal: AbortSignal.timeout(20_000) });
-        if (!r.ok) throw new Error("not here"); const a = await r.json();
-        this.state.change((s) => { s.members[e.id] = { at: e.at, price: Math.max(0, Math.min(Number(a.price) || 0, e.price, most)), address: a.address, room: a.bytes, since: this.now(), paid: 0, bytes: 0, seen: this.now(), cost: 0 }; });
+        if (!r.ok) throw new Error("not here"); const a = await r.json(); if (!this.#payable(a.address)) throw new Error("gave no address of its own");
+        // What it was paid is on the chain; what of it is left, only it can say, and that decides at most a week's pay.
+        const paid = await this.ledger.received(a.address), room = Math.ceil(this.bytes * ROOM / this.wanted);
+        this.state.change((s) => { s.members[e.id] = { at: e.at, price: Math.max(0, Math.min(Number(a.price) || 0, e.price, most)), address: a.address, room: Math.min(Number(a.bytes) || 0, room), since: this.now(), paid, bytes: 0, seen: this.now(), cost: paid - Math.min(paid, Math.max(0, Number(a.credit) || 0)) }; });
       } catch { this.urls.delete(e.id); }
     }));
     return Object.keys(this.members).length;

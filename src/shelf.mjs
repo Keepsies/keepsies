@@ -1,7 +1,7 @@
 // What a keeper holds for one owner, as a tree: the root both sign, and the
 // answer to "show me block b of file f". Files are numbered in the order they
 // came and never change, so an older root is that of the first so many of them.
-import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, readdirSync, statSync, truncateSync, writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Tree, blocksOf, fileLeaf, fileTree, proofText, readProof } from "./merkle.mjs";
@@ -23,19 +23,26 @@ export const answers = (root, files, f, b, text) => { try { return readProof(tex
 export class Shelf {
   /** folder: where rest-server keeps the owner's files; index: a file to remember their trees in. */
   constructor(folder, index) {
-    Object.assign(this, { folder, index, files: [], tops: new Map(), work: Promise.resolve() });
-    if (existsSync(index)) for (const line of readFileSync(index, "utf8").split("\n")) try { this.files.push(JSON.parse(line)); } catch { break; }
+    Object.assign(this, { folder, index, files: [], tops: new Map(), work: Promise.resolve(), coming: new Set(), length: 0 }); // coming: paths still being written
+    // The order of this list is what was signed for. A line cut off as it was written goes, so that the next is not glued to it.
+    if (existsSync(index)) { for (const line of readFileSync(index, "utf8").split("\n").slice(0, -1)) try { this.files.push(JSON.parse(line)); this.length += Buffer.byteLength(line) + 1; } catch { break; } truncateSync(index, this.length); }
     this.known = new Set(this.files.map((f) => f[0]));
+  }
+  /** On the disk before it is told to anyone, or not at all. */
+  #write(files) {
+    const text = Buffer.from(files.map((f) => `${JSON.stringify(f)}\n`).join("")), fd = openSync(this.index, "a");
+    try { for (let n = 0; n < text.length;) n += writeSync(fd, text, n); fsyncSync(fd); this.length += text.length; } catch (e) { truncateSync(this.index, this.length); throw e; } finally { closeSync(fd); }
+    for (const f of files) { this.files.push(f); this.known.add(f[0]); }
   }
   /** Takes in what came since: [path, root, blocks, seal, head] each. */
   list() {
     return (this.work = this.work.catch(() => {}).then(async () => {
       const there = existsSync(this.folder) ? readdirSync(this.folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(this.folder.length + 1).replace(/^data\/..\//, "data/")) : [];
-      for (const path of there.filter((p) => FILE.test(p) && !this.known.has(p)).sort()) {
+      const found = []; try { for (const path of there.filter((p) => FILE.test(p) && !this.known.has(p) && !this.coming.has(p)).sort()) {
         if (statSync(join(this.folder, name(path))).size > LARGEST) continue;
         const b = await readFile(join(this.folder, name(path))); if (b.length < SEAL + HEAD) continue; const t = fileTree(b.subarray(SEAL)), f = [path, t.root.toString("hex"), t.size, b.toString("hex", 0, SEAL), b.toString("hex", SEAL, SEAL + HEAD)];
-        appendFileSync(this.index, `${JSON.stringify(f)}\n`); this.files.push(f); this.known.add(path);
-      }
+        if (!this.coming.has(path)) found.push(f);
+      } } finally { if (found.length) this.#write(found); }
       return this.files;
     }));
   }

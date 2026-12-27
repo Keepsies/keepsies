@@ -15,6 +15,8 @@ export const MOST = 25; // parts of a file, when there are as many keepers
 /** How a file is cut for so many keepers: any m of n parts make it whole. It takes 2.5 times its room. */
 export const codeFor = (keepers) => { const n = Math.min(MOST, keepers), m = Math.max(1, Math.floor(n / 2.5)); return { m, n, enough: Math.min(n, m + Math.max(1, (n - m) >> 1)) }; };
 const sha256 = (x) => createHash("sha256").update(x).digest("hex");
+/** Blocks to ask for that nobody can foresee: [file, block] each. */
+export const pick = (files, n = 100) => Array.from({ length: n }, () => [randomInt(files), randomInt(2 ** 32)]);
 export class KeeperError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
 export class Spread {
@@ -121,8 +123,7 @@ export class Spread {
    * Asks a keeper for blocks it cannot foresee, under a root it signed: the same
    * proof the chain would take. The first [file, block] it could not show, or null.
    */
-  async check(k, { root, files }, sample = 100) {
-    const asked = Array.from({ length: sample }, () => [randomInt(files), randomInt(2 ** 32)]);
+  async check(k, { root, files }, asked = pick(files)) {
     let got; try { got = JSON.parse(await this.#ask(k, "prove", { method: "POST", body: JSON.stringify({ files, asked }) })); } catch (e) { if (e.kind === "unreachable") throw e; return asked[0]; }
     return asked.find(([f, b], i) => typeof got?.[i] !== "string" || !answers(root, files, f, b, got[i])) ?? null;
   }

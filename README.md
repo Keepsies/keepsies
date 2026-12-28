@@ -14,8 +14,8 @@ With three well-known apps it does most of what iCloud does:
 [In place of iCloud](everyday/README.md).
 
 **Status:** the storage network is **not open yet**. It has a
-chain of its own, `Nexus/keepsies`, built and tested in private but not started. Until
-then, back up to a disk of your own. The rest works, and is tested only by its makers: do not let it
+chain of its own, `Nexus/keepsies`, running since 28 December 2026, but nobody offers room on it
+yet. Until they do, back up to a disk of your own. The rest works, and is tested only by its makers: do not let it
 be your only backup.
 
 ## Install

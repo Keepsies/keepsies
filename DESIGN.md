@@ -87,7 +87,8 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   would have lost their coin, and two chains at one path compete by work. Apart, neither
   waits for the other, and this one's policy is only what storage needs. All of storage
   is on it, payments too, so an owner needs one kind of coin.
-- **Its settings**, for good once it runs. A block a minute, as an owner waits for a few when
+- **Its settings**, for good: it has run since 28 December 2026 (first block
+  `bafyreieu3juvhw6cgmmkr6o4upzdc3hgtmoqadjnhefojdmkw56ekgu4d4`). A block a minute, as an owner waits for a few when
   it hires. 1,000 coin a block without end and no premine, as for Kindling: this coin is
   for spending, and a box that comes late must still be able to mine some. Difficulty
   follows within an hour, so that not much is given away at the start: one and a half

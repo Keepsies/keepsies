@@ -4,7 +4,7 @@
 // Storing uses the credit up, and goes on to: who comes back pays what is owed.
 // Room is held for a week by the coin that would pay for it, and nothing at all is
 // done for an account before its first: anyone can open any number. With none left nothing more is taken, but what is
-// there can be read for GRACE days: an owner whose box died must get it back.
+// there can be read for as many days as it promised: an owner whose box died must get it back.
 import { createHash } from "node:crypto";
 import { chownSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
@@ -13,17 +13,17 @@ import { Kept, freePort, listening } from "./process.mjs";
 import { writeFile } from "./files.mjs";
 import { proxy } from "./proxy.mjs";
 import { ANSWERS } from "./ledger.mjs";
-import { ANSWER, HOLD, LARGEST, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
+import { ANSWER, GRACE, HOLD, LARGEST, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
 
 const DAY = 24 * 3600_000, WEEK = 7 * DAY, OWNERS = 20, ROOTS = 4; // addresses an account may have roots under; roots a day, for as long as each is good: each can be asked for
 const WAITING = 1000, PROOFS = 2; // accounts with no coin yet, the oldest going first; accounts shown proofs at a time: each file is read whole
 const COLLECT = 10; // coin worth a transaction to fetch, once a week
-export const GRACE = 30, UNPAID = 1; // days to read after the credit ends; days an account may wait for its first coin
+const UNPAID = 1; // days an account may wait for its first coin
 const ID = /^p[0-9a-f]{32}$/;
 const folderBytes = (dir) => { let n = 0; if (existsSync(dir)) for (const e of readdirSync(dir, { withFileTypes: true, recursive: true })) if (e.isFile() && e.name !== ".htpasswd") try { n += statSync(join(e.parentPath, e.name)).size; } catch {} return n; };
 
 export class Keeper {
-  /** money: the Ledger, or as much of it as is used: addressFor and received, in whole coin; sent and collect; signRoot, asked and answer. settings.offer: { on, bytes, price, answer }, the price a GB a week. */
+  /** money: the Ledger, or as much of it as is used: addressFor and received, in whole coin; sent and collect; signRoot, asked and answer. settings.offer: { on, bytes, price, answer, hold, grace }, the price a GB a week. */
   constructor({ dir, settings, state, money, program = "rest-server", as = {}, log = () => {}, now = Date.now }) { Object.assign(this, { dir, settings, state, money, program, as, log, now, servers: new Map(), coming: new Map(), proving: new Set() }); }
   get offer() { return this.settings.value.offer; }
   get accounts() { return this.state.value.accounts; }
@@ -53,12 +53,14 @@ export class Keeper {
       return this.view(user); }
     if (!this.offer.on || !Number.isSafeInteger(bytes) || bytes < 1e6 || bytes > this.free()) throw Object.assign(new Error("No room for that here."), { status: 507 });
     const address = await this.money.addressFor(user), waiting = Object.entries(this.accounts).filter(([, a]) => !a.received).sort(([, a], [, b]) => a.opened - b.opened);
-    this.state.change((s) => { if (waiting.length >= WAITING) delete s.accounts[waiting[0][0]]; s.accounts[user] = { hash, bytes, price: this.offer.price, answer: this.offer.answer ?? ANSWER, address, received: 0, spent: 0, used: 0, at: this.now(), opened: this.now(), dry: this.now() }; });
+    this.state.change((s) => { if (waiting.length >= WAITING) delete s.accounts[waiting[0][0]]; s.accounts[user] = { hash, bytes, price: this.offer.price, ...this.promises(), address, received: 0, spent: 0, used: 0, at: this.now(), opened: this.now(), dry: this.now() }; });
     return this.view(user);
   }
+  /** What it promises whoever comes now, and keeps to for them whatever it promises later. */
+  promises() { const { answer = ANSWER, hold = HOLD, grace = GRACE } = this.offer; return { answer, hold, grace }; }
   view(id) {
     const a = this.accounts[id], credit = a.received - a.spent, weekly = (a.used / 1e9) * a.price;
-    return { address: a.address, price: a.price, answer: a.answer, bytes: a.bytes, used: a.used, credit, weekly, until: weekly ? Math.round(this.now() + (credit / weekly) * WEEK) : null };
+    return { address: a.address, price: a.price, answer: a.answer, hold: a.hold, grace: a.grace, bytes: a.bytes, used: a.used, credit, weekly, until: weekly ? Math.round(this.now() + (credit / weekly) * WEEK) : null };
   }
   /** Reads what came in and takes what the last while cost. One not paid is closed when its time is up. */
   async tick() {
@@ -72,7 +74,7 @@ export class Keeper {
         Object.assign(x, { received, used, at: now }); if (received - x.spent > 0) x.dry = null; else x.dry ??= now;
       });
       this.coming.delete(id); if (received && !this.servers.has(id)) await this.#serve(id);
-      const b = this.accounts[id]; if (b.dry && now - b.dry > (b.received ? GRACE : UNPAID) * DAY && !(await this.#owes(b))) await this.close(id);
+      const b = this.accounts[id]; if (b.dry && now - b.dry > (b.received ? b.grace : UNPAID) * DAY && !(await this.#owes(b))) await this.close(id);
     }
   }
   /** Whether it can still be asked for what an account has: a slow chain must not make it break its word. */
@@ -90,8 +92,8 @@ export class Keeper {
     // Every address it signed for can ask it later, and is one account's alone.
     const { owner } = terms, mine = this.accounts[id].owners ?? {}; if (typeof owner !== "string" || Object.entries(this.accounts).some(([x, a]) => x !== id && a.owners?.[owner])) throw new Error("Bad request.");
     if (!mine[owner] && Object.keys(mine).length >= OWNERS) throw new Error("Too many addresses.");
-    const height = await this.money.height(), good = (this.accounts[id].roots ?? []).filter((u) => u >= height); if (good.length >= ROOTS * (HOLD + 1 + this.accounts[id].answer / this.money.day)) throw new Error("Too many roots.");
-    const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: HOLD, answer: this.accounts[id].answer }), { until } = readRoot(signed.value);
+    const height = await this.money.height(), good = (this.accounts[id].roots ?? []).filter((u) => u >= height); if (good.length >= ROOTS * (1 + (this.accounts[id].hold + this.accounts[id].answer) / this.money.day)) throw new Error("Too many roots.");
+    const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: this.accounts[id].hold, answer: this.accounts[id].answer }), { until } = readRoot(signed.value);
     this.#edit(id, (a) => { (a.owners ??= {})[owner] = Math.max(a.owners[owner] ?? 0, until); a.roots = [...good, until]; }); return signed;
   }
   /** Answers what was asked of it on the chain. One it cannot answer stays there for all to see. */

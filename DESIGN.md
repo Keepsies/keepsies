@@ -95,6 +95,13 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   good, a quarter of what the other chains allow: filling it costs next to nothing, and
   every home box has to hold it. That still takes 54 answers a block, 78,000 a day. The rules
   set no size of their own, for an entry or a piece shown: these limits do, and both sign the tree.
+- **Terms are the two sides' own.** A keeper lists its price, its blocks to answer, the blocks
+  each promise lasts, and the days it keeps things after the pay ends. An owner says how far
+  ahead it pays, and the worst of each it will take. They are fixed for an owner when it comes.
+  The program's numbers are only what both start with. Left fixed: how lateness is judged, as a
+  keeper would excuse itself; 10 of 25, as a poor choice loses a backup; and what is paid for a
+  proof, as a keeper could make it too dear to ask. An owner hires none that can be asked for a
+  shorter time than it may be away: it could go silent and never be asked.
 - **Late by blocks, judged by the clock too.** The chain counts in blocks: an answer can only
   come in one, so by the clock alone a stop in mining would make keepers late with no way to
   answer, for good. But after two days with no miner 1,440 blocks go by in a minute or so. So
@@ -158,7 +165,7 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   chain and asks for that block there. The keeper has as many blocks as it chose, any number: they are on the list, in what
   both sign, and fixed for an owner when it comes, like the price. An owner says how many it
   will take: three days of them unless changed, as it lets one be away for as long. A root is
-  good for 14 days and that many blocks more, or a slow keeper could never be asked. The chain's rule takes only
+  good for as many blocks as the keeper chose, 14 days of them to begin with, and that many more, or a slow keeper could never be asked. The chain's rule takes only
   the block and its path up to the root, and nobody can remove a demand that was not
   answered: every owner's box then passes that keeper by, and the coin it burned is worth
   nothing. A late answer is taken and marked late, for good. The chain lets an owner ask
@@ -175,7 +182,7 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   days ahead as the owner chose, by its own count and never the keeper's. Ten days, unless the owner says more: longer keeps a backup whose
   owner lost everything, and is lost with a keeper that fails. The chain has no say in it. Each payment stays on the chain:
   paid every hour, some 18,000 owners would fill it, and weekly some 360,000. One that lost or changed something is dropped at once, one that is away
-  after three days; another is hired and the missing parts made again.
+  after three days, or as many as the owner says; another is hired and the missing parts made again.
 
 What this does not solve:
 
@@ -184,7 +191,7 @@ What this does not solve:
 - **Proof of having is not proof of giving.** A keeper can answer the chain and refuse its
   owner. The other parts are for that.
 - **Nobody asks for a dead box.** Once its last root ends, 14 days on, nothing can be asked.
-- **The 30 days are a promise.** Nothing on a chain makes a keeper wait, or stops it
+- **The days after the pay ends, 30 unless a keeper says otherwise, are a promise.** Nothing on a chain makes a keeper wait, or stops it
   asking for more on the day of a restore. Needing only 10 of 25 helps.
 - **No coin, no backup.** A new owner must first keep for others, mine or buy.
 - **A keeper cannot leave well.** It can take no one new, but those it keeps stay until they

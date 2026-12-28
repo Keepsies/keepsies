@@ -5,7 +5,7 @@
 // ships with Hearth, to read and write chains. Short of a dispute, nothing here says who stores what.
 import { hkdfSync } from "node:crypto";
 import { join } from "node:path";
-import { ANSWER, mayTake, readRoot, rootValue } from "./shelf.mjs";
+import { ANSWER, GRACE, HOLD, mayKeep, mayTake, readRoot, rootValue } from "./shelf.mjs";
 
 const PREFIX = "storage/", ASK = 10n, SLACK = 10; // what an answer is paid; blocks for a demand to get onto the chain
 const FIRM = 10n, MOST = 640n; // times the usual fee: what a dispute offers at first, and at most
@@ -15,9 +15,9 @@ export const ANSWERS = 40; // in one transaction: what they add for good stays u
 export function parseEntry(id, text) {
   try {
     if (text.length > 2048) return null; // each box reads the whole list
-    const { at, price, free, answer = ANSWER } = JSON.parse(text);
-    if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(free) || free < 0 || !mayTake(answer)) return null;
-    return { id, at, price, free, answer };
+    const { at, price, free, answer = ANSWER, hold = HOLD, grace = GRACE } = JSON.parse(text);
+    if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(free) || free < 0 || !mayTake(answer) || !mayTake(hold) || !mayKeep(grace)) return null;
+    return { id, at, price, free, answer, hold, grace };
   } catch { return null; }
 }
 export class Ledger {
@@ -105,16 +105,16 @@ export class Ledger {
   #rootBody({ keeper, owner, nonce, old, value }) { return { ...this.tx.recordsBody({ signer: owner, nonce: BigInt(nonce), chainPath: this.market.split("/"), fee: this.fee * FIRM, actions: [{ key: `root/${keeper}/${owner}`, ...(old === null ? {} : { oldValue: old }), newValue: value }] }), signers: [owner, keeper] }; }
   /** Owner: what a keeper needs to know to sign. */
   async terms(keeper) { const entries = await this.#entries(); const { address: owner } = this.#side(keeper); return { owner, nonce: Number(await this.#nonce(owner)), old: await entries.get(`root/${keeper}/${owner}`) ?? null, height: entries.height }; }
-  /** Keeper: signs `files` files under `root`, good to ask by for `hold` days from now, with `answer` blocks to show one. */
+  /** Keeper: signs `files` files under `root`, good to ask by for `hold` blocks from now, with `answer` blocks to show one. */
   async signRoot({ owner, nonce, old, files, root, hold, answer }) {
-    const value = rootValue(root, files, await this.height() + hold * this.day + answer, answer, ASK), body = this.#rootBody({ keeper: this.address, owner, nonce, old, value });
+    const value = rootValue(root, files, await this.height() + hold + answer, answer, ASK), body = this.#rootBody({ keeper: this.address, owner, nonce, old, value });
     if (owner === this.address) throw new Error("Bad request.");
     return { value, ...this.sdk.signTransactionBody(body, this.key) };
   }
   /** Owner: whether what came back is what was meant, and good on the chain. */
   accepts(keeper, terms, { value, publicKey, signature }, { root, files, hold, answer }) {
     const r = readRoot(value), body = this.#rootBody({ keeper, ...terms, value });
-    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === answer && r.pay === Number(ASK) && r.until >= terms.height + answer + (hold - 1) * this.day && r.until <= terms.height + answer + (hold + 1) * this.day && this.sdk.addressFromMultikey(publicKey) === keeper
+    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === answer && r.pay === Number(ASK) && r.until >= terms.height + answer + hold - this.day && r.until <= terms.height + answer + hold + this.day && this.sdk.addressFromMultikey(publicKey) === keeper
       && this.sdk.verifyPreimage(this.sdk.transactionSigningPreimage(this.sdk.encodeTransactionBody(body).cid, body.chainPath, body.nonce), signature, Buffer.from(publicKey, "hex").subarray(2));
   }
   /**

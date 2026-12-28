@@ -6,8 +6,12 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Tree, blocksOf, fileLeaf, fileTree, proofText, readProof } from "./merkle.mjs";
 
-/** What signing binds a keeper to: days in which it can be asked under a root, and the blocks it then has to answer, as many as it chooses. These are what it starts with, a day, and what an owner takes unless it says otherwise: three. */
-export const HOLD = 14, ANSWER = 1440, SLOWEST = 3 * 1440;
+/**
+ * What a keeper promises, in numbers of its own choice; these are what it starts with. Blocks in which it can be asked
+ * under a root, blocks it then has to answer, and days it keeps what is there after its pay has run out.
+ */
+export const HOLD = 14 * 1440, ANSWER = 1440, GRACE = 30;
+export const mayKeep = (days) => Number.isSafeInteger(days) && days >= 0 && days <= 1e6;
 /** Any number of blocks, short of what a computer cannot count. */
 export const mayTake = (blocks) => Number.isSafeInteger(blocks) && blocks >= 1 && blocks <= 1e12;
 export const SEAL = 32; // bytes before what a file's tree is of; HEAD more say which part of the file it is

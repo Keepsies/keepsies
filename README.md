@@ -92,7 +92,7 @@ after a day. **A box that has died cannot say so**: nobody tells you yet.
 
 **If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
 key, wait for the node to catch up, and press *Look for my backup*. Your pieces can be
-read for 30 days after your credit ends. **Restore…** puts each app in a new folder under `restore`
+read for 30 days after your credit ends, or as long as you asked of your keepers. **Restore…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.
 

@@ -1,6 +1,6 @@
 // The box: its settings, its parts, and what each does by itself every minute.
-import { AHEAD } from "./network.mjs";
-import { ANSWER, mayTake } from "./shelf.mjs";
+import { WANTS } from "./network.mjs";
+import { mayKeep, mayTake } from "./shelf.mjs";
 import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
@@ -143,12 +143,12 @@ export class Box {
     useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); },
     showKey: async ({ password }) => { await this.open.login({ password }); return { key: this.settings.value.recoveryKey }; },
     /** Uses the network. On a new box with an old key, it looks for what is there. */
-    useNetwork: async ({ maxPrice, ahead, slowest }) => {
+    useNetwork: async ({ maxPrice, ...wants }) => {
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");
       if (maxPrice && !(maxPrice > 0)) throw new Error("Give the most to pay, or leave it empty.");
-      if (ahead !== undefined && !(Number.isSafeInteger(ahead) && ahead >= AHEAD)) throw new Error(`Pay at least ${AHEAD} days ahead, in whole days.`);
-      if (slowest !== undefined && !mayTake(slowest)) throw new Error("Give a whole number of blocks.");
-      this.settings.change((s) => { s.maxPrice = maxPrice || null; s.ahead = ahead ?? s.ahead; s.slowest = slowest ?? s.slowest; if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); });
+      const { ahead = 1, away = 1, lateDays = 0, slowest = 1, kept = 0 } = wants;
+      if (!mayTake(slowest)) throw new Error("Give a whole number of blocks, at least 1."); if (![ahead, away].every((n) => mayKeep(n) && n >= 1) || !mayKeep(kept) || !mayKeep(lateDays)) throw new Error("Give whole numbers of days: at least 1 to pay ahead, and at least 1 that a keeper may be away.");
+      this.settings.change((s) => { s.maxPrice = maxPrice || null; for (const k of Object.keys(WANTS)) if (k !== "maxPrice" && wants[k] !== undefined) s[k] = wants[k]; if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); }); this.storage.wants();
       await this.storage.open(); this.#soon();
     },
     find: () => { if (!this.storage.on) throw new Error("Use the network first."); this.job("find", null, () => this.storage.find()); },
@@ -157,14 +157,15 @@ export class Box {
       this.settings.change((s) => { if (!s.places.some((p) => p.kind === "disk")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "disk", name: "Your own disk", path: join(this.disk, "backup") }); });
     },
     /** Room for others' backups, in GB, and its price for a GB a week. */
-    offer: async ({ on, gigabytes, price, answer = this.settings.value.offer.answer ?? ANSWER }) => {
-      if (on && !mayTake(answer)) throw new Error("Give a whole number of blocks to answer in.");
+    offer: async ({ on, gigabytes, price, ...promises }) => {
+      const { answer, hold, grace } = { ...this.storage.keeper.promises(), ...promises };
+      if (on && !(mayTake(answer) && mayTake(hold))) throw new Error("Give a whole number of blocks, at least 1."); if (on && !mayKeep(grace)) throw new Error("Give a whole number of days.");
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first: what you earn is behind it.");
       if (on) {
         if (!(gigabytes >= 1) || !Number.isSafeInteger(price) || price < 1) throw new Error("Give at least 1 GB, and a price that is a whole number.");
         const disk = await statfs(this.data), free = disk.bavail * disk.bsize + this.storage.view().keep.used; if (gigabytes * 1e9 > free) throw new Error(`This disk has ${Math.floor(free / 1e9)} GB to give at most.`);
       }
-      this.settings.change((s) => { s.offer = on ? { on: true, bytes: Math.round(gigabytes * 1e9), price, answer } : { ...s.offer, on: false }; }); await this.storage.open(); this.#soon();
+      this.settings.change((s) => { s.offer = on ? { on: true, bytes: Math.round(gigabytes * 1e9), price, answer, hold, grace } : { ...s.offer, on: false }; }); await this.storage.open(); this.#soon();
     },
     burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },
     removePlace: async ({ id }) => { this.#place(id); this.settings.change((s) => { s.places = s.places.filter((p) => p.id !== id); }); this.state.change((s) => { delete s.places[id]; }); },

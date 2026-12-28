@@ -93,7 +93,8 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   follows within an hour, so that not much is given away at the start: one and a half
   days' coin or so, to whoever mines first. A block adds at most 250 KB that stays for
   good, a quarter of what the other chains allow: filling it costs next to nothing, and
-  every home box has to hold it. That still takes 54 answers a block, 78,000 a day.
+  every home box has to hold it. That still takes 54 answers a block, 78,000 a day. The rules
+  set no size of their own, for an entry or a piece shown: these limits do, and both sign the tree.
 - **Late by blocks, judged by the clock too.** The chain counts in blocks: an answer can only
   come in one, so by the clock alone a stop in mining would make keepers late with no way to
   answer, for good. But after two days with no miner 1,440 blocks go by in a minute or so. So

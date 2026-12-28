@@ -33,7 +33,7 @@ const BAD: Result<(), &str> = Err("policy");
 
 #[test] fn an_entry_is_its_hosts_alone() {
     let mut c = market(); let k = format!("storage/{}", who(HOST));
-    let t = write(&c, &[OTHER], k.clone(), Some("x".into())); assert_eq!(c.one(&t), BAD); let t = write(&c, &[HOST], k.clone(), Some("x".repeat(2049))); assert_eq!(c.one(&t), BAD);
+    let t = write(&c, &[OTHER], k.clone(), Some("x".into())); assert_eq!(c.one(&t), BAD); let t = write(&c, &[HOST], k.clone(), Some("x".repeat(100_000))); assert_eq!(c.clone().one(&t), Ok(()), "how long is for the chain's own limits");
     let t = write(&c, &[HOST], k.clone(), Some("x".into())); assert_eq!(c.one(&t), Ok(())); let t = write(&c, &[OTHER], k.clone(), Some("x".into())); assert_eq!(c.one(&t), BAD, "nor held still by another"); let t = write(&c, &[HOST], k, None); assert_eq!(c.one(&t), Ok(()));
 }
 #[test] fn a_root_takes_both() {

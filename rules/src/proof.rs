@@ -1,9 +1,7 @@
-//! A Merkle proof (RFC 9162) that a block of at most 1 KB is part of what one
-//! root stands for: the block is a leaf of its file's tree, and the file's root,
+//! A Merkle proof (RFC 9162) that a block is part of what one root stands for: the block is a leaf of its file's tree, and the file's root,
 //! with its number of blocks, a leaf of the tree of files. All hashes are hex.
+//! How large a block is, is up to the two who sign the root; the chain's own limits hold for an answer.
 use lattice_policy_rules::decimal;
-
-const BLOCK: usize = 1024;
 
 /// `<blocks> <file root> <file's path> <block> <block's path>` shows block
 /// `block`, counted round the end, of file `file`. `-` is an empty path or block.
@@ -19,7 +17,7 @@ pub fn shows(root: &[u8], files: u64, file: u64, block: u64, text: &[u8]) -> Opt
     let mut leaf = Sha256::new();
     leaf.add(&[0]);
     if bytes != b"-" {
-        (bytes.len() % 2 == 0 && !bytes.is_empty() && bytes.len() <= 2 * BLOCK).then_some(())?;
+        (bytes.len() % 2 == 0 && !bytes.is_empty()).then_some(())?;
         for pair in bytes.chunks_exact(2) { leaf.add(&[byte(pair)?]); }
     }
     // The buyer cannot know how many blocks a file has, nor ask for one that is not there.

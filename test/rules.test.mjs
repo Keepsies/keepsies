@@ -31,6 +31,12 @@ test("the chain takes the right answer for every file and block, and no other", 
     for (const wrong of [s.proof((f + 1) % n, b), ...(s.trees[f].size > 1 ? [s.proof(f, b + 1)] : []), good.replace(/^\d+/, (x) => x * 2 + 1), good.toUpperCase(), good + " ", good + " -", good.slice(0, -64) + "0".repeat(64)]) if (wrong !== good) assert.ok(!kept(`kept ${wrong}`), `${f} ${b} ${wrong.slice(0, 90)}`);
   }
 });
+test("how large a block is, is up to the two who sign, and the chain's own limits", () => {
+  for (const size of [1025, 4096, 100_000]) {
+    const blocks = [0, 1, 2].map(() => randomBytes(size)), file = new Tree(blocks), top = new Tree([fileLeaf(file.root, 3)]), KEY = at(top.root.toString("hex"), 100), says = (block) => allows(50, [K], [[KEY, "asked 1 0 1", `kept ${proofText({ blocks: 3, root: file.root, filePath: [], block, blockPath: file.path(1) })}`]]);
+    assert.ok(says(blocks[1])); assert.ok(!says(blocks[2])); assert.ok(!says(blocks[1].subarray(1))); assert.ok(!says(Buffer.concat([blocks[1], Buffer.alloc(1)])));
+  }
+});
 test("who may write what", () => {
   const s = shelf([3000, 9000]), value = `${s.root} 2 1000 50 10`, held = [ROOT, value, value], KEY = at(s.root, 150), ask = (o = {}) => `asked ${o.files ?? 2} ${o.file ?? 1} 77`, pay = [[O, -11], [K, 10]];
   assert.ok(allows(1, [K], [[`storage/${K}`, null, "{}"]])); assert.ok(!allows(1, [O], [[`storage/${K}`, null, "{}"]])); assert.ok(allows(1, [K], [[`storage/${K}`, "{}", null]])); assert.ok(!allows(1, [K], [["other", null, "x"]]));

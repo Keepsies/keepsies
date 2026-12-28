@@ -34,9 +34,6 @@ mod proof;
 use lattice_policy_rules::{decimal, is_address, transaction_body, Body, Signers};
 lattice_policy_rules::lattice_policy_abi!(crate::validate);
 
-/// The longest entry of a host, in bytes.
-const ENTRY_BYTES: usize = 2048;
-
 pub fn validate(context: &[u8], scratch: &mut [u32]) -> bool {
     (|| {
         let height = u64::from_be_bytes(context.get(11..19)?.try_into().ok()?);
@@ -59,10 +56,7 @@ fn check(body: &Body, signers: &Signers, height: u64) -> Option<()> {
         let (host, path) = (address(parts.next()?)?, parts.next());
         (root_shown.is_none() || kind == b"ask").then_some(())?;
         match (kind, path) {
-            (b"storage", None) => {
-                signers.is_signer(host)?;
-                action.new_value.map_or(true, |v| v.len() <= ENTRY_BYTES).then_some(())?;
-            }
+            (b"storage", None) => signers.is_signer(host)?,
             (b"root", Some(buyer)) if action.old_value.is_some() && action.old_value == action.new_value => {
                 signers.is_signer(address(buyer)?)?;
                 shown = Some((id, root(action.new_value?)?));

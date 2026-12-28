@@ -26,8 +26,8 @@ export class Storage {
   get on() { return this.settings.value.places.some((p) => p.kind === "network"); }
   get offer() { return this.settings.value.offer; }
   #network(state, ledger, key) {
-    const { maxPrice } = this.settings.value;
-    return new Network({ ledger, recoveryKey: key, state, maxPrice, bytes: 1e6, reach: (at) => this.door.way(at), not: [this.earner.address], log: this.log });
+    const { maxPrice, ahead } = this.settings.value;
+    return new Network({ ledger, recoveryKey: key, state, maxPrice, ahead, bytes: 1e6, reach: (at) => this.door.way(at), not: [this.earner.address], log: this.log });
   }
   /** Opens the wallets, once there is a key to open them with. */
   async open() {
@@ -72,7 +72,7 @@ export class Storage {
   /** One at a time: two would hire twice. */
   #round(now = Date.now(), bytes) {
     const r = (this.rounding ?? Promise.resolve()).catch(() => {}).then(async () => {
-      const { network } = this, before = Object.keys(network.members).sort().join(); this.at.round = now; network.maxPrice = this.settings.value.maxPrice; network.bytes = this.#size(bytes) * 1.1; await network.connect(this.list);
+      const { network } = this, before = Object.keys(network.members).sort().join(); this.at.round = now; network.maxPrice = this.settings.value.maxPrice; network.ahead = this.settings.value.ahead; network.bytes = this.#size(bytes) * 1.1; await network.connect(this.list);
       await network.round(); this.door.only([...Object.values(network.members).map((m) => m.at)]);
       if (before && before !== Object.keys(network.members).sort().join()) this.mend = true;
     });
@@ -112,7 +112,7 @@ export class Storage {
   view() {
     const me = this.earner?.address, mine = this.list?.find((e) => e.id === me), k = this.keeper, burned = this.list?.reduce((n, e) => n + e.burned, 0), held = this.network ? Object.entries(this.network.members) : [];
     return {
-      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, address: this.purse?.address, ...this.cost(), maxPrice: this.settings.value.maxPrice,
+      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, address: this.purse?.address, ...this.cost(), maxPrice: this.settings.value.maxPrice, ahead: this.settings.value.ahead, ...this.network?.credit(),
       listed: this.list?.length, hireable: this.list?.filter((e) => e.burned > 0 && !e.broken && e.id !== me).length,
       keepers: held.map(([id, m]) => ({ id, price: m.price, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
       keep: { ...this.offer, address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine,
@@ -124,7 +124,7 @@ export class Storage {
     const list = [], { weekly } = this.cost(), coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);
     if (this.on && this.settings.value.started) {
       if (this.seen.network) list.push({ key: "network", text: `The network: ${this.seen.network}`, patient: true });
-      if (weekly && coin !== undefined && coin < 2 * weekly) list.push({ key: "coin", text: `Your coin pays for less than three more weeks of backups: ${coin} left, and a week costs ${Math.ceil(weekly)}.` });
+      if (weekly && coin !== undefined && coin + this.network.credit().credit < 3 * weekly) list.push({ key: "coin", text: `Your coin pays for less than three more weeks of backups: ${coin} left, and a week costs ${Math.ceil(weekly)}.` });
     }
     if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: `Keeping for others: ${this.seen.keeping}`, patient: true });
     if (mine?.broken) list.push({ key: "broken", text: "This box did not show a piece it was asked for in time. Nobody hires it until it does." });

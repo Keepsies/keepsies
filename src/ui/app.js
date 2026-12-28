@@ -127,7 +127,7 @@ function startCard() {
   if (shown.weight === "asked") return card("Ready to start", el("p", {}, "Adding up what there is…"));
   const paid = s.storage.on && s.storage.usual * shown.weight.bytes * s.storage.times / 1e9, big = Object.entries(shown.weight.apps).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(([, n]) => n);
   return card("Ready to start", el("p", {}, `The first backup sends about ${size(shown.weight.bytes)}. After that, only what changed.`), big.length > 0 && el("p", { class: "soft" }, `Largest: ${big.map(([n, b]) => `${n} ${size(b)}`).join(", ")}. Leave out below what you could get again.`),
-    paid > 0 && el("p", { class: s.storage.coin >= paid * 10 / 7 ? "" : "warn" }, `On the network that costs about ${number(Math.ceil(paid))} coin a week. You have ${number(s.storage.coin)}. Each keeper is paid about once a week, up to ten days ahead.`), button("Start", () => call("backUp"), { kind: "go" }), " ", button("Add up again", async () => { shown.weight = null; }));
+    paid > 0 && el("p", { class: s.storage.coin >= paid * s.storage.ahead / 7 ? "" : "warn" }, `On the network that costs about ${number(Math.ceil(paid))} coin a week. You have ${number(s.storage.coin)}. Each keeper is paid about once a week, up to ${s.storage.ahead} days ahead.`), button("Start", () => call("backUp"), { kind: "go" }), " ", button("Add up again", async () => { shown.weight = null; }));
 }
 /** Proof that everything comes back, and how long it takes. */
 function drillCard() {
@@ -162,10 +162,12 @@ function networkCard() {
   return card("The storage network", el("p", {}, "Your backup is encrypted, cut into pieces, and spread over up to 25 other people's boxes. Any 10 of 25 pieces bring it back. You pay in coin, by the week, for what is stored."),
     !n.on ? button("Use the network", () => call("useNetwork"), { kind: "go" }) : [
       !n.open && el("p", { class: "warn" }, "Waiting for the node to catch up. The Node page shows how far it is."), Object.entries(n.errors).filter(([k]) => k !== "keeping").map(([, x]) => el("p", { class: "bad" }, x)),
-      n.open && el("p", {}, `${number(n.coin)} coin. ${n.weekly ? `Your backup costs ${number(Math.ceil(n.weekly))} a week: enough for ${n.coin / n.weekly > 520 ? "many years" : `${number(n.coin / n.weekly)} weeks`}.` : ""}`),
+      n.open && el("p", {}, `${number(n.coin)} coin. ${n.weekly ? `Your backup costs ${number(Math.ceil(n.weekly))} a week: with what is already paid, enough for ${(n.coin + n.credit) / n.weekly > 520 ? "many years" : `${number((n.coin + n.credit) / n.weekly)} weeks`}.` : ""}`),
+      n.until && el("p", {}, `Paid until ${new Date(n.until).toLocaleDateString()}, even if this box is gone by then.`),
       n.open && el("p", { class: "soft" }, `${n.hireable} keepers can be hired. ${n.keepers.length} hold your backup.${n.dropped ? ` ${n.dropped} let go because they failed or went away.` : ""}`),
       n.address && [el("p", { class: "soft" }, "This box earns coin when it mines or keeps for others. Or send some to this address:"), el("pre", {}, n.address)],
-      form([field("The most to pay for a GB a week (empty: twice the usual price)", { name: "maxPrice", type: "number", min: 1, value: n.maxPrice ?? "" })], "Save", (v) => call("useNetwork", { maxPrice: v.maxPrice || null }), "Saved."),
+      form([field("The most to pay for a GB a week (empty: twice the usual price)", { name: "maxPrice", type: "number", min: 1, value: n.maxPrice ?? "" }), field("Days to pay ahead (at least 10)", { name: "ahead", type: "number", min: 10, value: n.ahead })], "Save", (v) => call("useNetwork", { maxPrice: v.maxPrice || null, ahead: v.ahead || 10 }), "Saved."),
+      el("p", { class: "soft" }, "More days keep your backup safe for longer if you lose this box. Coin paid ahead does not come back if a keeper fails."),
       !n.keepers.length && n.open && el("p", {}, button("Look for my backup", () => call("find"), { done: "Asking every keeper on the list." }), el("span", { class: "soft" }, " For a new box with an old key."))]);
 }
 function placeRow(p) {

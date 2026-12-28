@@ -1,4 +1,5 @@
 // The box: its settings, its parts, and what each does by itself every minute.
+import { AHEAD } from "./network.mjs";
 import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
@@ -141,10 +142,11 @@ export class Box {
     useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); },
     showKey: async ({ password }) => { await this.open.login({ password }); return { key: this.settings.value.recoveryKey }; },
     /** Uses the network. On a new box with an old key, it looks for what is there. */
-    useNetwork: async ({ maxPrice }) => {
+    useNetwork: async ({ maxPrice, ahead }) => {
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");
       if (maxPrice && !(maxPrice > 0)) throw new Error("Give the most to pay, or leave it empty.");
-      this.settings.change((s) => { s.maxPrice = maxPrice || null; if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); });
+      if (ahead !== undefined && !(Number.isSafeInteger(ahead) && ahead >= AHEAD)) throw new Error(`Pay at least ${AHEAD} days ahead, in whole days.`);
+      this.settings.change((s) => { s.maxPrice = maxPrice || null; s.ahead = ahead ?? s.ahead; if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); });
       await this.storage.open(); this.#soon();
     },
     find: () => { if (!this.storage.on) throw new Error("Use the network first."); this.job("find", null, () => this.storage.find()); },

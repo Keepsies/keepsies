@@ -167,8 +167,9 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   A transaction is good only at its first signer's next nonce, so an owner has an address
   for each keeper: one root used leaves the others good. It has coin only in a dispute.
 - **Look, then pay** (`src/network.mjs`). The owner's box reads back pieces the keeper
-  cannot foresee, and pays about once a week, when under three days are left, so that it
-  is ten ahead, by its own count and never the keeper's. Each payment stays on the chain:
+  cannot foresee, and pays about once a week, so that it is as many
+  days ahead as the owner chose, by its own count and never the keeper's. Ten days, unless the owner says more: longer keeps a backup whose
+  owner lost everything, and is lost with a keeper that fails. The chain has no say in it. Each payment stays on the chain:
   paid every hour, some 18,000 owners would fill it, and weekly some 360,000. One that lost or changed something is dropped at once, one that is away
   after three days; another is hired and the missing parts made again.
 

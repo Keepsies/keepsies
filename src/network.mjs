@@ -10,7 +10,7 @@ import { MOST, Spread, codeFor, pick } from "./spread.mjs";
 const ADDRESS = /^[a-z0-9]{1,200}$/;
 const DAY = 24 * 3600_000, WEEK = 7 * DAY;
 export const LATE = 2; // days in the last 90 a keeper may have been late on the chain and still be hired
-const LEAST = 3 / 7, AHEAD = 10 / 7; // weeks: with less than this left a keeper is paid, up to this: about once a week
+export const AHEAD = 10; // days a keeper is paid ahead, unless the owner says more. Fewer would be more than a payment a week, or run out in a day or two away
 export const AWAY = 3; // days a keeper may be away before it is replaced
 /** What a byte takes, spread over so many keepers. */
 export const times = (keepers) => { const { m, n } = codeFor(Math.max(1, keepers)); return n / m; };
@@ -33,8 +33,8 @@ export function usualPrice(list) {
 
 export class Network {
   /** state: { members: { id: { at, price, address, since, paid, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why } }. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. */
-  constructor({ ledger, recoveryKey, state, maxPrice = null, bytes, wanted = MOST, reach = async (at) => at, not = [], log = () => {}, now = Date.now }) {
-    Object.assign(this, { ledger, recoveryKey, state, maxPrice, bytes, wanted, reach, not, log, now, urls: new Map() });
+  constructor({ ledger, recoveryKey, state, maxPrice = null, ahead = AHEAD, bytes, wanted = MOST, reach = async (at) => at, not = [], log = () => {}, now = Date.now }) {
+    Object.assign(this, { ledger, recoveryKey, state, maxPrice, ahead, bytes, wanted, reach, not, log, now, urls: new Map() });
     this.spread = new Spread({ keepers: () => this.keepers(), seal: sealKey(recoveryKey), log });
   }
   get members() { return this.state.value.members; }
@@ -85,12 +85,22 @@ export class Network {
   }
   /** What a week costs at one keeper: for what it holds, or for its share of `expect` before it holds anything. */
   #week(m, expect) { return (Math.max(m.bytes, expect) / 1e9) * m.price; }
-  /** Pays each keeper that has under three days left, so that it is ten ahead: chains are small, and each payment stays on them. `expect`: bytes about to go to each. */
+  /** What the keepers have been paid and not yet used up, and when the first of them runs out. */
+  credit() {
+    const all = Object.values(this.members).map((m) => [Math.max(0, m.paid - m.cost), this.#week(m, 0), m.seen]), ends = all.filter(([, w]) => w > 0).map(([n, w, seen]) => seen + (n / w) * WEEK);
+    return { credit: all.reduce((n, [c]) => n + c, 0), until: ends.length ? Math.min(...ends) : null };
+  }
+  /**
+   * Pays each keeper that has a week less than `ahead` days left up to those days again, so about once a week: each
+   * payment stays on the chain. With too little coin for that, it is AHEAD days, so that none goes unpaid meanwhile. `expect`: bytes about to go to each. */
   async pay(expect = 0) {
+    try { return await this.#pay(expect, this.ahead); } catch (e) { if (e.kind !== "coin" || this.ahead <= AHEAD) throw e; return this.#pay(expect, AHEAD); }
+  }
+  async #pay(expect, days) {
     // What an address holds was paid, though the word of it never came back.
     const there = await Promise.all(Object.entries(this.members).map(async ([id, m]) => [id, await this.ledger.received(m.address)]));
     this.state.change((s) => { for (const [id, n] of there) s.members[id].paid = Math.max(s.members[id].paid, n); });
-    const due = Object.entries(this.members).map(([id, m]) => ({ id, to: m.address, short: m.cost + this.#week(m, expect) * LEAST > m.paid, amount: Math.ceil(m.cost + this.#week(m, expect) * AHEAD - m.paid) })).filter((x) => x.short && x.amount > 0);
+    const due = Object.entries(this.members).map(([id, m]) => ({ id, to: m.address, short: m.cost + this.#week(m, expect) * (days - 7) / 7 > m.paid, amount: Math.ceil(m.cost + this.#week(m, expect) * days / 7 - m.paid) })).filter((x) => x.short && x.amount > 0);
     if (due.length) { await this.ledger.pay(due); this.state.change((s) => { for (const x of due) s.members[x.id].paid += x.amount; }); }
     return due;
   }

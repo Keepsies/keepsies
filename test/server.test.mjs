@@ -38,7 +38,7 @@ test("another site's page cannot act, a wrong password is refused, and no file o
 test("a backup to the network, a restore and a fire drill, all from the page", async () => {
   assert.match((await ann.call("useNetwork")).error, /recovery key/);
   const { key } = await ann.call("makeKey"); assert.match((await ann.call("confirmKey", { end: "AAAA-AAAA" })).error, /last two/);
-  assert.equal((await ann.call("confirmKey", { end: key.slice(-9) })).status, 200); assert.equal((await ann.call("useNetwork")).status, 200); await ann.box.tick();
+  assert.equal((await ann.call("confirmKey", { end: key.slice(-9) })).status, 200); assert.equal((await ann.call("useNetwork")).status, 200); assert.match((await ann.call("useNetwork", { ahead: 3 })).error, /at least 10/); assert.equal((await ann.call("useNetwork", { ahead: 90 })).status, 200); await ann.call("useNetwork"); assert.equal((await ann.call("status")).storage.ahead, 90, "kept unless changed"); await ann.box.tick();
   let s = await ann.call("status"); assert.equal(s.places[0].saved, undefined, "nothing is sent before it is started"); assert.equal(ann.box.backup.due(), null); assert.equal(s.storage.hireable, 3);
   await ann.call("backUp"); s = await settled(ann); assert.equal(s.places[0].error.kind, "coin"); assert.equal(s.safety.level, "trouble"); assert.match(s.safety.reasons.join(), /Not enough coin/);
   net.give(s.storage.address, 1000); await ann.call("backUp"); s = await settled(ann); assert.ok(s.places[0].saved, JSON.stringify(s.places)); assert.equal(s.safety.level, "started"); assert.equal(s.storage.keepers.length, 3);

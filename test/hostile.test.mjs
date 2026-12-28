@@ -167,3 +167,9 @@ test("a keeper is paid and fetches its coin about once a week, and is never out 
   const k = new Keeper({ dir: tmp(), now: () => now, settings: held({ offer: { on: true, bytes: 5e9, price: 7 } }), state: held({ accounts: {} }), money: { sent: async () => k.n, collect: async () => { k.n++; } } }), a = k.accounts.x = { opened: now, received: 1e6, spent: 0 }; k.n = 0;
   for (let h = 0; h < 10 * 7 * 24; h++) { now += 36e5; a.spent += 20; await k.collect("me"); if (a.taking) { a.taken = (a.taken ?? 0) + a.taking.amount; delete a.taking; } } assert.ok(k.n >= 9 && k.n <= 10, `${k.n} fetched`);
 });
+test("an owner chooses how long ahead to pay, still once a week, and with too little coin nobody goes unpaid", async () => {
+  let now = 1e12, coin = 0, purse = 1e6, times = 0; const chain = { received: async () => coin, pay: async (x) => { if (x[0].amount > purse) throw Object.assign(new Error("short"), { kind: "coin" }); times++; coin += x[0].amount; purse -= x[0].amount; }, terms: async () => ({ height: now / 60_000 }) };
+  const net = buyer(chain, { now: () => now, ahead: 365 }); net.members.K = member({ price: 100, bytes: 1e9, seen: now }); net.urls.set("K", "http://k"); net.spread = { shelf: async () => ({ files: [], bytes: 1e9 }) }; const left = () => (net.credit().until - now) / 864e5;
+  await net.round(); assert.ok(left() >= 365 && left() < 366); for (let h = 0; h < 70 * 24; h++) { now += 36e5; await net.round(); assert.ok(left() >= 357.9, `${left()}`); } assert.ok(times >= 10 && times <= 12, `${times}`);
+  coin = 0; net.members.K.paid = net.members.K.cost = 0; purse = 200; await net.pay(); assert.equal(coin, 143); assert.deepEqual(await net.pay(), []); purse = 10; net.members.K.cost = 143; await assert.rejects(net.pay(), /short/);
+});

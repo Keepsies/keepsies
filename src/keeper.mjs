@@ -15,7 +15,7 @@ import { proxy } from "./proxy.mjs";
 import { ANSWERS } from "./ledger.mjs";
 import { ANSWER, HOLD, LARGEST, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
 
-const DAY = 24 * 3600_000, WEEK = 7 * DAY, OWNERS = 20, ROOTS = 60; // addresses an account may have roots under; roots good at a time: each can be asked for
+const DAY = 24 * 3600_000, WEEK = 7 * DAY, OWNERS = 20, ROOTS = 4; // addresses an account may have roots under; roots a day, for as long as each is good: each can be asked for
 const WAITING = 1000, PROOFS = 2; // accounts with no coin yet, the oldest going first; accounts shown proofs at a time: each file is read whole
 const COLLECT = 10; // coin worth a transaction to fetch, once a week
 export const GRACE = 30, UNPAID = 1; // days to read after the credit ends; days an account may wait for its first coin
@@ -58,7 +58,7 @@ export class Keeper {
   }
   view(id) {
     const a = this.accounts[id], credit = a.received - a.spent, weekly = (a.used / 1e9) * a.price;
-    return { address: a.address, price: a.price, answer: a.answer ?? ANSWER, bytes: a.bytes, used: a.used, credit, weekly, until: weekly ? Math.round(this.now() + (credit / weekly) * WEEK) : null };
+    return { address: a.address, price: a.price, answer: a.answer, bytes: a.bytes, used: a.used, credit, weekly, until: weekly ? Math.round(this.now() + (credit / weekly) * WEEK) : null };
   }
   /** Reads what came in and takes what the last while cost. One not paid is closed when its time is up. */
   async tick() {
@@ -80,7 +80,7 @@ export class Keeper {
   async close(id) { await this.servers.get(id)?.kept.stop(); this.servers.delete(id); this.state.change((s) => { delete s.accounts[id]; }); rmSync(this.#folder(id), { recursive: true, force: true }); rmSync(join(this.dir, `${id}.shelf`), { force: true }); }
   /**
    * Signs a root with an owner that has credit. Until it ends the keeper can be
-   * asked for any block under it; HOLD is well short of GRACE, so it still has them.
+   * asked for any block under it; it keeps them until then, paid or not (#owes).
    */
   sign(id, terms) { const r = this.#signing.then(() => this.#sign(id, terms)); this.#signing = r.catch(() => {}); return r; }
   #signing = Promise.resolve(); // one at a time: each counts those before it
@@ -90,8 +90,8 @@ export class Keeper {
     // Every address it signed for can ask it later, and is one account's alone.
     const { owner } = terms, mine = this.accounts[id].owners ?? {}; if (typeof owner !== "string" || Object.entries(this.accounts).some(([x, a]) => x !== id && a.owners?.[owner])) throw new Error("Bad request.");
     if (!mine[owner] && Object.keys(mine).length >= OWNERS) throw new Error("Too many addresses.");
-    const height = await this.money.height(), good = (this.accounts[id].roots ?? []).filter((u) => u >= height); if (good.length >= ROOTS) throw new Error("Too many roots.");
-    const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: HOLD, answer: this.accounts[id].answer ?? ANSWER }), { until } = readRoot(signed.value);
+    const height = await this.money.height(), good = (this.accounts[id].roots ?? []).filter((u) => u >= height); if (good.length >= ROOTS * (HOLD + 1 + this.accounts[id].answer / this.money.day)) throw new Error("Too many roots.");
+    const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: HOLD, answer: this.accounts[id].answer }), { until } = readRoot(signed.value);
     this.#edit(id, (a) => { (a.owners ??= {})[owner] = Math.max(a.owners[owner] ?? 0, until); a.roots = [...good, until]; }); return signed;
   }
   /** Answers what was asked of it on the chain. One it cannot answer stays there for all to see. */

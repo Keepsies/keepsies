@@ -20,7 +20,7 @@ import { kindling, market, onChains } from "./private.mjs";
 const held = (value) => ({ value, change(f) { f(this.value); } });
 await onChains(26540, async ({ root, node, sdk, as, send, until, say, ends }) => {
   const keepers = []; for (let i = 0; i < 14; i++) {
-    const ledger = await as(randomBytes(32)), k = new Keeper({ dir: join(root, `keeper${i}`), money: ledger, settings: held({ offer: { on: true, bytes: 25e6, price: 100 + i, answer: 1 + i % 2 } }), state: held({ accounts: {} }) });
+    const ledger = await as(randomBytes(32)), k = new Keeper({ dir: join(root, `keeper${i}`), money: ledger, settings: held({ offer: { on: true, bytes: 25e6, price: 100 + i, answer: 40 * (1 + i % 2) } }), state: held({ accounts: {} }) });
     await k.start(); const server = k.listener().listen(0, "127.0.0.1"); await once(server, "listening"); const timer = setInterval(() => { k.tick().catch(() => {}); if (!keepers[i]?.deaf) k.watch().catch((e) => { if (process.env.LOUD) say("watch", i, e.message); }); }, 2500); let off = false;
     const stop = async () => { if (off) return; off = true; clearInterval(timer); server.closeAllConnections(); server.close(); await k.stop(); }; ends.unshift(stop); keepers.push({ k, ledger, stop, at: `http://127.0.0.1:${server.address().port}`, dir: join(root, `keeper${i}`) });
   }

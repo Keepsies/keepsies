@@ -154,9 +154,10 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   its root, good for 14 days, and the owner keeps it: nothing goes to the chain. The
   owner then asks, in private and for free, for 100 blocks at random. One in ten missing
   escapes that once in 38,000 times. If the keeper fails, the owner puts the root on the
-  chain and asks for that block there. The keeper has as many days as it chose, 1 to 7: they are on the list, in what
+  chain and asks for that block there. The keeper has as many blocks as it chose, any number: they are on the list, in what
   both sign, and fixed for an owner when it comes, like the price. An owner says how many it
-  will take: 3 unless changed, as it lets one be away for as long. The chain's rule takes only
+  will take: three days of them unless changed, as it lets one be away for as long. A root is
+  good for 14 days and that many blocks more, or a slow keeper could never be asked. The chain's rule takes only
   the block and its path up to the root, and nobody can remove a demand that was not
   answered: every owner's box then passes that keeper by, and the coin it burned is worth
   nothing. A late answer is taken and marked late, for good. The chain lets an owner ask

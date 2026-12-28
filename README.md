@@ -110,7 +110,7 @@ same coin address your own backup is paid from.
 Your box gets kindling when it mines.
 
 **It is a promise.** Keep the box on. An owner can ask on the chain for any piece you
-signed for, and you have as long to show it as you chose, 1 to 7 days; the box does so by itself. One never shown is
+signed for, and you have as long to show it as you chose, a day unless you change it; the box does so by itself. One never shown is
 there for everyone to see, and what you burned is then worth nothing.
 
 ## Power

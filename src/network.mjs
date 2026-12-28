@@ -4,14 +4,14 @@
 // count, never by a keeper's word.
 import { randomInt } from "node:crypto";
 import { loginAt, passwordHash, sealKey } from "./identity.mjs";
-import { ANSWER, HOLD, mayTake, rootOf } from "./shelf.mjs";
+import { ANSWER, HOLD, SLOWEST, mayTake, rootOf } from "./shelf.mjs";
 import { MOST, Spread, codeFor, pick } from "./spread.mjs";
 
 const ADDRESS = /^[a-z0-9]{1,200}$/;
 const DAY = 24 * 3600_000, WEEK = 7 * DAY;
 export const LATE = 2; // days in the last 90 a keeper may have been late on the chain and still be hired
 export const AHEAD = 10; // days a keeper is paid ahead, unless the owner says more. Fewer would be more than a payment a week, or run out in a day or two away
-export const AWAY = 3; // days a keeper may be away before it is replaced; and may take to answer on the chain, unless the owner says otherwise
+export const AWAY = 3; // days a keeper may be away before it is replaced
 /** What a byte takes, spread over so many keepers. */
 export const times = (keepers) => { const { m, n } = codeFor(Math.max(1, keepers)); return n / m; };
 
@@ -33,7 +33,7 @@ export function usualPrice(list) {
 
 export class Network {
   /** state: { members: { id: { at, price, address, since, paid, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why } }. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. */
-  constructor({ ledger, recoveryKey, state, maxPrice = null, ahead = AHEAD, slowest = AWAY, bytes, wanted = MOST, reach = async (at) => at, not = [], log = () => {}, now = Date.now }) {
+  constructor({ ledger, recoveryKey, state, maxPrice = null, ahead = AHEAD, slowest = SLOWEST, bytes, wanted = MOST, reach = async (at) => at, not = [], log = () => {}, now = Date.now }) {
     Object.assign(this, { ledger, recoveryKey, state, maxPrice, ahead, slowest, bytes, wanted, reach, not, log, now, urls: new Map() });
     this.spread = new Spread({ keepers: () => this.keepers(), seal: sealKey(recoveryKey), log });
   }
@@ -131,7 +131,7 @@ export class Network {
     // One signed in the last quarter of a day will do: a keeper has a limit to how many are good at a time.
     if (held && held.terms.height > terms.height - this.ledger.day / 4) return { bytes, held };
     const { owner, nonce, old } = terms, signed = await this.spread.sign(k, { owner, nonce, old, files: files.length });
-    if (!this.ledger.accepts(k.id, terms, signed, { root, files: files.length, hold: HOLD, answer: this.members[k.id].answer ?? ANSWER })) throw new Error("signed something else");
+    if (!this.ledger.accepts(k.id, terms, signed, { root, files: files.length, hold: HOLD, answer: this.members[k.id].answer })) throw new Error("signed something else");
     return { bytes, held: { root, files: files.length, terms, signed } };
   }
   /** Looks at every keeper, replaces those that failed, pays the rest. */

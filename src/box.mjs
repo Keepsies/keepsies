@@ -1,6 +1,6 @@
 // The box: its settings, its parts, and what each does by itself every minute.
 import { AHEAD } from "./network.mjs";
-import { mayTake } from "./shelf.mjs";
+import { ANSWER, mayTake } from "./shelf.mjs";
 import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
@@ -147,7 +147,7 @@ export class Box {
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");
       if (maxPrice && !(maxPrice > 0)) throw new Error("Give the most to pay, or leave it empty.");
       if (ahead !== undefined && !(Number.isSafeInteger(ahead) && ahead >= AHEAD)) throw new Error(`Pay at least ${AHEAD} days ahead, in whole days.`);
-      if (slowest !== undefined && !mayTake(slowest)) throw new Error("A keeper may take from 1 to 7 days to answer.");
+      if (slowest !== undefined && !mayTake(slowest)) throw new Error("Give a whole number of blocks.");
       this.settings.change((s) => { s.maxPrice = maxPrice || null; s.ahead = ahead ?? s.ahead; s.slowest = slowest ?? s.slowest; if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); });
       await this.storage.open(); this.#soon();
     },
@@ -157,8 +157,8 @@ export class Box {
       this.settings.change((s) => { if (!s.places.some((p) => p.kind === "disk")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "disk", name: "Your own disk", path: join(this.disk, "backup") }); });
     },
     /** Room for others' backups, in GB, and its price for a GB a week. */
-    offer: async ({ on, gigabytes, price, answer = this.settings.value.offer.answer ?? 1 }) => {
-      if (on && !mayTake(answer)) throw new Error("Take from 1 to 7 days to answer.");
+    offer: async ({ on, gigabytes, price, answer = this.settings.value.offer.answer ?? ANSWER }) => {
+      if (on && !mayTake(answer)) throw new Error("Give a whole number of blocks to answer in.");
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first: what you earn is behind it.");
       if (on) {
         if (!(gigabytes >= 1) || !Number.isSafeInteger(price) || price < 1) throw new Error("Give at least 1 GB, and a price that is a whole number.");

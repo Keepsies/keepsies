@@ -59,7 +59,7 @@ test("a lost box comes back from the network with only the key on paper", async 
 });
 test("a box offers room, burns kindling for its name, is hired, and what it earns reaches its owner", async () => {
   const { key } = await bob.call("makeKey"); await bob.call("confirmKey", { end: key.slice(-9) }); await bob.call("name", { name: "Bob", address: bob.keepURL });
-  assert.match((await bob.call("offer", { on: true, gigabytes: 1e9, price: 5 })).error, /at most/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, price: 5 })).status, 200); assert.match((await bob.call("offer", { on: true, gigabytes: 1, price: 5, answer: 9 })).error, /1 to 7/);
+  assert.match((await bob.call("offer", { on: true, gigabytes: 1e9, price: 5 })).error, /at most/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, price: 5 })).status, 200); assert.match((await bob.call("offer", { on: true, gigabytes: 1, price: 5, answer: 1.5 })).error, /whole number of blocks/);
   const st = bob.box.storage, tick = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); }; await tick(); net.give(st.purse.address, 100); await tick(); await tick();
   assert.equal(net.has("m", st.earner.address), 20, "it is lent coin for its fees"); assert.ok(net.books.list.has(st.earner.address));
   net.give(st.earner.address, 60, net.KINDLING); assert.equal((await bob.call("burn", { amount: 50 })).status, 200); await tick(); let s = await bob.call("status"); assert.equal(s.storage.keep.burned, 50); assert.ok(s.storage.keep.listed);

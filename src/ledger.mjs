@@ -35,14 +35,14 @@ export class Ledger {
     return this.#times.get(height);
   }
   /**
-   * Whether the blocks from one height to another gave a keeper its `days` by the
-   * clock too. After a time with no miner a day's blocks can go by in a minute.
-   * An hour's blocks count for no more than an hour, so the silence before does
-   * not count as time to answer in. Hours are the same for every demand: each is read once.
+   * Whether the blocks from one height to another gave a keeper its time by the
+   * clock too: `long` is how many it was promised. After a time with no miner a day's blocks can go by in a minute.
+   * Each part, a 24th, counts for no more than it should take, so the silence before
+   * does not count as time to answer in. Parts begin at the same heights for every demand: each is read once.
    */
-  async #gave(from, to, days = 1) {
-    const hour = this.#hour, ms = hour * this.blockMs; let left = GIVEN * days * this.day * this.blockMs, at = Math.ceil(Math.max(1, from) / hour) * hour, was = left > 0 && at <= to ? await this.#time(at) : null;
-    while (left > 0 && (at += hour) <= to) { const now = await this.#time(at); left -= was === null || now === null ? ms : Math.max(0, Math.min(ms, now - was)); was = now; }
+  async #gave(from, to, long = this.day) {
+    const part = Math.max(1, Math.round(long / 24)), ms = part * this.blockMs; let left = GIVEN * long * this.blockMs, at = Math.ceil(Math.max(1, from) / part) * part, was = left > 0 && at <= to ? await this.#time(at) : null;
+    while (left > 0 && (at += part) <= to) { const now = await this.#time(at); left -= was === null || now === null ? ms : Math.max(0, Math.min(ms, now - was)); was = now; }
     return left <= 0;
   }
   /** What was burned in each name: the balance of an address nobody can spend from. A name with nothing burned is looked up once an hour, or when it is in `anew`. */
@@ -60,10 +60,12 @@ export class Ledger {
       // Demands past their time with no answer, and the days it was late.
       const late = new Set();
       for await (const [key, value] of entries.list(`ask/${e.id}/`)) {
-        const by = Number(key.split("/")[4]), [state, at] = value.split(" "), from = by - e.answer * day, due = Math.floor(by / day);
-        if (state === "asked" && by < height && (e.broken || await this.#gave(from, height, e.answer))) e.broken++;
+        const [, , owner, root, last] = key.split("/"), by = Number(last), [state, at] = value.split(" "), due = Math.floor(by / day);
+        // Its time is what both signed: what it lists now is its own word, and it could list a thousand years after it failed.
+        const had = async (to) => { const r = readRoot(await entries.get(`root/${e.id}/${owner}`) ?? ""), long = r.root === root ? r.time : ANSWER; return this.#gave(by - long, to, long); };
+        if (state === "asked" && by < height && (e.broken || await had(height))) e.broken++;
         // Many demands in one bad day are one day, by when they were due: the keeper has no say in that.
-        if (state === "late" && at > height - 90 * day && !late.has(due) && await this.#gave(from, Math.min(at, height), e.answer)) late.add(due);
+        if (state === "late" && at > height - 90 * day && !late.has(due) && await had(Math.min(at, height))) late.add(due);
       }
       e.late = late.size;
     }
@@ -102,16 +104,16 @@ export class Ledger {
   #rootBody({ keeper, owner, nonce, old, value }) { return { ...this.tx.recordsBody({ signer: owner, nonce: BigInt(nonce), chainPath: this.market.split("/"), fee: this.fee * FIRM, actions: [{ key: `root/${keeper}/${owner}`, ...(old === null ? {} : { oldValue: old }), newValue: value }] }), signers: [owner, keeper] }; }
   /** Owner: what a keeper needs to know to sign. */
   async terms(keeper) { const entries = await this.#entries(); const { address: owner } = this.#side(keeper); return { owner, nonce: Number(await this.#nonce(owner)), old: await entries.get(`root/${keeper}/${owner}`) ?? null, height: entries.height }; }
-  /** Keeper: signs `files` files under `root`, for `hold` days from now, with `answer` days to show one. */
+  /** Keeper: signs `files` files under `root`, good to ask by for `hold` days from now, with `answer` blocks to show one. */
   async signRoot({ owner, nonce, old, files, root, hold, answer }) {
-    const value = rootValue(root, files, await this.height() + hold * this.day, answer * this.day, ASK), body = this.#rootBody({ keeper: this.address, owner, nonce, old, value });
+    const value = rootValue(root, files, await this.height() + hold * this.day + answer, answer, ASK), body = this.#rootBody({ keeper: this.address, owner, nonce, old, value });
     if (owner === this.address) throw new Error("Bad request.");
     return { value, ...this.sdk.signTransactionBody(body, this.key) };
   }
   /** Owner: whether what came back is what was meant, and good on the chain. */
   accepts(keeper, terms, { value, publicKey, signature }, { root, files, hold, answer }) {
     const r = readRoot(value), body = this.#rootBody({ keeper, ...terms, value });
-    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === answer * this.day && r.pay === Number(ASK) && r.until >= terms.height + (hold - 1) * this.day && r.until <= terms.height + (hold + 1) * this.day && this.sdk.addressFromMultikey(publicKey) === keeper
+    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === answer && r.pay === Number(ASK) && r.until >= terms.height + answer + (hold - 1) * this.day && r.until <= terms.height + answer + (hold + 1) * this.day && this.sdk.addressFromMultikey(publicKey) === keeper
       && this.sdk.verifyPreimage(this.sdk.transactionSigningPreimage(this.sdk.encodeTransactionBody(body).cid, body.chainPath, body.nonce), signature, Buffer.from(publicKey, "hex").subarray(2));
   }
   /**

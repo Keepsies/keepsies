@@ -5,7 +5,7 @@ const held = (value) => ({ value, change(f) { f(this.value); } });
 const ledger = (asks, height = 10) => { const l = Object.assign(new Ledger(), { market: "m", names: "n", address: "HOST", day: 1440, blockMs: 0, sdk: {}, burnAddress: () => "x", reader: { tip: async () => ({ state: {}, height }), account: async () => ({ balance: 5n, nonce: 0n }) }, records: { volumeLoader: () => 0, view: () => ({ get: async (k) => asks[k], async *list(p) { for (const e of Object.entries(asks)) if (e[0].startsWith(p)) yield e; } }) } }); l.sent = []; l.answer = async (r) => { l.sent.push(...r); }; l.signRoot = async (x) => ({ value: `${x.root} ${x.files} 5000 1440 10` }); return l; };
 async function keeper(asks, ids) {
   const dir = mkdtempSync(join(tmpdir(), "k-")), money = ledger(asks), k = new Keeper({ dir, settings: held({ offer: { on: true, bytes: 5e9, price: 1 } }), state: held({ accounts: {} }), money });
-  for (const id of ids) { const f = join(dir, id); mkdirSync(join(f, "keys"), { recursive: true }); writeFileSync(join(f, "keys", "a".repeat(64)), randomBytes(32 + 2500)); k.accounts[id] = { hash: "x", bytes: 1e6, dry: null, received: 5, spent: 0, used: 0 }; k.servers.set(id, { shelf: new Shelf(f, join(dir, `${id}.shelf`)) }); }
+  for (const id of ids) { const f = join(dir, id); mkdirSync(join(f, "keys"), { recursive: true }); writeFileSync(join(f, "keys", "a".repeat(64)), randomBytes(32 + 2500)); k.accounts[id] = { hash: "x", bytes: 1e6, dry: null, received: 5, spent: 0, used: 0, answer: 1440 }; k.servers.set(id, { shelf: new Shelf(f, join(dir, `${id}.shelf`)) }); }
   return { k, money, root: async (id) => rootOf(await k.servers.get(id).shelf.list()) };
 }
 const P = "p" + "0".repeat(32), Q = "p" + "1".repeat(32);
@@ -47,8 +47,8 @@ test("a file too large to read does not stop a keeper from answering for the res
   const big = join(k.dir, P, "keys", "b".repeat(64)); writeFileSync(big, "x"); truncateSync(big, 3e9); asks[`ask/HOST/A/${r}/5000`] = "asked 1 0 0"; assert.equal(await k.watch(), 1);
 });
 test("a root signed in words the chain would not read is not taken", async () => {
-  const l = ledger({}), t = { height: 0, owner: "A", nonce: 0, old: null }, w = { root: "r", files: 5, hold: 14, answer: 1 }; Object.assign(l, { fee: 1n, tx: { recordsBody: (x) => x }, sdk: { signTransactionBody: () => ({}), addressFromMultikey: () => "HOST", verifyPreimage: () => true, transactionSigningPreimage: () => "", encodeTransactionBody: () => ({}) } });
-  const takes = (value) => l.accepts("HOST", t, { value, publicKey: "", signature: "" }, w), good = "r 5 20160 1440 10"; assert.ok(takes(good)); assert.ok(!takes("r 5 20160 2880 10"), "nor another time to answer than it promised"); for (const bad of [`r 5 ${2 ** 53 - 1} 1440 10`, `${good} `, `${good} 1`, "r 05 20160 1440 10", "r 5 0x5000 1440 10", "r 5 1e400 1440 10"]) assert.ok(!takes(bad), bad);
+  const l = ledger({}), t = { height: 0, owner: "A", nonce: 0, old: null }, w = { root: "r", files: 5, hold: 14, answer: 1440 }; Object.assign(l, { fee: 1n, tx: { recordsBody: (x) => x }, sdk: { signTransactionBody: () => ({}), addressFromMultikey: () => "HOST", verifyPreimage: () => true, transactionSigningPreimage: () => "", encodeTransactionBody: () => ({}) } });
+  const takes = (value) => l.accepts("HOST", t, { value, publicKey: "", signature: "" }, w), good = "r 5 21600 1440 10"; assert.ok(takes(good)); assert.ok(!takes("r 5 21600 2880 10"), "nor another time to answer than it promised"); for (const bad of [`r 5 ${2 ** 53 - 1} 1440 10`, `${good} `, `${good} 1`, "r 05 21600 1440 10", "r 5 0x5000 1440 10", "r 5 1e400 1440 10"]) assert.ok(!takes(bad), bad);
 });
 test("late days are counted by when each was due, whoever asked and whenever it was answered, and no demand since changes that", async () => {
   const h = 200000, late = async (asks) => (await ledger({ "storage/HOST": JSON.stringify({ at: "http://x", price: 1, free: 1 }), ...asks }, h).keepers())[0].late, due = (d, who = "A") => `ask/HOST/${who}/r/${h - d * 1440}`, x = `late ${h + 5} x`;
@@ -65,7 +65,7 @@ test("a dispute is paid for once, though the keeper removes its answer", async (
 test("an answer in the last block it is due is sent as in time, what can be in time goes first, and roots have a limit", async () => {
   const asks = { "ask/HOST/A/r/990": "asked 1 0 0", "ask/HOST/B/r/1000": "asked 1 0 0" }, l = ledger(asks, 999), sent = []; Object.assign(l, { fee: 1n, node: "", tx: { recordsBody: (x) => x, submit: async (a, b, x) => { sent.push(...x.actions); } } }); delete l.answer;
   const q = await l.asked(); assert.deepEqual(q.map((x) => x.by), [1000, 990]); await l.answer(q.map((x) => ({ ...x, proof: "p" }))); assert.deepEqual(sent.map((x) => x.newValue), ["kept p", "late 1020 p"]);
-  const { k } = await keeper({}, [P]), all = await Promise.allSettled(Array.from({ length: 80 }, () => k.sign(P, { files: 1, owner: "A", nonce: 0, old: null }))); assert.equal(all.filter((x) => x.status === "fulfilled").length, 60); assert.match(all[70].reason.message, /Too many roots/);
+  const { k } = await keeper({}, [P]), all = await Promise.allSettled(Array.from({ length: 80 }, () => k.sign(P, { files: 1, owner: "A", nonce: 0, old: null }))); assert.equal(all.filter((x) => x.status === "fulfilled").length, 64); assert.match(all[70].reason.message, /Too many roots/);
 });
 test("an owner that looks every hour asks for four signatures a day, and lets no keeper go for it", async () => {
   let height = 1000, signed = 0; const { rootValue } = await import("../src/shelf.mjs"), files = [["keys/a", "0".repeat(64), 1]], top = rootOf(files), net = new Network({ ledger: { day: 1440, terms: async () => ({ height, owner: "O", nonce: 0, old: null }), accepts: () => true, keepers: async () => [], pay: async () => {}, received: async () => 0 }, recoveryKey: newKey(), state: held({ members: { K: { price: 1, address: "a", room: 1, paid: 0, bytes: 1, seen: 0, cost: 0, held: null } }, dropped: {} }), bytes: 1, now: () => height * 60_000 });
@@ -174,10 +174,23 @@ test("an owner chooses how long ahead to pay, still once a week, and with too li
   coin = 0; net.members.K.paid = net.members.K.cost = 0; purse = 200; await net.pay(); assert.equal(coin, 143); assert.deepEqual(await net.pay(), []); purse = 10; net.members.K.cost = 143; await assert.rejects(net.pay(), /short/);
 });
 test("a keeper chooses its days to answer, an owner how many it takes, and neither changes for those already there", async () => {
-  const says = async (answer, blocks, took) => { const by = 50000, l = timed({ "storage/HOST": JSON.stringify({ at: "http://x", price: 1, free: 1, answer }), [`ask/HOST/A/r/${by}`]: took ? `late ${by + took} x` : "asked 1 0 0" }, by + blocks, (h) => (h < by - 1440 ? h : h * 20) * MIN / 20); return (await l.keepers())[0]; };
-  assert.equal((await says(3, 5)).broken, 0, "two of three days went by too fast"); assert.equal((await says(1, 5)).broken, 1); assert.equal((await says(3, 1440 * 2)).broken, 1);
-  for (const bad of [0, 8, 1.5, "3"]) assert.equal(await says(bad, 5), undefined);
-  const list = [[1, 1], [3, 3], [7, 7], [2, 5]], net = buyer({ keepers: async () => list.map(([answer], i) => ({ id: `k${i}`, at: `http://k${i}`, price: 5, answer, free: 5e9, burned: 1, broken: 0, late: 0 })) }), reply = (u) => new Response(JSON.stringify({ address: u.hostname, price: 5, answer: list[u.hostname[1]][1], bytes: 1e9 }));
-  await answering(reply, () => net.fill()); assert.deepEqual(Object.keys(net.members).sort(), ["k0", "k1"], "not one slower than 3 days, nor one that says one thing and asks another"); net.slowest = 7; await answering(reply, () => net.fill()); assert.equal(net.members.k2.answer, 7);
+  const says = async (answer, blocks, took) => { const by = 50000, l = timed({ "storage/HOST": JSON.stringify({ at: "http://x", price: 1, free: 1, answer }), "root/HOST/A": `r 1 300000 ${answer} 10`, [`ask/HOST/A/r/${by}`]: took ? `late ${by + took} x` : "asked 1 0 0" }, by + blocks, (h) => (h < by - 1440 ? h : h * 20) * MIN / 20); return (await l.keepers())[0]; };
+  assert.equal((await says(4320, 5)).broken, 0, "two of three days went by too fast"); assert.equal((await says(1440, 5)).broken, 1); assert.equal((await says(4320, 1440 * 2)).broken, 1);
+  for (const bad of [0, -1, 1.5, "3", 1e13]) assert.equal(await says(bad, 5), undefined);
+  const list = [[1, 1], [4320, 4320], [1e6, 1e6], [2000, 5000]], net = buyer({ keepers: async () => list.map(([answer], i) => ({ id: `k${i}`, at: `http://k${i}`, price: 5, answer, free: 5e9, burned: 1, broken: 0, late: 0 })) }), reply = (u) => new Response(JSON.stringify({ address: u.hostname, price: 5, answer: list[u.hostname[1]][1], bytes: 1e9 }));
+  await answering(reply, () => net.fill()); assert.deepEqual(Object.keys(net.members).sort(), ["k0", "k1"], "not one slower than three days, nor one that says one thing and asks another"); net.slowest = 1e6; await answering(reply, () => net.fill()); assert.equal(net.members.k2.answer, 1e6);
   const { k } = seller(), l = (x) => loginAt(newKey(), x), a = l("a"), b = l("b"), open = async (x) => (await k.open({ user: x.user, hash: passwordHash(x.password), bytes: 1e6 })).answer; k.settings.value.offer.answer = 2; assert.equal(await open(a), 2); k.settings.value.offer.answer = 7; assert.equal(await open(a), 2); assert.equal(await open(b), 7);
+});
+test("any number of blocks to answer in works: a root outlasts it, and both sides sign it", async () => {
+  for (const answer of [1, 60, 1440, 50 * 1440]) {
+    const l = ledger({}, 1000), t = { height: 1000, owner: "A", nonce: 0, old: null }, w = { root: "r", files: 5, hold: 14, answer }; delete l.signRoot;
+    Object.assign(l, { fee: 1n, tx: { recordsBody: (x) => x }, sdk: { signTransactionBody: () => ({ publicKey: "", signature: "" }), addressFromMultikey: () => "HOST", verifyPreimage: () => true, transactionSigningPreimage: () => "", encodeTransactionBody: () => ({}) } });
+    const s = await l.signRoot({ ...t, ...w }), [, , until, time] = s.value.split(" ").map(Number); assert.equal(time, answer); assert.equal(until, 1000 + 14 * 1440 + answer); assert.ok(l.accepts("HOST", t, s, w)); assert.ok(!l.accepts("HOST", t, s, { ...w, answer: answer + 1 }));
+    // Silent for all of it, at a block a minute: broken. A late answer: late.
+    const by = 200000, says = async (v, h) => (await timed({ "storage/HOST": JSON.stringify({ at: "http://x", price: 1, free: 1, answer: 1440 }), "root/HOST/A": `r 1 900000 ${answer} 10`, [`ask/HOST/A/r/${by}`]: v }, h, (x) => x * MIN).keepers())[0]; assert.equal((await says("asked 1 0 0", by + 5)).broken, 1, `${answer}`); assert.equal((await says(`late ${by + 12} x`, by + 20)).late, 1, `${answer}`);
+  }
+});
+test("a keeper that failed cannot excuse itself by listing more time afterwards", async () => {
+  const by = 50000, says = async (more) => (await timed({ "storage/HOST": JSON.stringify({ at: "http://x", price: 1, free: 1, answer: 1e12 }), ...more }, by + 100, (h) => h * MIN).keepers())[0], root = { "root/HOST/A": "r 1 60000 1440 10" };
+  assert.equal((await says({ ...root, [`ask/HOST/A/r/${by}`]: "asked 1 0 0" })).broken, 1); assert.equal((await says({ ...root, [`ask/HOST/A/r/${by}`]: `late ${by + 20} x` })).late, 1); assert.equal((await says({ [`ask/HOST/A/r/${by}`]: "asked 1 0 0" })).broken, 1, "nor when its owner took the root away");
 });

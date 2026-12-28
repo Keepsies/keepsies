@@ -24,7 +24,7 @@ export function town(root) {
     const held = (value) => ({ value, change(f) { f(this.value); } }), dir = mkdtempSync(join(root, "keeper-")), money = await open({ key: name }), k = new Keeper({ dir, settings: held({ offer: { on: true, bytes, price } }), state: held({ accounts: {} }), money });
     await k.start(); const server = k.listener().listen(0, "127.0.0.1"); await once(server, "listening"); const timer = setInterval(() => k.tick().catch(() => {}), 200);
     let off; const stop = () => (off ??= (async () => { clearInterval(timer); server.closeAllConnections(); server.close(); await k.stop(); })()); ends.push(stop);
-    books.list.set(money.address, { at: `http://127.0.0.1:${server.address().port}`, price, free: bytes, answer: 1 }); give(`burned ${money.address}`, 100, KINDLING);
+    books.list.set(money.address, { at: `http://127.0.0.1:${server.address().port}`, price, free: bytes, answer: 1440 }); give(`burned ${money.address}`, 100, KINDLING);
     const it = { k, dir, id: money.address, stop }; keepers.push(it); return it;
   }
   return { books, open, keeper, keepers, give, has, KINDLING, stop: () => Promise.all(ends.map((f) => f())) };

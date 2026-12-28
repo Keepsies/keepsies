@@ -20,14 +20,14 @@ import { kindling, market, onChains } from "./private.mjs";
 const held = (value) => ({ value, change(f) { f(this.value); } });
 await onChains(26540, async ({ root, node, sdk, as, send, until, say, ends }) => {
   const keepers = []; for (let i = 0; i < 14; i++) {
-    const ledger = await as(randomBytes(32)), k = new Keeper({ dir: join(root, `keeper${i}`), money: ledger, settings: held({ offer: { on: true, bytes: 25e6, price: 100 + i } }), state: held({ accounts: {} }) });
+    const ledger = await as(randomBytes(32)), k = new Keeper({ dir: join(root, `keeper${i}`), money: ledger, settings: held({ offer: { on: true, bytes: 25e6, price: 100 + i, answer: 1 + i % 2 } }), state: held({ accounts: {} }) });
     await k.start(); const server = k.listener().listen(0, "127.0.0.1"); await once(server, "listening"); const timer = setInterval(() => { k.tick().catch(() => {}); if (!keepers[i]?.deaf) k.watch().catch((e) => { if (process.env.LOUD) say("watch", i, e.message); }); }, 2500); let off = false;
     const stop = async () => { if (off) return; off = true; clearInterval(timer); server.closeAllConnections(); server.close(); await k.stop(); }; ends.unshift(stop); keepers.push({ k, ledger, stop, at: `http://127.0.0.1:${server.address().port}`, dir: join(root, `keeper${i}`) });
   }
   const owner = newKey(), mine = await as(coinKey(owner));
   await send(market, [{ to: mine.address, amount: 5000n }, ...keepers.map((x) => ({ to: x.ledger.address, amount: 50n }))]); await send(kindling, keepers.map((x) => ({ to: x.ledger.address, amount: 300n })));
   await until("their coin", async () => (await mine.balance()) === 5000 && (await mine.balance(keepers[13].ledger.address, kindling)) === 300);
-  await Promise.all(keepers.map((x) => x.ledger.publish({ at: x.at, price: x.k.offer.price, free: x.k.free() }))); await until("the list", async () => (await mine.keepers()).length === 14); say("fourteen keepers offer 25 MB each on the public list");
+  await Promise.all(keepers.map((x) => x.ledger.publish({ at: x.at, price: x.k.offer.price, free: x.k.free(), answer: x.k.offer.answer }))); await until("the list", async () => (await mine.keepers()).length === 14); say("fourteen keepers offer 25 MB each on the public list");
   await Promise.all(keepers.slice(0, 13).map((x, i) => x.ledger.burn(i ? 100 : 200)));
   await until("the burns", async () => { const l = await mine.keepers(), of = (i) => l.find((e) => e.id === keepers[i].ledger.address).burned; return of(0) === 200 && of(12) === 100 && of(13) === 0; }); say("thirteen burned coin for their name, one did not");
   // Only a keeper writes its own entry.

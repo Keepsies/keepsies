@@ -5,18 +5,18 @@
 // ships with Hearth, to read and write chains. Short of a dispute, nothing here says who stores what.
 import { hkdfSync } from "node:crypto";
 import { join } from "node:path";
-import { ANSWER, readRoot, rootValue } from "./shelf.mjs";
+import { ANSWER, mayTake, readRoot, rootValue } from "./shelf.mjs";
 
 const PREFIX = "storage/", ASK = 10n, SLACK = 10; // what an answer is paid; blocks for a demand to get onto the chain
 const FIRM = 10n, MOST = 640n; // times the usual fee: what a dispute offers at first, and at most
-const GIVEN = 3 / 4; // of a day by the clock, before a keeper is held to have had its day of blocks
+const GIVEN = 3 / 4; // of the time a keeper has to answer, by the clock, before it is held to have had it: blocks do not come evenly. One rule for all: a keeper must not excuse itself
 export const ANSWERS = 40; // in one transaction: what they add for good stays under a block's 250 KB
 /** A keeper's entry, or null for one that is not in order. */
 export function parseEntry(id, text) {
   try {
-    const { at, price, free } = JSON.parse(text);
-    if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(free) || free < 0) return null;
-    return { id, at, price, free };
+    const { at, price, free, answer = ANSWER } = JSON.parse(text);
+    if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(free) || free < 0 || !mayTake(answer)) return null;
+    return { id, at, price, free, answer };
   } catch { return null; }
 }
 export class Ledger {
@@ -35,13 +35,13 @@ export class Ledger {
     return this.#times.get(height);
   }
   /**
-   * Whether the blocks from one height to another gave a keeper its day by the
+   * Whether the blocks from one height to another gave a keeper its `days` by the
    * clock too. After a time with no miner a day's blocks can go by in a minute.
    * An hour's blocks count for no more than an hour, so the silence before does
    * not count as time to answer in. Hours are the same for every demand: each is read once.
    */
-  async #gave(from, to) {
-    const hour = this.#hour, ms = hour * this.blockMs; let left = GIVEN * this.day * this.blockMs, at = Math.ceil(Math.max(1, from) / hour) * hour, was = left > 0 && at <= to ? await this.#time(at) : null;
+  async #gave(from, to, days = 1) {
+    const hour = this.#hour, ms = hour * this.blockMs; let left = GIVEN * days * this.day * this.blockMs, at = Math.ceil(Math.max(1, from) / hour) * hour, was = left > 0 && at <= to ? await this.#time(at) : null;
     while (left > 0 && (at += hour) <= to) { const now = await this.#time(at); left -= was === null || now === null ? ms : Math.max(0, Math.min(ms, now - was)); was = now; }
     return left <= 0;
   }
@@ -60,10 +60,10 @@ export class Ledger {
       // Demands past their time with no answer, and the days it was late.
       const late = new Set();
       for await (const [key, value] of entries.list(`ask/${e.id}/`)) {
-        const by = Number(key.split("/")[4]), [state, at] = value.split(" "), from = by - ANSWER * day, due = Math.floor(by / day);
-        if (state === "asked" && by < height && (e.broken || await this.#gave(from, height))) e.broken++;
+        const by = Number(key.split("/")[4]), [state, at] = value.split(" "), from = by - e.answer * day, due = Math.floor(by / day);
+        if (state === "asked" && by < height && (e.broken || await this.#gave(from, height, e.answer))) e.broken++;
         // Many demands in one bad day are one day, by when they were due: the keeper has no say in that.
-        if (state === "late" && at > height - 90 * day && !late.has(due) && await this.#gave(from, Math.min(at, height))) late.add(due);
+        if (state === "late" && at > height - 90 * day && !late.has(due) && await this.#gave(from, Math.min(at, height), e.answer)) late.add(due);
       }
       e.late = late.size;
     }
@@ -102,16 +102,16 @@ export class Ledger {
   #rootBody({ keeper, owner, nonce, old, value }) { return { ...this.tx.recordsBody({ signer: owner, nonce: BigInt(nonce), chainPath: this.market.split("/"), fee: this.fee * FIRM, actions: [{ key: `root/${keeper}/${owner}`, ...(old === null ? {} : { oldValue: old }), newValue: value }] }), signers: [owner, keeper] }; }
   /** Owner: what a keeper needs to know to sign. */
   async terms(keeper) { const entries = await this.#entries(); const { address: owner } = this.#side(keeper); return { owner, nonce: Number(await this.#nonce(owner)), old: await entries.get(`root/${keeper}/${owner}`) ?? null, height: entries.height }; }
-  /** Keeper: signs `files` files under `root`, for `hold` days from now. */
-  async signRoot({ owner, nonce, old, files, root, hold }) {
-    const value = rootValue(root, files, await this.height() + hold * this.day, ANSWER * this.day, ASK), body = this.#rootBody({ keeper: this.address, owner, nonce, old, value });
+  /** Keeper: signs `files` files under `root`, for `hold` days from now, with `answer` days to show one. */
+  async signRoot({ owner, nonce, old, files, root, hold, answer }) {
+    const value = rootValue(root, files, await this.height() + hold * this.day, answer * this.day, ASK), body = this.#rootBody({ keeper: this.address, owner, nonce, old, value });
     if (owner === this.address) throw new Error("Bad request.");
     return { value, ...this.sdk.signTransactionBody(body, this.key) };
   }
   /** Owner: whether what came back is what was meant, and good on the chain. */
-  accepts(keeper, terms, { value, publicKey, signature }, { root, files, hold }) {
+  accepts(keeper, terms, { value, publicKey, signature }, { root, files, hold, answer }) {
     const r = readRoot(value), body = this.#rootBody({ keeper, ...terms, value });
-    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === ANSWER * this.day && r.pay === Number(ASK) && r.until >= terms.height + (hold - 1) * this.day && r.until <= terms.height + (hold + 1) * this.day && this.sdk.addressFromMultikey(publicKey) === keeper
+    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === answer * this.day && r.pay === Number(ASK) && r.until >= terms.height + (hold - 1) * this.day && r.until <= terms.height + (hold + 1) * this.day && this.sdk.addressFromMultikey(publicKey) === keeper
       && this.sdk.verifyPreimage(this.sdk.transactionSigningPreimage(this.sdk.encodeTransactionBody(body).cid, body.chainPath, body.nonce), signature, Buffer.from(publicKey, "hex").subarray(2));
   }
   /**

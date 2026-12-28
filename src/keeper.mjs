@@ -13,7 +13,7 @@ import { Kept, freePort, listening } from "./process.mjs";
 import { writeFile } from "./files.mjs";
 import { proxy } from "./proxy.mjs";
 import { ANSWERS } from "./ledger.mjs";
-import { HOLD, LARGEST, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
+import { ANSWER, HOLD, LARGEST, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
 
 const DAY = 24 * 3600_000, WEEK = 7 * DAY, OWNERS = 20, ROOTS = 60; // addresses an account may have roots under; roots good at a time: each can be asked for
 const WAITING = 1000, PROOFS = 2; // accounts with no coin yet, the oldest going first; accounts shown proofs at a time: each file is read whole
@@ -23,7 +23,7 @@ const ID = /^p[0-9a-f]{32}$/;
 const folderBytes = (dir) => { let n = 0; if (existsSync(dir)) for (const e of readdirSync(dir, { withFileTypes: true, recursive: true })) if (e.isFile() && e.name !== ".htpasswd") try { n += statSync(join(e.parentPath, e.name)).size; } catch {} return n; };
 
 export class Keeper {
-  /** money: the Ledger, or as much of it as is used: addressFor and received, in whole coin; sent and collect; signRoot, asked and answer. settings.offer: { on, bytes, price }, the price a GB a week. */
+  /** money: the Ledger, or as much of it as is used: addressFor and received, in whole coin; sent and collect; signRoot, asked and answer. settings.offer: { on, bytes, price, answer }, the price a GB a week. */
   constructor({ dir, settings, state, money, program = "rest-server", as = {}, log = () => {}, now = Date.now }) { Object.assign(this, { dir, settings, state, money, program, as, log, now, servers: new Map(), coming: new Map(), proving: new Set() }); }
   get offer() { return this.settings.value.offer; }
   get accounts() { return this.state.value.accounts; }
@@ -53,12 +53,12 @@ export class Keeper {
       return this.view(user); }
     if (!this.offer.on || !Number.isSafeInteger(bytes) || bytes < 1e6 || bytes > this.free()) throw Object.assign(new Error("No room for that here."), { status: 507 });
     const address = await this.money.addressFor(user), waiting = Object.entries(this.accounts).filter(([, a]) => !a.received).sort(([, a], [, b]) => a.opened - b.opened);
-    this.state.change((s) => { if (waiting.length >= WAITING) delete s.accounts[waiting[0][0]]; s.accounts[user] = { hash, bytes, price: this.offer.price, address, received: 0, spent: 0, used: 0, at: this.now(), opened: this.now(), dry: this.now() }; });
+    this.state.change((s) => { if (waiting.length >= WAITING) delete s.accounts[waiting[0][0]]; s.accounts[user] = { hash, bytes, price: this.offer.price, answer: this.offer.answer ?? ANSWER, address, received: 0, spent: 0, used: 0, at: this.now(), opened: this.now(), dry: this.now() }; });
     return this.view(user);
   }
   view(id) {
     const a = this.accounts[id], credit = a.received - a.spent, weekly = (a.used / 1e9) * a.price;
-    return { address: a.address, price: a.price, bytes: a.bytes, used: a.used, credit, weekly, until: weekly ? Math.round(this.now() + (credit / weekly) * WEEK) : null };
+    return { address: a.address, price: a.price, answer: a.answer ?? ANSWER, bytes: a.bytes, used: a.used, credit, weekly, until: weekly ? Math.round(this.now() + (credit / weekly) * WEEK) : null };
   }
   /** Reads what came in and takes what the last while cost. One not paid is closed when its time is up. */
   async tick() {
@@ -91,7 +91,7 @@ export class Keeper {
     const { owner } = terms, mine = this.accounts[id].owners ?? {}; if (typeof owner !== "string" || Object.entries(this.accounts).some(([x, a]) => x !== id && a.owners?.[owner])) throw new Error("Bad request.");
     if (!mine[owner] && Object.keys(mine).length >= OWNERS) throw new Error("Too many addresses.");
     const height = await this.money.height(), good = (this.accounts[id].roots ?? []).filter((u) => u >= height); if (good.length >= ROOTS) throw new Error("Too many roots.");
-    const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: HOLD }), { until } = readRoot(signed.value);
+    const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: HOLD, answer: this.accounts[id].answer ?? ANSWER }), { until } = readRoot(signed.value);
     this.#edit(id, (a) => { (a.owners ??= {})[owner] = Math.max(a.owners[owner] ?? 0, until); a.roots = [...good, until]; }); return signed;
   }
   /** Answers what was asked of it on the chain. One it cannot answer stays there for all to see. */

@@ -4,14 +4,14 @@
 // count, never by a keeper's word.
 import { randomInt } from "node:crypto";
 import { loginAt, passwordHash, sealKey } from "./identity.mjs";
-import { HOLD, rootOf } from "./shelf.mjs";
+import { ANSWER, HOLD, mayTake, rootOf } from "./shelf.mjs";
 import { MOST, Spread, codeFor, pick } from "./spread.mjs";
 
 const ADDRESS = /^[a-z0-9]{1,200}$/;
 const DAY = 24 * 3600_000, WEEK = 7 * DAY;
 export const LATE = 2; // days in the last 90 a keeper may have been late on the chain and still be hired
 export const AHEAD = 10; // days a keeper is paid ahead, unless the owner says more. Fewer would be more than a payment a week, or run out in a day or two away
-export const AWAY = 3; // days a keeper may be away before it is replaced
+export const AWAY = 3; // days a keeper may be away before it is replaced; and may take to answer on the chain, unless the owner says otherwise
 /** What a byte takes, spread over so many keepers. */
 export const times = (keepers) => { const { m, n } = codeFor(Math.max(1, keepers)); return n / m; };
 
@@ -33,8 +33,8 @@ export function usualPrice(list) {
 
 export class Network {
   /** state: { members: { id: { at, price, address, since, paid, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why } }. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. */
-  constructor({ ledger, recoveryKey, state, maxPrice = null, ahead = AHEAD, bytes, wanted = MOST, reach = async (at) => at, not = [], log = () => {}, now = Date.now }) {
-    Object.assign(this, { ledger, recoveryKey, state, maxPrice, ahead, bytes, wanted, reach, not, log, now, urls: new Map() });
+  constructor({ ledger, recoveryKey, state, maxPrice = null, ahead = AHEAD, slowest = AWAY, bytes, wanted = MOST, reach = async (at) => at, not = [], log = () => {}, now = Date.now }) {
+    Object.assign(this, { ledger, recoveryKey, state, maxPrice, ahead, slowest, bytes, wanted, reach, not, log, now, urls: new Map() });
     this.spread = new Spread({ keepers: () => this.keepers(), seal: sealKey(recoveryKey), log });
   }
   get members() { return this.state.value.members; }
@@ -57,8 +57,8 @@ export class Network {
   async #add(e, room) {
     await this.#connect(e.id, e.at);
     try {
-      const a = await this.#account(e.id, room); if (!this.#payable(a.address)) throw new Error("gave no address of its own"); if (!(a.price <= e.price)) throw new Error("asks more than it lists");
-      this.state.change((s) => { s.members[e.id] = { at: e.at, price: e.price, address: a.address, room: a.room, since: this.now(), paid: 0, bytes: 0, seen: this.now(), cost: 0 }; });
+      const a = await this.#account(e.id, room); if (!this.#payable(a.address)) throw new Error("gave no address of its own"); if (!(a.price <= e.price)) throw new Error("asks more than it lists"); if (!mayTake(a.answer) || a.answer > e.answer) throw new Error("takes longer to answer than it lists");
+      this.state.change((s) => { s.members[e.id] = { at: e.at, price: e.price, answer: a.answer, address: a.address, room: a.room, since: this.now(), paid: 0, bytes: 0, seen: this.now(), cost: 0 }; });
     } catch (x) { this.urls.delete(e.id); throw x; }
   }
   /** An address a transaction can pay beside the others: one bad one would stop them all. */
@@ -72,7 +72,7 @@ export class Network {
    */
   async fill() {
     const all = await this.ledger.keepers(), most = this.maxPrice ?? 2 * usualPrice(all);
-    const list = draw(all.filter((e) => !this.not.includes(e.id) && !this.members[e.id] && !this.state.value.dropped[e.id] && !e.broken && e.late <= LATE && e.price <= most && e.free >= 1e6));
+    const list = draw(all.filter((e) => !this.not.includes(e.id) && !this.members[e.id] && !this.state.value.dropped[e.id] && !e.broken && e.late <= LATE && e.answer <= this.slowest && e.price <= most && e.free >= 1e6));
     const count = () => Object.keys(this.members).length, many = Math.min(this.wanted, count() + list.length), left = () => this.bytes * 1.1 * times(Math.max(many, count())) - this.room();
     for (const [i, e] of list.entries()) {
       if (count() >= this.wanted && left() <= 0) break;
@@ -131,7 +131,7 @@ export class Network {
     // One signed in the last quarter of a day will do: a keeper has a limit to how many are good at a time.
     if (held && held.terms.height > terms.height - this.ledger.day / 4) return { bytes, held };
     const { owner, nonce, old } = terms, signed = await this.spread.sign(k, { owner, nonce, old, files: files.length });
-    if (!this.ledger.accepts(k.id, terms, signed, { root, files: files.length, hold: HOLD })) throw new Error("signed something else");
+    if (!this.ledger.accepts(k.id, terms, signed, { root, files: files.length, hold: HOLD, answer: this.members[k.id].answer ?? ANSWER })) throw new Error("signed something else");
     return { bytes, held: { root, files: files.length, terms, signed } };
   }
   /** Looks at every keeper, replaces those that failed, pays the rest. */
@@ -158,7 +158,7 @@ export class Network {
         if (!r.ok) throw new Error("not here"); const a = await r.json(); if (!this.#payable(a.address)) throw new Error("gave no address of its own");
         // What it was paid is on the chain; what of it is left, only it can say, and that decides at most a week's pay.
         const paid = await this.ledger.received(a.address), room = Math.ceil(this.bytes * 2.75 / this.wanted);
-        this.state.change((s) => { s.members[e.id] = { at: e.at, price: Math.max(0, Math.min(Number(a.price) || 0, e.price, most)), address: a.address, room: Math.min(Number(a.bytes) || 0, room), since: this.now(), paid, bytes: 0, seen: this.now(), cost: paid - Math.min(paid, Math.max(0, Number(a.credit) || 0)) }; });
+        this.state.change((s) => { s.members[e.id] = { at: e.at, price: Math.max(0, Math.min(Number(a.price) || 0, e.price, most)), answer: mayTake(a.answer) ? a.answer : ANSWER, address: a.address, room: Math.min(Number(a.bytes) || 0, room), since: this.now(), paid, bytes: 0, seen: this.now(), cost: paid - Math.min(paid, Math.max(0, Number(a.credit) || 0)) }; });
       } catch { this.urls.delete(e.id); }
     }));
     return Object.keys(this.members).length;

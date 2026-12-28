@@ -9,6 +9,7 @@ import { Keeper } from "./keeper.mjs";
 import { Ledger } from "./ledger.mjs";
 import { Network, times, usualPrice } from "./network.mjs";
 import { BackupError } from "./backup.mjs";
+import { ANSWER } from "./shelf.mjs";
 import { MOST, codeFor } from "./spread.mjs";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -26,8 +27,8 @@ export class Storage {
   get on() { return this.settings.value.places.some((p) => p.kind === "network"); }
   get offer() { return this.settings.value.offer; }
   #network(state, ledger, key) {
-    const { maxPrice, ahead } = this.settings.value;
-    return new Network({ ledger, recoveryKey: key, state, maxPrice, ahead, bytes: 1e6, reach: (at) => this.door.way(at), not: [this.earner.address], log: this.log });
+    const { maxPrice, ahead, slowest } = this.settings.value;
+    return new Network({ ledger, recoveryKey: key, state, maxPrice, ahead, slowest, bytes: 1e6, reach: (at) => this.door.way(at), not: [this.earner.address], log: this.log });
   }
   /** Opens the wallets, once there is a key to open them with. */
   async open() {
@@ -63,7 +64,7 @@ export class Storage {
     await keeper.tick(); await keeper.watch();
     if (this.offer.on && await earner.balance() < 5 && await this.purse.balance() > 2 * START && now - (this.at.lent ?? 0) >= HOUR) { this.at.lent = now; await this.purse.pay([{ to: earner.address, amount: START }]); return; }
     const at = this.settings.value.address || this.door.ticket; if (this.offer.on && !at) throw new Error("This box is still connecting to the internet.");
-    const entry = this.offer.on ? { at, price: this.offer.price, free: Math.floor(keeper.free() / 1e9) * 1e9 } : null, what = JSON.stringify(entry && [entry.at, entry.price]);
+    const entry = this.offer.on ? { at, price: this.offer.price, free: Math.floor(keeper.free() / 1e9) * 1e9, answer: this.offer.answer ?? ANSWER } : null, what = JSON.stringify(entry && [entry.at, entry.price, entry.answer]);
     if (this.at.what !== what || now - this.at.listed >= HOUR) { await earner.publish(entry); this.at.what = what; this.at.listed = now; this.at.list = 0; keeper.listed = !!entry; }
     else await keeper.collect(await earner.balance() < FEES ? earner.address : this.purse.address);
   }
@@ -72,7 +73,7 @@ export class Storage {
   /** One at a time: two would hire twice. */
   #round(now = Date.now(), bytes) {
     const r = (this.rounding ?? Promise.resolve()).catch(() => {}).then(async () => {
-      const { network } = this, before = Object.keys(network.members).sort().join(); this.at.round = now; network.maxPrice = this.settings.value.maxPrice; network.ahead = this.settings.value.ahead; network.bytes = this.#size(bytes) * 1.1; await network.connect(this.list);
+      const { network } = this, before = Object.keys(network.members).sort().join(); this.at.round = now; network.maxPrice = this.settings.value.maxPrice; network.ahead = this.settings.value.ahead; network.slowest = this.settings.value.slowest; network.bytes = this.#size(bytes) * 1.1; await network.connect(this.list);
       await network.round(); this.door.only([...Object.values(network.members).map((m) => m.at)]);
       if (before && before !== Object.keys(network.members).sort().join()) this.mend = true;
     });
@@ -112,8 +113,8 @@ export class Storage {
   view() {
     const me = this.earner?.address, mine = this.list?.find((e) => e.id === me), k = this.keeper, burned = this.list?.reduce((n, e) => n + e.burned, 0), held = this.network ? Object.entries(this.network.members) : [];
     return {
-      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, address: this.purse?.address, ...this.cost(), maxPrice: this.settings.value.maxPrice, ahead: this.settings.value.ahead, ...this.network?.credit(),
-      listed: this.list?.length, hireable: this.list?.filter((e) => e.burned > 0 && !e.broken && e.id !== me).length,
+      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, address: this.purse?.address, ...this.cost(), maxPrice: this.settings.value.maxPrice, ahead: this.settings.value.ahead, slowest: this.settings.value.slowest, ...this.network?.credit(),
+      listed: this.list?.length, hireable: this.list?.filter((e) => e.burned > 0 && !e.broken && e.answer <= this.settings.value.slowest && e.id !== me).length,
       keepers: held.map(([id, m]) => ({ id, price: m.price, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
       keep: { ...this.offer, address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine,
         accounts: Object.values(k.accounts).filter((a) => a.received).length, used: Object.values(k.accounts).reduce((n, a) => n + a.used, 0), earned: k.earned() },

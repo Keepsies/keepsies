@@ -97,8 +97,8 @@ for the chance to earn, and every backup goes to the network. The app shows it s
 - **Late by blocks, judged by the clock too.** The chain counts in blocks: an answer can only
   come in one, so by the clock alone a stop in mining would make keepers late with no way to
   answer, for good. But after two days with no miner 1,440 blocks go by in a minute or so. So
-  an owner's box holds nothing against a keeper that had less than three quarters of a day
-  since it was asked, an hour's blocks counting for an hour at most, and asks nobody while
+  an owner's box holds nothing against a keeper that had less than three quarters of its
+  time since it was asked, an hour's blocks counting for an hour at most, and asks nobody while
   blocks run that fast. This is the program's to judge, and can change; the chain's rule cannot.
 - **Never use this path, or a box's real key, on a test network**: a root signed there is good here.
 
@@ -154,7 +154,9 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   its root, good for 14 days, and the owner keeps it: nothing goes to the chain. The
   owner then asks, in private and for free, for 100 blocks at random. One in ten missing
   escapes that once in 38,000 times. If the keeper fails, the owner puts the root on the
-  chain and asks for that block there. The keeper has a day. The chain's rule takes only
+  chain and asks for that block there. The keeper has as many days as it chose, 1 to 7: they are on the list, in what
+  both sign, and fixed for an owner when it comes, like the price. An owner says how many it
+  will take: 3 unless changed, as it lets one be away for as long. The chain's rule takes only
   the block and its path up to the root, and nobody can remove a demand that was not
   answered: every owner's box then passes that keeper by, and the coin it burned is worth
   nothing. A late answer is taken and marked late, for good. The chain lets an owner ask

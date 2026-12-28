@@ -6,6 +6,7 @@
 // was changed, swapped or made up is known for what it is.
 import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import http from "node:http";
+import https from "node:https";
 import { decode, encode } from "./code.mjs";
 import { fileLeaf, fileTree } from "./merkle.mjs";
 import { HEAD as PART, SEAL, answers, rootOf } from "./shelf.mjs";
@@ -19,17 +20,32 @@ const sha256 = (x) => createHash("sha256").update(x).digest("hex");
 export const pick = (files, n = 100) => Array.from({ length: n }, () => [randomInt(files), randomInt(2 ** 32)]);
 export class KeeperError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
+const AGAIN = 5 * 60_000; // ms before one that went silent is tried again
+/** One request, given up when nothing has moved for `timeout` ms: a large file on a slow line may take as long as it needs. */
+const send = (url, { method, body, headers, timeout }) => new Promise((resolve, reject) => {
+  const req = (url.startsWith("https:") ? https : http).request(url, { method, headers: { ...headers, ...(method === "POST" && { "content-length": Buffer.byteLength(body ?? "") }) }, agent: false, timeout }, async (res) => {
+    try { const all = []; for await (const b of res) all.push(b); resolve({ status: res.statusCode, bytes: Buffer.concat(all) }); } catch (e) { reject(e); }
+  });
+  req.on("timeout", () => req.destroy(new Error("silent"))).on("error", reject).end(body);
+});
+
 export class Spread {
   /** keepers: () => [{ id, url, user, password }]; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map() }); }
+  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map() }); }
   async #ask(k, path, { method = "GET", body, timeout = this.timeout, headers = {} } = {}) {
-    this.busy.set(k.id, (this.busy.get(k.id) ?? 0) + 1);
+    // A box that is gone does not say so: each request to it would wait in vain. One of them finds out if it is back.
+    if (Date.now() < this.silent.get(k.id)) throw new KeeperError("unreachable", "is silent"); if (this.silent.has(k.id)) this.silent.set(k.id, Date.now() + AGAIN);
+    this.busy.set(k.id, (this.busy.get(k.id) ?? 0) + 1); const began = Date.now();
     try {
       const auth = k.user ? { authorization: `Basic ${Buffer.from(`${k.user}:${k.password}`).toString("base64")}` } : {};
-      const r = await fetch(`${k.url.replace(/\/*$/, "")}/${path}`, { method, body, headers: { ...auth, ...headers }, signal: AbortSignal.timeout(timeout) }), bytes = Buffer.from(await r.arrayBuffer());
-      if (r.ok) return bytes;
+      const r = await send(`${k.url.replace(/\/*$/, "")}/${path}`, { method, body, headers: { ...auth, ...headers }, timeout }); this.silent.delete(k.id);
+      if (r.status >= 200 && r.status < 300) return r.bytes;
       throw new KeeperError({ 402: "unpaid", 404: "missing", 403: "refused", 401: "refused", 507: "full" }[r.status] ?? "unreachable", `answered ${r.status}`);
-    } catch (e) { throw e instanceof KeeperError ? e : new KeeperError("unreachable", "cannot be reached"); } finally { this.busy.set(k.id, this.busy.get(k.id) - 1); }
+    } catch (e) {
+      // The way to a box that is gone may close by itself, after half a minute. One that is only refused is known at once.
+      if (!(e instanceof KeeperError) && Date.now() - began > timeout / 10) this.silent.set(k.id, Date.now() + AGAIN);
+      throw e instanceof KeeperError ? e : new KeeperError("unreachable", "cannot be reached");
+    } finally { this.busy.set(k.id, this.busy.get(k.id) - 1); }
   }
   /** Every keeper, those that should hold this file first. The same on any box, whatever order they are listed in. */
   order(name) { return this.keepers().map((k) => [sha256(`${k.id} ${name}`), k]).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, k]) => k); }

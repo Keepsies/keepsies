@@ -79,7 +79,8 @@ whom, until when, for what price.
 
 Decided 2026-12-26: no backups between friends. Anyone may offer room to the network
 for the chance to earn, and every backup goes to the network. The app shows it since
-2026-12-27; it opens to all once its chain is started.
+2026-12-27; its chain has run since
+2026-12-28, and it opens once there are keepers on it.
 
 - **A chain of its own** (`rules/`, `chain/storage.json`), decided 2026-12-27. The rules
   below were first added to Hearth's market. A policy cannot be changed, so that meant

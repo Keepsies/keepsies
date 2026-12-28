@@ -1,4 +1,5 @@
 // What a hostile reviewer found, and must not work again.
+import http from "node:http";
 import test from "node:test"; import assert from "node:assert/strict"; import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os"; import { randomBytes, createHash } from "node:crypto";
 import { Keeper } from "../src/keeper.mjs"; import { Shelf, rootOf } from "../src/shelf.mjs"; import { Ledger } from "../src/ledger.mjs"; import { Network } from "../src/network.mjs"; import { Spread } from "../src/spread.mjs"; import { loginAt, passwordHash } from "../src/identity.mjs"; import { appendFileSync, chmodSync, truncateSync } from "node:fs"; import { once } from "node:events"; import { newKey } from "../src/backup.mjs";
 const held = (value) => ({ value, change(f) { f(this.value); } });
@@ -32,15 +33,15 @@ test("a new box does not take any price a keeper names", async () => {
   assert.ok((paid[0]?.amount ?? 0) <= 100, `pays ${paid[0]?.amount}`);
 });
 test("a keeper that keeps 40 bytes of each part and leaves them off its shelf is found out", async () => {
-  const stores = Object.fromEntries("abcde".split("").map((x) => [x, new Map()])), old = fetch;
-  globalThis.fetch = async (url, o = {}) => { const u = new URL(url), s = stores[u.hostname], p = u.pathname.slice(1); if (o.method === "POST") { s.set(p, Buffer.from(o.body)); return new Response(""); }
-    if (p === "shelf") return new Response("[]"); if (p.endsWith("/")) return new Response(JSON.stringify([...s.keys()].filter((x) => x.startsWith(p)).map((x) => ({ name: x.split("/")[1] })))); return s.has(p) ? new Response(s.get(p)) : new Response("", { status: 404 }); };
+  const stores = Object.fromEntries("abcde".split("").map((x) => [x, new Map()])), servers = {};
+  for (const [id, s] of Object.entries(stores)) { const server = servers[id] = http.createServer(async (req, res) => { const p = req.url.slice(1); if (req.method === "POST") { const all = []; for await (const b of req) all.push(b); s.set(p, Buffer.concat(all)); return res.end(); }
+    if (p === "shelf") return res.end("[]"); if (p.endsWith("/")) return res.end(JSON.stringify([...s.keys()].filter((x) => x.startsWith(p)).map((x) => ({ name: x.split("/")[1] })))); if (!s.has(p)) res.statusCode = 404; res.end(s.get(p)); }).listen(0, "127.0.0.1"); await once(server, "listening"); }
   try {
-    const sp = new Spread({ seal: Buffer.alloc(32, 7), keepers: () => Object.keys(stores).map((id) => ({ id, url: `http://${id}` })) }), body = randomBytes(50000), name = createHash("sha256").update(body).digest("hex"); await sp.put("data", name, body); await sp.put("config", null, body);
+    const sp = new Spread({ seal: Buffer.alloc(32, 7), keepers: () => Object.keys(stores).map((id) => ({ id, url: `http://127.0.0.1:${servers[id].address().port}` })) }), body = randomBytes(50000), name = createHash("sha256").update(body).digest("hex"); await sp.put("data", name, body); await sp.put("config", null, body);
     for (const x of "abcd") for (const [p, b] of stores[x]) stores[x].set(p, b.subarray(0, 40));
     const shelves = await Promise.all(sp.keepers().map((k) => sp.shelf(k))), r = await sp.repair(); let ok = true; try { sp.recent.clear(); await sp.get("data", name); } catch { ok = false; }
     assert.ok(ok || r.made || r.short || shelves.some((x) => x.failed), `lost, unseen: ${JSON.stringify(r)}`);
-  } finally { globalThis.fetch = old; }
+  } finally { for (const server of Object.values(servers)) server.close(); }
 });
 test("a file too large to read does not stop a keeper from answering for the rest", async () => {
   const asks = {}, { k, root } = await keeper(asks, [P]), r = await root(P); await k.sign(P, { files: 1, owner: "A", nonce: 0, old: null });

@@ -91,7 +91,8 @@ export class Backup {
     };
   }
   async restic(place, args, options = {}) {
-    const r = await run(this.program, args, { env: this.#env(place), ...options });
+    // On a slow line a file takes a while to reach every keeper; restic would begin it again after five minutes.
+    const r = await run(this.program, place.kind === "disk" ? args : [...args, "--stuck-request-timeout", "1h"], { env: this.#env(place), ...options });
     if (r.code === 0 || options.accept?.includes(r.code)) return r;
     const said = r.err.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 400);
     if (/HTTP response \(507\)/.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);

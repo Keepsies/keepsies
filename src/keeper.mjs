@@ -129,7 +129,7 @@ export class Keeper {
   }
   /** What the network reaches: POST /open; and for an account's owner its account, its shelf, proofs, a signature, and its files. */
   listener() {
-    return http.createServer(async (req, res) => {
+    const server = http.createServer(async (req, res) => {
       const say = (status, o = {}) => { res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(o)); };
       try {
         if (req.method === "POST" && req.url === "/open") {
@@ -160,6 +160,8 @@ export class Keeper {
         await server.up; proxy(req, res, server.port, req.url.slice(id.length + 1));
       } catch (e) { say(e.status ?? 400, { error: e.message }); }
     });
+    // A large file on a slow line may take as long as it needs, while it moves.
+    server.requestTimeout = 0; server.setTimeout(5 * 60_000); return server;
   }
   async stop() { await Promise.all([...this.servers.values()].map((s) => s.kept.stop())); }
 }

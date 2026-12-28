@@ -13,10 +13,10 @@ theirs. Keepsies is one box at home that:
 With three well-known apps it does most of what iCloud does:
 [In place of iCloud](everyday/README.md).
 
-**Status:** the storage network is **not open yet**. It has a
-chain of its own, `Nexus/keepsies`, running since 28 December 2026, but nobody offers room on it
-yet. Until they do, back up to a disk of your own. The rest works, and is tested only by its makers: do not let it
-be your only backup.
+**Status:** the storage network is **not open yet**. Its own
+chain, `Nexus/keepsies`, has run since 28 December 2026, but nobody offers room on it yet.
+Until they do, back up to a disk of your own. The rest works, and is tested only by its
+makers: do not let it be your only backup.
 
 ## Install
 
@@ -49,7 +49,7 @@ Experimental: it has not run on a real card yet.
 3. **Look at what it will send and what it costs a week**, leave out what you could get
    again, and press *Start*. From then on it is daily.
 
-The box hires keepers from a public list, pays each ten days ahead, or as long as you choose,, and asks each every
+The box hires keepers from a public list, pays each ten days ahead, or as long as you choose, and asks each every
 hour to show pieces it cannot foresee. One that fails is let go, asked for its proof on
 the chain for all to see, and replaced, and the lost pieces are made again. It takes at
 least 3 keepers to begin; with 25, 15 can vanish and nothing is lost.
@@ -92,7 +92,7 @@ after a day. **A box that has died cannot say so**: nobody tells you yet.
 
 **If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
 key, wait for the node to catch up, and press *Look for my backup*. Your pieces can be
-read for 30 days after your credit ends, or as long as you asked of your keepers. **Restore…** puts each app in a new folder under `restore`
+read for as long as your keepers promised after your credit ends: 30 days or more, unless you accepted less. **Restore…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.
 
@@ -140,6 +140,7 @@ To run your own build: `docker build -t mine .`, and put `mine` as the image in 
 Compose file.
 
 `npm test` needs Node 22, `restic` and `rest-server`. `node test/container.mjs
-<image>` needs Docker. `test/chain.mjs` and `test/boxes.mjs` run the network on private chains.
+<image>` needs Docker. `test/chain.mjs` and `test/boxes.mjs` run the network on private chains,
+and `test/apart.mjs` runs it between two machines.
 
 Why it is built this way: [DESIGN.md](DESIGN.md).

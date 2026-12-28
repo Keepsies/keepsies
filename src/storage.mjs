@@ -89,8 +89,9 @@ export class Storage {
     step("hiring keepers"); await paying(() => this.#round(Date.now(), bytes));
     const count = Object.keys(network.members).length; if (count < FEWEST) throw new BackupError("few", `The network has ${count ? `only ${count}` : "no"} keepers for you yet. It takes ${FEWEST} to begin.`);
     await paying(() => network.pay(Math.ceil(bytes * times(count) / count))); step("waiting for the payment to arrive");
-    if (short && await network.credited() < codeFor(count).enough) throw short;
-    for (const end = Date.now() + wait; await network.credited() < codeFor(count).enough;) { if (Date.now() >= end) throw new BackupError("unpaid", "The keepers have not seen your payment yet."); await new Promise((r) => setTimeout(r, every)); }
+    const enough = Math.max(codeFor(count).enough, (count >> 1) + 1); // with half of them silent, what is there cannot be told
+    if (short && await network.credited() < enough) throw short;
+    for (const end = Date.now() + wait; await network.credited() < enough;) { if (Date.now() >= end) throw new BackupError("unpaid", "The keepers have not seen your payment yet."); await new Promise((r) => setTimeout(r, every)); }
   }
   /** Asks every keeper whether it holds pieces of this owner's: how many do. */
   async find() { await this.open(); const n = await this.network.recover(); this.door.only(Object.values(this.network.members).map((m) => m.at)); return n; }

@@ -1,7 +1,8 @@
 # Keepsies
 
-Your backups live in pieces on other people's machines, and yours can earn by keeping
-theirs. Keepsies is one box at home that:
+A public network that keeps data in pieces on many independent machines, for homes that need
+a backup and apps that need storage. Backup is built. Storing and delivering files for an app
+is next, and is not built yet. Today Keepsies is one box at home that:
 
 - **backs up your apps to a storage network**, encrypted and cut into pieces: up to 25
   boxes hold one each, and any 10 of them bring everything back;

@@ -9,6 +9,10 @@ after it. Keepsies: what children say of a thing that is yours to keep. Steps 0 
 keeping theirs.** The same box runs a Lattice node, hosts apps through Hearth, and
 mines when power is cheap.
 
+Decided 2026-12-28: it is a public network for backup and delivery, with two kinds of client,
+homes and apps. The delivery half, public files served to an app's visitors by the boxes that
+hold them, is neither designed nor built yet.
+
 Backup leads because people need it already. Hosting and mining give a machine
 that is on anyway something to do, and are off until the owner turns them on.
 

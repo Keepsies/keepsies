@@ -5,9 +5,13 @@ after it. Keepsies: what children say of a thing that is yours to keep. Steps 0 
 
 ## The product
 
-**Your backups live in other people's homes, and theirs live in yours.** The
-same box runs a Lattice node, hosts apps through Hearth, and mines when power
-is cheap.
+**Your backups are kept by a network of other people's machines, and yours can earn by
+keeping theirs.** The same box runs a Lattice node, hosts apps through Hearth, and
+mines when power is cheap.
+
+Decided 2026-12-28: it is a public network for backup and delivery, with two kinds of client,
+homes and apps. The delivery half, public files served to an app's visitors by the boxes that
+hold them, is neither designed nor built yet.
 
 Backup leads because people need it already. Hosting and mining give a machine
 that is on anyway something to do, and are off until the owner turns them on.
@@ -36,28 +40,27 @@ backup format and no cryptography.
 - **Back up your apps.** Their folders are mounted read-only. A database is
   dumped before its files are copied; copying a live one can give a backup that
   does not restore.
-- **Keep other people's.** restic's own `rest-server`, one login and one space
-  limit per person, append-only: a stolen login cannot delete old backups.
-- **Two other homes at least.** One host can vanish. The dashboard shows a
-  backup as safe only with two copies elsewhere.
-- **Check, do not trust.** Each week the owner's box reads back part of every
-  copy (`restic check --read-data-subset`), so all of it is read over time. A
-  host that lost data is found, and the copy made again elsewhere.
+- **Keep other people's.** restic's own `rest-server`, one login a person,
+  append-only: a stolen login cannot delete old backups.
+- **Away from home.** The page shows a backup as safe only once the network has it.
+- **Check, do not trust.** Keepers are asked for blocks at random every hour, which costs
+  almost nothing to send. Each week restic checks its index, and of a disk at home it
+  reads an eighth back.
 - **Practise restoring.** Each month it restores a few files and compares them.
 - **The fire drill.** The owner starts it, with the key typed from paper. It uses no
-  cache and nothing else kept here but the place's login, which a lost box gets
-  again from its friend. One app at a time, so it needs room for the largest only.
+  cache and nothing else kept here: it finds the keepers on the list with that key, as a
+  new box would. One app at a time, so it needs room for the largest only.
   What it could not try or find is named, and then it has not simply passed.
 - **The recovery key is on paper.** Without it nobody can restore, us included.
   Setup does not finish until the owner has typed part of it back.
 
 - **Leave out what can be had again.** Folders within an app can be skipped, with
-  their sizes shown: a film library must not fill a friend's disk. The page always
+  their sizes shown: a film library must not be paid for every week. The page always
   names what is not backed up.
 - **Say so when it goes wrong.** One address, ntfy or a webhook; Home Assistant
-  turns that into email or anything else. A friend's box being off for a night is
-  not worth a message, so that waits a day. A dead box cannot speak, so whoever
-  keeps its backup is told after 3 days of silence.
+  turns that into email or anything else. One keeper being off
+  for a night is not worth a message. A dead box cannot speak, and its
+  keepers do not know whose it is, so nobody is told yet: to be solved.
 
 Any other app that speaks restic, such as Backrest, can use the same space.
 
@@ -76,43 +79,136 @@ this today:
 Lattice should hold what is small and must be agreed on: who keeps what for
 whom, until when, for what price.
 
-### Friends first, then strangers
+### The network
 
-1. **Friends.** Two people swap invitations: "I keep 200 GB of yours, you keep
-   200 GB of mine." No coin. Needs a way for the boxes to reach each other: at
-   first the VPN or tunnel people have.
-2. **Strangers, for Hearth coin.** Below. Not started until friends works.
+Decided 2026-12-26: no backups between friends. Anyone may offer room to the network
+for the chance to earn, and every backup goes to the network. The app shows it since
+2026-12-27; its chain has run since
+2026-12-28, and it opens once there are keepers on it.
 
-### Strangers, for Hearth coin
+- **A chain of its own** (`rules/`, `chain/storage.json`), decided 2026-12-27. The rules
+  below were first added to Hearth's market. A policy cannot be changed, so that meant
+  beginning Hearth's chain again, and others had begun to host and mine there: they
+  would have lost their coin, and two chains at one path compete by work. Apart, neither
+  waits for the other, and this one's policy is only what storage needs. All of storage
+  is on it, payments too, so an owner needs one kind of coin.
+- **Its settings**, for good: it has run since 28 December 2026 (first block
+  `bafyreieu3juvhw6cgmmkr6o4upzdc3hgtmoqadjnhefojdmkw56ekgu4d4`). A block a minute, as an owner waits for a few when
+  it hires. 1,000 coin a block without end and no premine, as for Kindling: this coin is
+  for spending, and a box that comes late must still be able to mine some. Difficulty
+  follows within an hour, so that not much is given away at the start: one and a half
+  days' coin or so, to whoever mines first. A block adds at most 250 KB that stays for
+  good, a quarter of what the other chains allow: filling it costs next to nothing, and
+  every home box has to hold it. That still takes 54 answers a block, 78,000 a day. The rules
+  set no size of their own, for an entry or a piece shown: these limits do, and both sign the tree.
+- **Terms are the two sides' own.** A keeper lists its price, its blocks to answer, the blocks
+  each promise lasts, and the days it keeps things after the pay ends. An owner says how far
+  ahead it pays, and the worst of each it will take. They are fixed for an owner when it comes.
+  The program's numbers are only what both start with. Left fixed: how lateness is judged, as a
+  keeper would excuse itself; 10 of 25, as a poor choice loses a backup; and what is paid for a
+  proof, as a keeper could make it too dear to ask. An owner hires none that can be asked for a
+  shorter time than it may be away: it could go silent and never be asked.
+- **Late by blocks, judged by the clock too.** The chain counts in blocks: an answer can only
+  come in one, so by the clock alone a stop in mining would make keepers late with no way to
+  answer, for good. But after two days with no miner 1,440 blocks go by in a minute or so. So
+  an owner's box holds nothing against a keeper that had less than three quarters of its
+  time since it was asked, an hour's blocks counting for an hour at most, and asks nobody while
+  blocks run that fast. This is the program's to judge, and can change; the chain's rule cannot.
+- **Never use this path, or a box's real key, on a test network**: a root signed there is good here.
 
-Not built. Coin, not swaps: a swap needs two strangers who want the same space from
-each other at the same time. With coin, a box earns from anyone and spends with
-anyone.
-
-- **The list of keepers is an ordinary Hearth app**: a small public chain, leased
-  from Hearth hosts, on which each address edits only its own entries (Hearth's
-  `own-keys` rules). An entry gives the space, the price for a week, and how to ask
-  for an invitation.
-- **The backup is the one friends use**: the same invitation, space limit,
-  append-only server and weekly check, straight from box to box. No chain holds it.
-- **Paid by the week, after the check.** It passes: the owner's box sends the next
-  week's coin, a plain transfer on `Nexus/hearth`. It fails: no more coin, and
-  another keeper gets a copy. A bad keeper costs about a week's coin, so there is
-  nothing to refund or judge.
-
-The market itself cannot list space: its offers describe hosting a chain, and its
-rules are fixed. It does allow plain transfers, so it needs no change.
-
-lattice-sponsor could help someone with no coin: it pays fees for a little mining
-work, and with payouts on, pays coin for more of it.
+- **Any 2 parts in 5 make it whole** (`src/code.mjs`, `src/spread.mjs`). restic talks to a
+  small server inside the box, which cuts each encrypted file into parts with
+  Reed-Solomon coding, one to a keeper: up to 25 parts, any 10 of which are enough; with
+  fewer keepers, the same share. It takes 2.5 times the room. Three whole copies take 3
+  times, and are lost with three keepers; this is lost only when 16 of 25 are.
+- **No list to lose.** A file's name decides which keepers hold it. Each part carries a
+  seal made with the recovery key, so a part that was changed, swapped or made up is
+  known, and nothing about it need be written down anywhere.
+- **Any amount.** More data is more keepers, each holding what it has room for. Nothing
+  stored has to move when one joins.
+- **The paper is all a new box needs** (`src/identity.mjs`). The coin and the login at
+  each keeper come from the recovery key. A new box asks every keeper on the list
+  whether it knows that login. Nothing public says who stores what, and two keepers
+  cannot tell that they serve the same owner by its logins. (Payments can show it: one
+  address pays them all.)
+- **The list** (`src/ledger.mjs`) is on that chain: `storage/<address>`, one entry a
+  keeper, that only it can write, with where it is, its price and its room.
+- **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so
+  what that address received is its credit, and storing uses it up. Nothing is taken
+  before the first coin. When the credit ends, what is there can be read for 30 days:
+  an owner whose box died must be able to come back. What that time costs is owed,
+  not forgiven. A payment holds its room for a week, stored in or not; an account that
+  paid nothing holds none, and no program is started for it.
+- **Coin burned is a keeper's name, on a chain of its own, Kindling** (`draw` in `src/network.mjs`).
+  A keeper burns that chain's coin at an address made from its own, a plain transfer
+  nobody can undo; the chain needs no rules. The storage chain's policy cannot be
+  changed, only the chain begun again, with all coin on it gone: names must outlive that,
+  and can serve more than one market. An owner draws its keepers by chance, weighted by coin burned;
+  none burned, never drawn. It is the share of all burned coin that counts, so splitting
+  into many names wins nothing. In a simulation with 400 false names, 30% of all burned
+  coin gets the 16 parts of 25 that can destroy a backup from 1 owner in 2,500; 20%, from
+  none of 40,000. Coin buys a chance, not a price: one asking over twice the usual price
+  is not hired. Burned, not locked: a lock needs someone to judge when it is returned or
+  taken, and what it costs a cheat is only the wait.
+- **Two wallets from one key** (`src/storage.mjs`). A keeper's address is on a public list; the one
+  that pays for the owner's own backup is another. They do meet: the first lends the
+  second its first fees, and gets what it earns. It fetches only what was used up, so an
+  owner's unused credit stays where a new box of theirs can count it.
+- **Any number to begin with, from 3.** With few keepers each takes a larger share, and an
+  account grows while its keeper has room. Three hold a whole copy each.
+- **Kindling's settings** (`chain/kindling.json`), for good once it runs. A block each 10
+  minutes: burns are few, and it is cheap to host. 1,000 coin a block with no end to it
+  (a halving after 1,000 years) and no premine: it is the share of all coin burned that
+  counts, so if less were made each year the first would stay first. This way the first
+  month's coin is 8% of all after a year and 1% after ten. Difficulty follows within an hour:
+  a new chain starts at the easiest, and blocks pour out until it has caught up. At 6 hours
+  that is 8 days of coin for whoever is first; at 1 hour, a little over one.
+- **A root both sign, and proof only when asked** (`rules/`, `src/merkle.mjs`, `src/shelf.mjs`).
+  What a keeper holds for an owner is a Merkle tree of 1 KB blocks. Every round both sign
+  its root, good for 14 days, and the owner keeps it: nothing goes to the chain. The
+  owner then asks, in private and for free, for 100 blocks at random. One in ten missing
+  escapes that once in 38,000 times. If the keeper fails, the owner puts the root on the
+  chain and asks for that block there. The keeper has as many blocks as it chose, any number: they are on the list, in what
+  both sign, and fixed for an owner when it comes, like the price. An owner says how many it
+  will take: three days of them unless changed, as it lets one be away for as long. A root is
+  good for as many blocks as the keeper chose, 14 days of them to begin with, and that many more, or a slow keeper could never be asked. The chain's rule takes only
+  the block and its path up to the root, and nobody can remove a demand that was not
+  answered: every owner's box then passes that keeper by, and the coin it burned is worth
+  nothing. A late answer is taken and marked late, for good. The chain lets an owner ask
+  as often as it pays to, so to be late once frees a keeper from nothing; this
+  program asks once, as it has hired another by then. Three such days in 90 and it is not hired. Both must sign, or an owner could post a root for data it never gave.
+  Only the owner may show a root unchanged, and only with its demand: a free
+  one in every block could hold off the answer. The policy knows of roots, blocks and
+  paths, nothing of how a file was cut or where its
+  other parts are. That is the owner's business, and can change without the chain.
+  A transaction is good only at its first signer's next nonce, so an owner has an address
+  for each keeper: one root used leaves the others good. It has coin only in a dispute.
+- **Look, then pay** (`src/network.mjs`). The owner's box reads back pieces the keeper
+  cannot foresee, and pays about once a week, so that it is as many
+  days ahead as the owner chose, by its own count and never the keeper's. Ten days, unless the owner says more: longer keeps a backup whose
+  owner lost everything, and is lost with a keeper that fails. The chain has no say in it. Each payment stays on the chain:
+  paid every hour, some 18,000 owners would fill it, and weekly some 360,000. One that lost or changed something is dropped at once, one that is away
+  after three days, or as many as the owner says; another is hired and the missing parts made again.
 
 What this does not solve:
 
-- **Trust.** One person can post many entries, so three keepers may be one machine.
-  Small first purchases, more copies than with friends, and a keeper's history help.
-- **Ransom.** A keeper can ask for more on the day of a restore. More copies help.
-- **The list costs coin to host**, from two hosts at least, and someone must pay it.
-- **More to follow**: the market and the list, beside Nexus.
+- **A young network is cheap to capture.** With little burned in all, a little more is
+  most of it. Until much is burned, keep another copy, on a disk at home.
+- **Proof of having is not proof of giving.** A keeper can answer the chain and refuse its
+  owner. The other parts are for that.
+- **Nobody asks for a dead box.** Once its last root ends, 14 days on, nothing can be asked.
+- **The days after the pay ends, 30 unless a keeper says otherwise, are a promise.** Nothing on a chain makes a keeper wait, or stops it
+  asking for more on the day of a restore. Needing only 10 of 25 helps.
+- **No coin, no backup.** A new owner must first keep for others, mine or buy.
+- **A keeper cannot leave well.** It can take no one new, but those it keeps stay until they
+  go. Going dark costs it its name. An owner's box should move off one that left the list.
+- **Nothing is deleted yet**, so a backup only grows, and so does its price. A deletion
+  should wait two weeks at the keeper, so that a thief with the box cannot wipe it.
+- **A new box asks the whole list.** Fine for hundreds of keepers, slow for many thousands.
+- **The box sends all 2.5 times itself**, so a first backup takes 2.5 times as long as its
+  size suggests. And to make one missing part again it must fetch a whole file's worth.
+- **Kindling costs coin to host**, and must be mined well: whoever mines most
+  of a young one gets most of its coin, and so most of the names.
 
 ## Hearth
 
@@ -163,18 +259,17 @@ by day.
 | Step | Holds | Done when |
 |---|---|---|
 | 0 | Node and dashboard in one container. | The container test passes in CI. |
-| 1 | Back up your apps, and keep a friend's. | A box is destroyed and its apps come back from a friend's. |
+| 1 | Back up your apps to the network, and earn by keeping others'. | A stranger's machine keeps a backup for a month, paid each week, and it restores on a new box from the paper alone. |
 | 2 | Timetable, switch, and mining. | It mines only inside the hours, and gives way to other apps. |
 | 3 | Hearth selling from the dashboard. | A buyer's chain runs on a home box. |
-| 4 | Backups kept by strangers, for Hearth coin. Not before friends works. | A stranger keeps a backup for a month, paid each week, and it restores. |
 
 ## Simple
 
-One file to paste, one line to change, one code to swap. Each of these was a step,
+One file to paste, one line to change. Each of these was a step,
 and is not any more:
 
 - **A VPN or forwarded port**, by iroh's dumbpipe: a small program that connects two
-  boxes by key. An invitation holds the friend's ticket and password.
+  boxes by key. A keeper's entry on the list holds its ticket.
 - **A time zone**, taken from the browser at setup.
 - **Where apps keep data**: the apps' folder and Docker's volumes, both.
 - **Guessing what is sent**: the first backup shows its size, and waits.
@@ -198,9 +293,7 @@ which is what the backup is for.
 
 ## Found out while building
 
-- `rest-server` limits space per process, so each friend has their own.
-- Old copies are deleted only on a day the keeper allows. A stolen login alone
-  cannot.
+- `rest-server` limits space per process, so each account has its own.
 - restic keeps trying a silent host for many minutes, so the box asks first
   whether it answers.
 - The node's miner stops only at the end of a batch, so batches are kept to seconds.

@@ -1,6 +1,9 @@
 // The box: its settings, its parts, and what each does by itself every minute.
+import { WANTS } from "./network.mjs";
+import { mayKeep, mayTake } from "./shelf.mjs";
 import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { statfs } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -8,8 +11,8 @@ import { Store } from "./files.mjs";
 import { SETTINGS, STATE } from "./defaults.mjs";
 import { Door } from "./door.mjs";
 import { Backup, OWN, cleanKey, newKey } from "./backup.mjs";
-import { Keep, decodeInvitation } from "./keep.mjs";
-import { Node } from "./node.mjs";
+import { Node, PUBLIC_READ } from "./node.mjs";
+import { KINDLING, MARKET, Storage } from "./storage.mjs";
 import { news, send } from "./alerts.mjs";
 import { checkWindows, mayWork } from "./power.mjs";
 import { runAs } from "./process.mjs";
@@ -20,7 +23,7 @@ const zone = (tz) => { try { return typeof tz === "string" && !!new Intl.DateTim
 export const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 
 export class Box {
-  constructor({ data, apps, volumes, disk, keepPort, log = console.log, programs = {}, withNode = true }) {
+  constructor({ data, apps, volumes, disk, keepPort, log = console.log, programs = {}, withNode = true, ledger }) {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, OWN), "");
     Object.assign(this, { data, disk, keepPort, log, withNode, busy: null, sessions: new Map(), code: String(randomInt(1e8)).padStart(8, "0") });
@@ -29,19 +32,20 @@ export class Box {
     const as = runAs(), root = join(data, "node");
     this.useZone();
     this.door = new Door({ settings: this.settings, as, log, program: programs.dumbpipe });
-    this.backup = new Backup({ url: (place) => this.door.url(place), settings: this.settings, state: this.state, log, restic: programs.restic, dirs: {
+    this.backup = new Backup({ url: (place) => place.url ?? this.storage.url, ready: async (place, bytes, step) => { if (place.kind === "network") await this.storage.ready(bytes, step); }, settings: this.settings, state: this.state, log, restic: programs.restic, dirs: {
       // Its settings and its keys, not the chains: the network has those.
       apps, volumes, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
       staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore"), drill: join(data, "drill") } });
-    this.keep = new Keep({ dir: join(data, "keep"), settings: this.settings, door: this.door, as, log, program: programs.restServer });
+    // Friends' boxes were places once. There is one network now.
+    if (this.settings.value.places.some((p) => p.kind === "friend")) this.settings.change((s) => { s.places = s.places.filter((p) => p.kind !== "friend"); });
+    this.storage = new Storage({ data, settings: this.settings, state: this.state, door: this.door, node: `http://127.0.0.1:${PUBLIC_READ}`, as, log, program: programs.restServer, ...ledger });
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
   }
   async start() {
     if (!this.settings.value.power.switchToken) this.settings.change((s) => { s.power.switchToken = randomBytes(24).toString("base64url"); });
-    await this.keep.start();
     if (this.keepPort) this.door.open(this.keepPort);
-    await this.door.sync(this.settings.value.places);
+    await this.storage.open();
     if (this.withNode) {
       await this.node.prepare(); this.node.node.start();
       if (this.settings.value.hosting.state !== "off") this.node.seller.start();
@@ -53,17 +57,18 @@ export class Box {
   /** The owner's time zone, for the backup hour and the cheap hours: TZ, or the browser's at setup. */
   useZone() { if (this.settings.value.tz) process.env.TZ = this.settings.value.tz; }
   async tick() {
-    await this.keep.tick();
     const { allowed } = mayWork(this.settings.value.power);
-    if (this.withNode) { this.chains = await this.node.chains(); await this.node.mine(allowed, this.chains); }
+    if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.earner?.address }); }
+    if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
+    if (!this.busy && this.storage.mend) return this.job("mend", null, () => this.storage.repair());
     const due = !this.busy && this.backup.due(Date.now(), allowed);
-    if (due) this.job(due.what, due.place, () => due.what === "backup" ? this.backup.backUp() : this.backup[due.what](due.place));
+    if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.backup.backUp(o) : this.backup[due.what](due.place));
   }
   /** Tells the owner what is new and wrong, or fixed. Kept as told only once it was sent; else tried again next minute. */
   async alert(now = Date.now()) {
     const { alerts, boxName } = this.settings.value, st = this.state.value; if (!alerts.url || this.alerting) return;
-    const { known, tell, fixed } = news(st.alerts, [...this.backup.issues(now), ...this.keep.issues(now)], now);
+    const { known, tell, fixed } = news(st.alerts, [...this.backup.issues(now), ...this.storage.issues()], now);
     this.alerting = true;
     try {
       if (tell.length) await send(alerts, `${boxName}: needs your attention`, tell.join("\n"));
@@ -79,7 +84,7 @@ export class Box {
     const busy = this.busy, stopper = this.stopper = new AbortController();
     work({ signal: stopper.signal, step: (text) => { busy.step = text; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
   }
-  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); await Promise.all([this.keep.stop(), this.door.stop(), this.node.stop()]); }
+  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); await Promise.all([this.storage.stop(), this.door.stop(), this.node.stop()]); }
 
   async #password(password) { const salt = randomBytes(16); return { salt: salt.toString("hex"), hash: (await hash(password, salt, 32)).toString("hex") }; }
   #session() { const id = randomBytes(32).toString("base64url"); this.sessions.set(id, Date.now() + 30 * 24 * 3600_000); return { session: id }; }
@@ -112,11 +117,11 @@ export class Box {
       const s = this.settings.value, st = this.state.value, power = mayWork(s.power);
       return {
         name: s.boxName, address: s.address, keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
-        safety: this.backup.safety(), backupHour: s.backupHour, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
+        safety: this.#safety(), backupHour: s.backupHour, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
         apps: this.backup.apps().map((name) => ({ name, on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })),
         alerts: { ...s.alerts, error: st.alertError },
-        places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, bytes: p.bytes, ...st.places[p.id] })),
-        people: this.keep.list(),
+        places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, ...st.places[p.id] })),
+        storage: this.storage.view(),
         power: { ...power, windows: s.power.windows, always: s.power.always, switchToken: s.power.switchToken, flip: s.power.flip },
         mining: { ...s.mining, running: this.node.miner.running, cores: cpus().length, gpuImage: this.node.programs.miner !== "lattice", lines: this.node.miner.lines.slice(-8) },
         hosting: { ...s.hosting, running: this.node.seller.running, canSell: process.arch === "x64" || process.platform === "darwin", lines: this.node.seller.lines.slice(-12) },
@@ -137,25 +142,33 @@ export class Box {
     },
     useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); },
     showKey: async ({ password }) => { await this.open.login({ password }); return { key: this.settings.value.recoveryKey }; },
-    addPlace: async ({ invitation, disk }) => {
-      const place = disk ? { kind: "disk", name: "Your own disk", path: join(this.disk, "backup") } : { kind: "friend", ...decodeInvitation(invitation) };
-      if (disk && !(this.disk && existsSync(this.disk))) throw new Error("No disk is connected. Add a line for /disk in the Compose file.");
-      this.settings.change((s) => {
-        // A new invitation from the same person takes the old one's place, and keeps its history.
-        const old = s.places.find((p) => disk ? p.kind === "disk" : p.user === place.user);
-        if (old) Object.assign(old, place); else s.places.push({ id: randomBytes(6).toString("hex"), ...place });
-      });
-      const { places, started, keyConfirmed } = this.settings.value; await this.door.sync(places);
-      // Two boxes behind routers take some seconds to find each other.
-      const saved = places.find((p) => disk ? p.kind === "disk" : p.user === place.user); let problem = "";
-      for (const end = Date.now() + (saved.door ? 40_000 : 0); ;) {
-        try { await this.backup.reach(saved); problem = ""; break; } catch (e) { problem = e.message; if (e.kind !== "unreachable" || Date.now() >= end) break; }
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-      if (!problem && started && keyConfirmed && !this.busy) this.job("backup", null, () => this.backup.backUp());
-      return { name: saved.name, problem };
+    /** Uses the network. On a new box with an old key, it looks for what is there. */
+    useNetwork: async ({ maxPrice, ...wants }) => {
+      if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");
+      if (maxPrice && !(maxPrice > 0)) throw new Error("Give the most to pay, or leave it empty.");
+      const { ahead = 1, away = 1, lateDays = 0, slowest = 1, kept = 0 } = wants;
+      if (!mayTake(slowest)) throw new Error("Give a whole number of blocks, at least 1."); if (![ahead, away].every((n) => mayKeep(n) && n >= 1) || !mayKeep(kept) || !mayKeep(lateDays)) throw new Error("Give whole numbers of days: at least 1 to pay ahead, and at least 1 that a keeper may be away.");
+      this.settings.change((s) => { s.maxPrice = maxPrice || null; for (const k of Object.keys(WANTS)) if (k !== "maxPrice" && wants[k] !== undefined) s[k] = wants[k]; if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); }); this.storage.wants();
+      await this.storage.open(); this.#soon();
     },
-    removePlace: async ({ id }) => { this.#place(id); this.settings.change((s) => { s.places = s.places.filter((p) => p.id !== id); }); this.state.change((s) => { delete s.places[id]; }); await this.door.sync(this.settings.value.places); },
+    find: () => { if (!this.storage.on) throw new Error("Use the network first."); this.job("find", null, () => this.storage.find()); },
+    useDisk: () => {
+      if (!(this.disk && existsSync(this.disk))) throw new Error("No disk is connected. Add a line for /disk in the Compose file.");
+      this.settings.change((s) => { if (!s.places.some((p) => p.kind === "disk")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "disk", name: "Your own disk", path: join(this.disk, "backup") }); });
+    },
+    /** Room for others' backups, in GB, and its price for a GB a week. */
+    offer: async ({ on, gigabytes, price, ...promises }) => {
+      const { answer, hold, grace } = { ...this.storage.keeper.promises(), ...promises };
+      if (on && !(mayTake(answer) && mayTake(hold))) throw new Error("Give a whole number of blocks, at least 1."); if (on && !mayKeep(grace)) throw new Error("Give a whole number of days.");
+      if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first: what you earn is behind it.");
+      if (on) {
+        if (!(gigabytes >= 1) || !Number.isSafeInteger(price) || price < 1) throw new Error("Give at least 1 GB, and a price that is a whole number.");
+        const disk = await statfs(this.data), free = disk.bavail * disk.bsize + this.storage.view().keep.used; if (gigabytes * 1e9 > free) throw new Error(`This disk has ${Math.floor(free / 1e9)} GB to give at most.`);
+      }
+      this.settings.change((s) => { s.offer = on ? { on: true, bytes: Math.round(gigabytes * 1e9), price, answer, hold, grace } : { ...s.offer, on: false }; }); await this.storage.open(); this.#soon();
+    },
+    burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },
+    removePlace: async ({ id }) => { this.#place(id); this.settings.change((s) => { s.places = s.places.filter((p) => p.id !== id); }); this.state.change((s) => { delete s.places[id]; }); },
     chooseApp: ({ name, on }) => { if (!this.backup.apps().includes(name)) throw new Error("No such app."); this.settings.change((s) => { s.skipApps = s.skipApps.filter((a) => a !== name); if (!on) s.skipApps.push(name); }); },
     folders: async ({ app, path }) => ({ folders: await this.backup.folders(app, path) }),
     chooseFolder: ({ app, path, on }) => this.backup.chooseFolder(app, path, !!on),
@@ -171,25 +184,22 @@ export class Box {
     backupHour: ({ hour }) => { if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error("Give an hour from 0 to 23."); this.settings.change((s) => { s.backupHour = hour; }); },
     weigh: () => this.backup.weigh(),
     /** The first one is the owner's to start, once they have seen what it will send. From then on it is daily. */
-    backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, () => this.backup.backUp()); },
+    backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, (o) => this.backup.backUp(o)); },
     check: ({ id }) => { const p = this.#place(id); this.job("check", p, () => this.backup.check(p)); },
     practise: ({ id }) => { const p = this.#place(id); this.job("practise", p, () => this.backup.practise(p)); },
     /** The key is typed from paper: a drill that used the one kept here would not show that the paper is right. */
     drill: ({ id, key }) => {
       const p = this.#place(id);
       if (cleanKey(key) !== this.settings.value.recoveryKey) throw new Error("That is not this box's recovery key. Compare your paper with the key shown under Recovery key.");
-      this.job("drill", p, (o) => this.backup.drill(p, o));
+      this.job("drill", p, async (o) => {
+        if (p.kind !== "network") return this.backup.drill(p, o);
+        o.step("finding the keepers with the key alone"); const { url, close } = await this.storage.fresh(cleanKey(key)); try { return await this.backup.drill({ ...p, url }, o); } finally { close(); }
+      });
     },
     stopDrill: () => { if (this.busy?.what === "drill") this.stopper.abort(); },
     tidy: ({ id }) => { const p = this.#place(id); this.job("tidy", p, () => this.backup.tidy(p)); },
     snapshots: async ({ id }) => ({ snapshots: await this.backup.snapshots(this.#place(id)) }),
     restore: ({ id, snapshot }) => { const p = this.#place(id); if (!/^[0-9a-f]{64}$/.test(snapshot)) throw new Error("No such backup."); this.job("restore", p, () => this.backup.restore(p, snapshot)); },
-    invite: async ({ name, gigabytes }) => { if (!this.settings.value.address && !this.door.ticket) throw new Error("This box is still connecting to the internet. Try again in a minute."); return { invitation: await this.keep.invite({ name, bytes: gigabytes * 1e9 }) }; },
-    invitation: ({ id }) => ({ invitation: this.keep.invitation(id) }),
-    renew: async ({ id }) => ({ invitation: await this.keep.renew(id) }),
-    allowTidy: ({ id }) => this.keep.allowTidy(id),
-    /** Deletes someone's backup: their name is typed to do it. */
-    removePerson: ({ id, name }) => { if (this.keep.person(id).name !== name) throw new Error("Type their name exactly to delete their backup."); return this.keep.remove(id); },
     timetable: async ({ windows, always }) => { const clean = checkWindows(windows); this.settings.change((s) => { s.power.windows = clean; s.power.always = !!always; }); this.#soon(); },
     mining: async ({ on, address, threads, gpu }) => {
       const to = String(address ?? "").trim() || (on ? await this.node.newAddress() : "");
@@ -201,6 +211,7 @@ export class Box {
   };
   /** For Home Assistant and the like: { on }, with the switch's token. Set again within the hour or the timetable rules. */
   flip(on) { if (typeof on !== "boolean") throw new Error('send {"on": true} or {"on": false}'); this.settings.change((s) => { s.power.flip = { on, at: Date.now() }; }); this.#soon(); return mayWork(this.settings.value.power); }
+  #safety() { const safety = this.backup.safety(), more = this.storage.issues().map((x) => x.text); return more.length && safety.level !== "none" ? { level: "trouble", reasons: [...safety.reasons, ...more] } : safety; }
   #soon() { this.tick().catch((e) => this.log(`tick: ${e.message}`)); }
   #place(id) { const p = this.settings.value.places.find((x) => x.id === id); if (!p) throw new Error("No such place."); return p; }
 }

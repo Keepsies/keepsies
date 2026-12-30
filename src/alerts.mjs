@@ -14,7 +14,7 @@ const encodeHeader = (t) => /^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${Buffer.f
 
 /**
  * What to say now. `known` is what was seen before: { key: { since, told, text } }.
- * A patient issue, such as a friend's box being off, is told once it has lasted
+ * A patient issue, such as keepers being away, is told once it has lasted
  * a day; any other at once; and each again every week.
  * Returns { known, tell: [text], fixed }: `known` as it is once that is sent.
  */

@@ -7,6 +7,6 @@ const story = (steps) => { let known = {}; return steps.map(([h, issues]) => { c
 test("damage is told at once, once, then weekly, then solved", () => {
   assert.deepEqual(story([[0, [bad]], [1, [bad]], [167, [bad]], [168, [bad]], [169, []], [170, []]]), ["damaged", "", "", "damaged", "fixed damaged", ""]);
 });
-test("a friend's box that is off for a night is not worth a message", () => {
+test("a keeper that is off for a night is not worth a message", () => {
   assert.deepEqual(story([[0, [off]], [10, [off]], [11, []], [20, [off]], [43, [off]], [44, [off]]]), ["", "", "", "", "", "off"]);
 });

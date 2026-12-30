@@ -5,7 +5,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NAME } from "./product.mjs";
 import { NODE_PORT } from "./node.mjs";
-import { proxy } from "./keep.mjs";
+import { proxy } from "./proxy.mjs";
 import { same } from "./box.mjs";
 
 const UI = join(dirname(fileURLToPath(import.meta.url)), "ui");

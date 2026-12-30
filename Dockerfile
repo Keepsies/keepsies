@@ -8,7 +8,7 @@ FROM restic/rest-server:0.15.0 AS rest-server
 FROM node:22-bookworm-slim AS hearth
 RUN npm install --global --omit=dev @hearthnet/hearth@4.0.2
 
-# Connects friends' boxes to each other from behind their routers.
+# Connects boxes to each other from behind their routers.
 FROM scratch AS dumbpipe-amd64
 ADD --checksum=sha256:579cca9f0a52fe5ffff4e5872afa70c5d7c35f9400e271d5fdfc2f2eb0799d46 https://github.com/n0-computer/dumbpipe/releases/download/v0.40.4/dumbpipe-v0.40.4-linux-x86_64.tar.gz /dumbpipe.tar.gz
 FROM scratch AS dumbpipe-arm64
@@ -35,7 +35,7 @@ COPY --from=node /usr/local/bin/lattice /usr/local/bin/lattice-node /usr/local/b
 COPY --from=parts / /
 RUN ln -sf ../lib/node_modules/@hearthnet/hearth/bin/hearth.mjs /usr/local/bin/hearth
 # Root reads the apps' files, whoever owns them. The node, the miner, Hearth and
-# the friends' storage run as this user instead.
+# the storage kept for others run as this user instead.
 ENV RUN_AS=1000:1000 MALLOC_ARENA_MAX=2 BOX_MINER=lattice-miner
 VOLUME /data
 EXPOSE 8088 8089 4001 4002 4002/udp

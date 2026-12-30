@@ -1,0 +1,18 @@
+{
+  "maxNumberOfTransactionsPerBlock": 1000,
+  "maxStateGrowth": 250000,
+  "maxBlockSize": 1000000,
+  "premine": 0,
+  "targetBlockTime": 60000,
+  "initialReward": 1000,
+  "halvingInterval": 525600000,
+  "halfLife": 60,
+  "wasmPolicies": [
+    {
+      "moduleCID": "bafyreiboofogslrzgmuqxxgr5t4mdyf4d76oy527cgxsngh262rasbes24",
+      "abiVersion": 1,
+      "scope": "transaction",
+      "entrypoint": "lattice_validate_transaction"
+    }
+  ]
+}

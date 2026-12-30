@@ -1,0 +1,199 @@
+// Spreads one restic repository over many keepers, and reads it back from
+// whichever still have it. restic speaks to it as to any REST server. Every
+// file is cut into parts, one to a keeper, and any 2 in 5 of them make it whole.
+// A file's name decides which keepers hold it, so no list of places is kept
+// anywhere; each part is sealed with a key from the recovery key, so a part that
+// was changed, swapped or made up is known for what it is.
+import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
+import http from "node:http";
+import https from "node:https";
+import { decode, encode } from "./code.mjs";
+import { fileLeaf, fileTree } from "./merkle.mjs";
+import { HEAD as PART, SEAL, answers, rootOf } from "./shelf.mjs";
+
+const V2 = "application/vnd.x.restic.rest.v2", TYPES = ["data", "index", "keys", "snapshots"], RECENT = 8, HEAD = SEAL + PART;
+export const MOST = 25; // parts of a file, when there are as many keepers
+/** How a file is cut for so many keepers: any m of n parts make it whole. It takes 2.5 times its room. */
+export const codeFor = (keepers) => { const n = Math.min(MOST, keepers), m = Math.max(1, Math.floor(n / 2.5)); return { m, n, enough: Math.min(n, m + Math.max(1, (n - m) >> 1)) }; };
+const sha256 = (x) => createHash("sha256").update(x).digest("hex");
+/** Blocks to ask for that nobody can foresee: [file, block] each. */
+export const pick = (files, n = 100) => Array.from({ length: n }, () => [randomInt(files), randomInt(2 ** 32)]);
+export class KeeperError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
+
+const AGAIN = 5 * 60_000; // ms before one that went silent is tried again
+/** One request, given up when nothing has moved for `timeout` ms: a large file on a slow line may take as long as it needs. */
+const send = (url, { method, body, headers, timeout }) => new Promise((resolve, reject) => {
+  const req = (url.startsWith("https:") ? https : http).request(url, { method, headers: { ...headers, ...(method === "POST" && { "content-length": Buffer.byteLength(body ?? "") }) }, agent: false, timeout }, async (res) => {
+    try { const all = []; for await (const b of res) all.push(b); resolve({ status: res.statusCode, bytes: Buffer.concat(all) }); } catch (e) { reject(e); }
+  });
+  req.on("timeout", () => req.destroy(new Error("silent"))).on("error", reject).end(body);
+});
+
+export class Spread {
+  /** keepers: () => [{ id, url, user, password }]; seal: a secret from the recovery key. */
+  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map() }); }
+  async #ask(k, path, { method = "GET", body, timeout = this.timeout, headers = {} } = {}) {
+    // A box that is gone does not say so: each request to it would wait in vain. One of them finds out if it is back.
+    if (Date.now() < this.silent.get(k.id)) throw new KeeperError("unreachable", "is silent"); if (this.silent.has(k.id)) this.silent.set(k.id, Date.now() + AGAIN);
+    this.busy.set(k.id, (this.busy.get(k.id) ?? 0) + 1); const began = Date.now();
+    try {
+      const auth = k.user ? { authorization: `Basic ${Buffer.from(`${k.user}:${k.password}`).toString("base64")}` } : {};
+      const r = await send(`${k.url.replace(/\/*$/, "")}/${path}`, { method, body, headers: { ...auth, ...headers }, timeout }); this.silent.delete(k.id);
+      if (r.status >= 200 && r.status < 300) return r.bytes;
+      throw new KeeperError({ 402: "unpaid", 404: "missing", 403: "refused", 401: "refused", 507: "full" }[r.status] ?? "unreachable", `answered ${r.status}`);
+    } catch (e) {
+      // The way to a box that is gone may close by itself, after half a minute. One that is only refused is known at once.
+      if (!(e instanceof KeeperError) && Date.now() - began > timeout / 10) this.silent.set(k.id, Date.now() + AGAIN);
+      throw e instanceof KeeperError ? e : new KeeperError("unreachable", "cannot be reached");
+    } finally { this.busy.set(k.id, this.busy.get(k.id) - 1); }
+  }
+  /** Every keeper, those that should hold this file first. The same on any box, whatever order they are listed in. */
+  order(name) { return this.keepers().map((k) => [sha256(`${k.id} ${name}`), k]).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, k]) => k); }
+
+  // A part as a keeper holds it: seal (32), its number, m, n, 0, the file's length (4), then the part.
+  // The seal is over its name, which part it is and the root of it all, so a keeper's list shows what each is.
+  #sealed(path, head, leaf) { return createHmac("sha256", this.seal).update(path).update("\0").update(head).update(leaf).digest(); }
+  #mac(path, rest) { const t = fileTree(rest); return this.#sealed(path, rest.subarray(0, PART), fileLeaf(t.root, t.size)); }
+  #wrap(path, i, { m, n }, length, part) { const rest = Buffer.concat([Buffer.from([i, m, n, 0, 0, 0, 0, 0]), part]); rest.writeUInt32BE(length, 4); return Buffer.concat([this.#mac(path, rest), rest]); }
+  #head(b, at = SEAL) { return { i: b[at], m: b[at + 1], n: b[at + 2], length: b.readUInt32BE(at + 4) }; }
+  #open(path, b) {
+    if (b.length < HEAD || !timingSafeEqual(b.subarray(0, 32), this.#mac(path, b.subarray(32)))) throw new KeeperError("bad", "gave back something else");
+    return { ...this.#head(b), part: b.subarray(HEAD) };
+  }
+  async #part(k, path) { return this.#open(path, await this.#ask(k, path)); }
+  /** Gives a keeper a part. An append-only server refuses a file it has: then what it has must be in order. */
+  async #give(k, path, wrapped) {
+    try { await this.#ask(k, path, { method: "POST", body: wrapped }); } catch (e) { if (e.kind !== "refused") throw e; const there = await this.#part(k, path).catch(() => null); if (there?.i !== wrapped[32] || there.n !== wrapped[34]) throw e; }
+  }
+  /** Gives these parts out, each to the next keeper in line when one fails. Returns how many were taken. */
+  async #deal(path, wrapped, line) {
+    const errors = []; let done = 0;
+    await Promise.all(wrapped.map(async (w) => { for (let k; (k = line.shift());) try { await this.#give(k, path, w); done++; return; } catch (e) { errors.push(e); this.log(`keeper ${k.id}: ${e.message}`); } }));
+    return { done, errors };
+  }
+  /** Stores a file with enough keepers to lose several of them, or throws. */
+  async put(type, name, body) {
+    const config = type === "config", path = config ? type : `${type}/${name}`;
+    if (!config && sha256(body) !== name) throw new KeeperError("bad", "The file does not match its name.");
+    const line = this.order(path), code = codeFor(line.length), { m, n, enough } = config ? { ...code, m: 1 } : code;
+    if (!n) throw new KeeperError("unreachable", "There are no keepers.");
+    const { done, errors } = await this.#deal(path, encode(body, m, n).map((p, i) => this.#wrap(path, i, { m, n }, body.length, p)), line);
+    if (done < enough) throw new KeeperError(errors.every((e) => e.kind === "full") ? "full" : "unreachable", "Too few keepers took it.");
+    this.sizes.set(path, body.length); return done;
+  }
+  /** A file made whole from the first good parts, asked of the least busy keepers. */
+  async get(type, name) {
+    const path = type === "config" ? type : `${type}/${name}`; if (this.recent.has(path)) return this.recent.get(path);
+    const found = this.#gather(path).then((x) => x.body);
+    // restic reads a file in stretches: the last few are kept whole.
+    this.recent.set(path, found); found.catch(() => this.recent.delete(path)); if (this.recent.size > RECENT) this.recent.delete(this.recent.keys().next().value);
+    return found;
+  }
+  /** { body, m, n, at: Map(part number => keeper) } of a file. */
+  async #gather(path) {
+    const line = this.order(path), likely = line.splice(0, codeFor(line.length).n), parts = new Map(), at = new Map(); let away = false, need = codeFor(likely.length + line.length).m, code = null;
+    if (path === "config") need = 1;
+    const next = () => { const from = likely.length ? likely : line, load = (k) => this.busy.get(k.id) ?? 0; if (!from.length) return null; const k = from.reduce((a, b) => (load(b) < load(a) ? b : a)); from.splice(from.indexOf(k), 1); return k; };
+    while (parts.size < need) {
+      const asked = []; for (let k; asked.length < need - parts.size && (k = next());) asked.push(k); if (!asked.length) break;
+      await Promise.all(asked.map(async (k) => {
+        try { const p = await this.#part(k, path); code ??= p; if (p.m !== code.m || p.n !== code.n || p.length !== code.length) return; need = p.m; if (!parts.has(p.i)) { parts.set(p.i, p.part); at.set(p.i, k); } }
+        catch (e) { if (e.kind !== "missing") { away = true; this.log(`keeper ${k.id}: ${path.slice(0, 13)} ${e.message}`); } }
+      }));
+    }
+    if (!code || parts.size < code.m) throw new KeeperError(away || parts.size || !this.keepers().length ? "unreachable" : "missing", "Too few keepers have it.");
+    const body = decode(parts, code.m, code.length); if (path !== "config" && sha256(body) !== path.split("/")[1]) throw new KeeperError("bad", "It does not match its name.");
+    this.sizes.set(path, code.length); return { body, m: code.m, n: code.n, at };
+  }
+  /** What each keeper says it has: { has: Map(name => [keepers]), away: [keepers] }. */
+  async holdings(type) {
+    const keepers = this.keepers(), has = new Map(), away = [];
+    for (const [i, r] of (await Promise.allSettled(keepers.map((k) => this.#ask(k, `${type}/`, { headers: { accept: V2 } })))).entries()) {
+      if (r.status === "rejected") { if (r.reason.kind !== "missing") away.push(keepers[i]); continue; }
+      let list; try { list = JSON.parse(r.value) ?? []; } catch { away.push(keepers[i]); continue; }
+      for (const { name } of list) if (/^[0-9a-f]{64}$/.test(name)) { if (!has.has(name)) has.set(name, []); has.get(name).push(keepers[i]); }
+    }
+    return { has, away };
+  }
+  /** The start of a part: enough to know its number and its file's length. Not proof of the rest. */
+  async #peek(k, path) { const b = await this.#ask(k, path, { headers: { range: `bytes=0-${HEAD - 1}` } }); if (b.length < HEAD) throw new KeeperError("bad", "gave back something else"); return this.#head(b); }
+  async list(type) {
+    const { has, away } = await this.holdings(type), all = this.keepers().length;
+    // With half of them away, a file could be missing from the list unseen.
+    if (!all || away.length * 2 >= all) throw new KeeperError("unreachable", "Too many keepers are away to know what is there.");
+    const names = [...has.keys()], left = names.filter((n) => !this.sizes.has(`${type}/${n}`));
+    await Promise.all(Array.from({ length: 16 }, async () => { for (let name; (name = left.pop());) for (const k of has.get(name)) try { this.sizes.set(`${type}/${name}`, (await this.#peek(k, `${type}/${name}`)).length); break; } catch {} }));
+    return names.map((name) => ({ name, size: this.sizes.get(`${type}/${name}`) ?? 0 }));
+  }
+  /** What a keeper lists as held, each file under this owner's seal: { files, root, bytes, parts: Map(path => { i, m, n, length }) }. Throws "bad" for one that is not. */
+  async shelf(k) {
+    const list = JSON.parse(await this.#ask(k, "shelf")), parts = new Map(); let bytes = 0;
+    for (const [path, root, blocks, seal, head] of list) {
+      const h = Buffer.from(head, "hex");
+      if (parts.has(path) || h.length !== PART || !timingSafeEqual(Buffer.from(seal, "hex"), this.#sealed(path, h, fileLeaf(Buffer.from(root, "hex"), blocks)))) throw new KeeperError("bad", "lists what it was not given");
+      parts.set(path, this.#head(h, 0)); bytes += SEAL + blocks * 1024;
+    }
+    return { files: list, root: list.length ? rootOf(list) : null, bytes, parts };
+  }
+  /**
+   * Asks a keeper for blocks it cannot foresee, under a root it signed: the same
+   * proof the chain would take. The first [file, block] it could not show, or null.
+   */
+  async check(k, { root, files }, asked = pick(files)) {
+    let got; try { got = JSON.parse(await this.#ask(k, "prove", { method: "POST", body: JSON.stringify({ files, asked }) })); } catch (e) { if (e.kind === "unreachable") throw e; return asked[0]; }
+    return asked.find(([f, b], i) => typeof got?.[i] !== "string" || !answers(root, files, f, b, got[i])) ?? null;
+  }
+  /** Asks a keeper to sign a root. */
+  async sign(k, what) { return JSON.parse(await this.#ask(k, "sign", { method: "POST", body: JSON.stringify(what) })); }
+  /**
+   * Makes missing parts again and gives them to keepers that have none of that
+   * file. { made, short }. A part counts as there when it is on its keeper's shelf,
+   * under the seal: what is on the shelf is what a keeper can be held to.
+   */
+  async repair() {
+    let made = 0, short = 0; const files = new Map();
+    await Promise.all(this.keepers().map(async (k) => { try { for (const [path, h] of (await this.shelf(k)).parts) { if (!files.has(path)) files.set(path, []); files.get(path).push([k, h]); } } catch (e) { this.log(`keeper ${k.id}: ${e.message}`); } }));
+    // One that no shelf has, though some keeper names it, is a file about to be lost.
+    for (const type of TYPES) for (const name of (await this.holdings(type)).has.keys()) if (!files.has(`${type}/${name}`)) files.set(`${type}/${name}`, []);
+    for (const [path, holders] of files) try {
+      const line = this.order(path), there = new Map(); for (const [k, h] of holders) if (!there.has(h.i)) there.set(h.i, k);
+      const full = Math.min(holders[0]?.[1].n ?? codeFor(line.length).n, line.length); if (there.size >= full) continue;
+      const { body, m, n } = await this.#gather(path), holding = new Set(holders.map(([k]) => k.id));
+      const missing = encode(body, m, n).map((p, i) => [i, p]).filter(([i]) => !there.has(i)).slice(0, full - there.size).map(([i, p]) => this.#wrap(path, i, { m, n }, body.length, p));
+      const { done } = await this.#deal(path, missing, line.filter((k) => !holding.has(k.id))); made += done; if (done < missing.length) short++;
+    } catch (e) { short++; this.log(`repair of ${path.slice(0, 13)}: ${e.message}`); }
+    return { made, short };
+  }
+  /** Makes room for the repository at every keeper. One that has it says so, which is well. */
+  async create() { const r = await Promise.allSettled(this.keepers().map((k) => this.#ask(k, "?create=true", { method: "POST" }))); if (!r.some((x) => x.status === "fulfilled")) throw new KeeperError("unreachable", "No keeper can be reached."); }
+
+  /** What restic speaks to. On loopback only: it holds every keeper's login. */
+  listener() {
+    const STATUS = { missing: 404, full: 507, refused: 403, bad: 400 };
+    return http.createServer(async (req, res) => {
+      try {
+        const url = new URL(req.url, "http://x"), [, type, name] = /^\/(\w*)\/?([0-9a-f]{64})?$/.exec(url.pathname) ?? [], chunks = [];
+        for await (const c of req) chunks.push(c);
+        const body = Buffer.concat(chunks), send = (x, status = 200, headers = {}) => { res.writeHead(status, { "content-length": x.length, ...headers }); res.end(req.method === "HEAD" ? undefined : x); };
+        if (type === "" && req.method === "POST") { await this.create(); return send(Buffer.alloc(0)); }
+        if (type === "locks") {
+          // One box, one restic at a time: its locks stay here, not with keepers that delete nothing.
+          if (!name) return send(Buffer.from(JSON.stringify([...this.locks].map(([n, b]) => ({ name: n, size: b.length })))), 200, { "content-type": V2 });
+          if (req.method === "POST") this.locks.set(name, body); else if (req.method === "DELETE") this.locks.delete(name); else if (!this.locks.has(name)) return send(Buffer.alloc(0), 404); else return send(this.locks.get(name));
+          return send(Buffer.alloc(0));
+        }
+        if (type !== "config" && !TYPES.includes(type)) return send(Buffer.alloc(0), 404);
+        if (type !== "config" && !name) return send(Buffer.from(JSON.stringify(await this.list(type))), 200, { "content-type": V2 });
+        if (req.method === "POST") { await this.put(type, name ?? "config", body); return send(Buffer.alloc(0)); }
+        if (req.method === "DELETE") return send(Buffer.alloc(0), 403);
+        // "Is it there?" is asked of the keepers anew: what is remembered here would hide that they are gone.
+        if (req.method === "HEAD" && type === "config") { await this.list("keys"); this.recent.delete("config"); }
+        const file = await this.get(type, name), range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+        if (!range) return send(file);
+        const from = Number(range[1]), to = Math.min(range[2] ? Number(range[2]) : Infinity, file.length - 1);
+        if (from > to) return send(Buffer.alloc(0), 416);
+        send(file.subarray(from, to + 1), 206, { "content-range": `bytes ${from}-${to}/${file.length}` });
+      } catch (e) { if (!res.headersSent) res.writeHead(STATUS[e.kind] ?? 503); res.end(); }
+    });
+  }
+}

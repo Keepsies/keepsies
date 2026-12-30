@@ -15,8 +15,8 @@ own backup over the air, Find My, Messages in iCloud, and Health sync. Back the
 phone up to a Mac or PC with a cable or over Wi-Fi, and put that backup's folder
 in your apps' folder to have it copied off site. The free 5 GB of iCloud is enough for Find My.
 
-**Do not delete anything from iCloud** until it is here, backed up to two homes,
-and you have restored something from each.
+**Do not delete anything from iCloud** until it is here, backed up to the
+network and to a disk of your own, and you have restored something from each.
 
 ## Set up
 

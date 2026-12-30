@@ -19,6 +19,7 @@ import { Network } from "../src/network.mjs";
 import { Patron } from "../src/patron.mjs";
 import { run } from "../src/process.mjs";
 import { release } from "../src/release.mjs";
+import { TILL, collect } from "../src/till.mjs";
 import { kindling, market, onChains } from "./private.mjs";
 
 /** A day is 40 blocks here. */
@@ -82,5 +83,9 @@ await onChains(26540, async ({ root, node, sdk, as, send, until, say, ends }) =>
   // The rules set no size: the chain's limit on what a block may add for good does. No box reads such an entry.
   { const key = `storage/${mine.address}`, put = async (oldValue, newValue) => { const { nonce } = await mine.reader.account(market, mine.address); return mine.tx.submit(sdk, node, mine.tx.recordsBody({ signer: mine.address, nonce, chainPath: market.split("/"), actions: [{ key, ...(oldValue && { oldValue }), ...(newValue && { newValue }) }], fee: 1n }), mine.key); }, big = JSON.stringify({ at: `http://${"x".repeat(200_000)}`, rate: 1, free: 1 });
     await assert.rejects(put(null, "x".repeat(260_000)), /tooLarge/); await until("room for it", async () => { await put(null, big); return true; }); const there = async () => (await mine.reader.account(market, mine.address)).nonce, was = await there(); await until("a large entry", async () => await there() > was || await put(null, big).then(() => false, (e) => /invalidState/.test(e.message))); assert.equal((await mine.keepers()).length, 14); await until("it to go", async () => { await put(big, null); return true; }); say("260 KB in one entry is refused by the chain's own limit; 200 KB is taken, and passed by"); }
+  // One transaction fetches what many owners paid: as many as a node takes, then the rest.
+  { const ledger = await as(randomBytes(32)), bank = (await as(randomBytes(32))).address, ids = Array.from({ length: 70 }, (_, i) => `owner${i}`), accounts = {}; for (const id of ids) accounts[id] = { address: await ledger.addressFor(id), store: 1, serve: 0, billed: 0, at: 0, since: 0, received: 10 };
+    const k = { height: 8, offer: { collect: 10, every: 0 }, accounts, state: held({ accounts }), money: ledger, log: () => {} }, taken = () => Object.values(accounts).filter((a) => a.taken === 8).length; await send(market, ids.map((id) => ({ to: accounts[id].address, amount: 10n }))); await until("70 payments", async () => await ledger.balance(accounts.owner69.address) === 10);
+    await until("all to be fetched", async () => { await collect(k, bank); return taken() === 70; }); assert.equal(await ledger.sent(TILL), 2); assert.equal(await ledger.balance(bank), 70 * 8 - 2); assert.equal(await ledger.balance(accounts.owner0.address), 2); say("what 70 owners paid was fetched in two transactions"); }
   const income = await Promise.all(keepers.map(async ({ k }) => { let n = 0; for (const a of Object.values(k.accounts)) n += await mine.balance(a.address); return n; })); say("coin each keeper holds:", income.join(", "), "; the owner has", await again.ledger.balance());
 });

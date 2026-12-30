@@ -164,8 +164,8 @@ test("what a node still holds from before does not stop an answer, and sent agai
 test("a keeper is paid and fetches its coin about once a week, and is never out of credit between", async () => {
   let height = 0, coin = 0, times = 0; const net = buyer({ received: async () => coin, pay: async (x) => { times++; coin += x[0].amount; }, recent: async () => height, terms: async () => ({ height }) }); net.members.K = member({ rate: 10, room: 5e9 }); net.urls.set("K", "http://k"); net.spread = { shelf: async () => ({ files: [], bytes: 5e9 }) };
   for (let h = 0; h < 10 * 7 * 24; h++) { await net.round(); assert.ok(net.credit("K") > 0); height += 60; } assert.ok(times >= 9 && times <= 11, `${times} payments in ten weeks`); assert.ok(Math.abs(coin - 5040) <= 800, `${coin}`);
-  let n = 0; const a = { store: 1 / 3, serve: 0, billed: 0, at: 0, since: 0, received: 1e6 }, k = { height: 0, offer: { collect: 10, every: 7 * DAY }, accounts: { a }, edit: (_, f) => f(a), log() {}, money: { sent: async () => n, collect: async () => { n++; } } };
-  for (let h = 0; h < 10 * 7 * 24; h++) { k.height += 60; await collect(k, "me"); if (a.taking) { a.taken = (a.taken ?? 0) + a.taking.amount; delete a.taking; } } assert.ok(n >= 9 && n <= 10, `${n} fetched`);
+  let n = 0; const a = { store: 1 / 3, serve: 0, billed: 0, at: 0, since: 0, received: 1e6 }, accounts = { a }, k = { height: 0, offer: { collect: 10, every: 7 * DAY }, accounts, state: { value: { accounts }, change(f) { f(this.value); } }, log() {}, money: { sent: async () => n, collect: async () => { n++; } } };
+  for (let h = 0; h < 10 * 7 * 24; h++) { k.height += 60; await collect(k, "me"); } assert.ok(n >= 9 && n <= 10, `${n} fetched`);
 });
 test("an owner chooses how long ahead to pay, still once a week, and with too little coin nobody goes unpaid", async () => {
   let height = 0, coin = 0, purse = 1e6, times = 0; const chain = { received: async () => coin, pay: async (x) => { if (x[0].amount > purse) throw Object.assign(new Error("short"), { kind: "coin" }); times++; coin += x[0].amount; purse -= x[0].amount; }, recent: async () => height, terms: async () => ({ height }) };

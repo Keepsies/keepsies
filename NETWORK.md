@@ -103,10 +103,11 @@ a keeper that must be there before the height, and one more rule in the chain, f
   whole bill. `ahead` and `payEvery` are its own to lower, and one transaction pays all its keepers.
 - **A keeper** loses at most the limit it chose, and that is none to begin with.
 
-What costs transactions is keepers collecting, one for each customer each week. That coin is theirs already, at addresses
-of their own, so nothing is at risk while it waits. **Next, not built: one transaction that collects from many customers.** It is signed first by an address
-used for nothing else, so that its nonce says whether it was taken. The chain takes it today: 25 customers in one was accepted on a private
-chain, and the same one again refused; 100 was too large.
+What costs transactions is keepers collecting. So a keeper collects from up to 63 customers in one (a node takes 64
+signatures). Once one has waited `every` blocks, all go along, so customers who came on different days are soon due together, and small
+sums are worth a fee together. An address used for nothing else signs first, so its nonce says whether a round was taken: it is never
+counted twice. If a customer's coin is gone, as when the chain took a payment back, the round goes on without it. What waits is the keeper's already, at
+addresses of its own, so nothing is at risk meanwhile. Tried on a private chain: 70 customers in two transactions.
 
 A lock is worth another look if keepers are to be paid by many strangers for moments, not for weeks.
 

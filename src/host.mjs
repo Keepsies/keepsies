@@ -21,7 +21,7 @@ export class Host {
    */
   constructor({ dir, sdk, settings, state, money, pin, unpin, count, log = () => {} }) {
     // Its addresses are not those of backups, or one payment could count for both.
-    const own = (id) => `web ${id}`; Object.assign(this, { settings, state, log, told: new Map(), count: count ?? new Count(money, (id) => this.limit(id)), keys: money, money: { addressFor: (id) => money.addressFor(own(id)), sent: (id) => money.sent(own(id)), collect: (id, o) => money.collect(own(id), o), received: (a) => money.received(a) } });
+    const own = (id) => `web ${id}`; Object.assign(this, { settings, state, log, told: new Map(), count: count ?? new Count(money, (id) => this.limit(id)), keys: money, money: { addressFor: (id) => money.addressFor(own(id)), sent: (id) => money.sent(own(id)), collect: (till, o) => money.collect(own(till), { ...o, each: Object.fromEntries(Object.entries(o.each).map(([id, n]) => [own(id), n])) }), received: (a) => money.received(a) } });
     this.count.holders.push(this);
     this.line = new Line({ queue: () => this.offer.queue, rate: () => this.offer.line, weight: (root) => this.serving(root) || Number.MIN_VALUE });
     this.delivery = new Delivery({ dir, sdk, pin, unpin, log, pays: (root) => this.#covered(root), turn: async (root, bytes, gone) => this.#covered(root) && this.line.turn(root, bytes, gone) });

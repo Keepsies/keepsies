@@ -10,6 +10,7 @@ import { ANSWER, HOLD, mayCost, mayTake, readRoot, rootValue, PROOF } from "./sh
 
 const PREFIX = "storage/", SLACK = 10; // blocks for a demand to get onto the chain
 const { remember: REMEMBER, given: GIVEN, askFee: FIRM, askMost: MOST } = start("network"), { hurry: HURRY } = start("keeper"); // for who sets nothing else
+export const TOGETHER = 63; // accounts one transaction can fetch from: a node takes 64 signatures, and one is the till's
 export const ANSWERS = 40; // in one transaction: what they add for good stays under a block's 250 KB
 /** A keeper's entry, or null for one that is not in order. */
 export function parseEntry(id, text) {
@@ -135,7 +136,7 @@ export class Ledger {
    */
   async press(keeper, { terms, signed, file, block }, { most = MOST, given = GIVEN } = {}) {
     const side = this.#side(keeper), entries = await this.#entries(), key = `root/${keeper}/${side.address}`, there = await entries.get(key), r = readRoot(signed.value), nonce = Number(await this.#nonce(side.address)), by = this.#on(entries.height + r.time + SLACK, Math.min(this.#hour, Math.ceil(r.time / 6)));
-    const post = (body, more = {}) => this.tx.submit(this.sdk, this.node, body, side.key, (url, o) => { const s = this.sdk.signTransactionBody(body, side.key); return fetch(url, { ...o, body: JSON.stringify(this.sdk.transactionPayload({ [s.publicKey]: s.signature, ...more }, body)) }); });
+    const post = (body, more = {}) => this.#post(body, side.key, more);
     if (nonce > terms.nonce + (terms.old === signed.value ? 0 : 1) || by > r.until) return "done";
     if (!await this.#gave(entries.height - this.day, entries.height, given)) return "wait";
     const fund = async (amount) => { await this.#send({ actions: [], payments: [{ to: side.address, amount }] }); return "coin"; }, first = this.fee * BigInt(terms.fee ?? FIRM), pay = BigInt(r.pay), need = pay + first * (there === signed.value ? 1n : 2n), has = BigInt(await this.balance(side.address)); if (has < need) return fund(need);
@@ -186,7 +187,13 @@ export class Ledger {
   async addressFor(id) { return this.#account(id).address; }
   /** How many transactions an account's address has sent. */
   async sent(id) { return Number(await this.#nonce(this.#account(id).address)); }
-  /** Moves `amount`, the fee in it, from an account's address. Good once, at that nonce: sent again it cannot pay twice. */
-  async collect(id, { amount, nonce, to }) { const { key, address } = this.#account(id); await this.tx.submit(this.sdk, this.node, this.tx.recordsBody({ signer: address, nonce: BigInt(nonce), chainPath: this.market.split("/"), actions: [], payments: [{ to, amount: BigInt(amount) - this.fee }], fee: this.fee }), key); }
+  /** Moves coin from many accounts' addresses, `each` of them so much, less one fee. `till`, an account's name too, signs first: good once, at its nonce. */
+  async collect(till, { each, nonce, to }) {
+    const from = Object.entries(each).map(([id, n]) => ({ ...this.#account(id), n: BigInt(n) })), first = this.#account(till), sum = from.reduce((n, x) => n + x.n, -this.fee);
+    const body = { ...this.tx.recordsBody({ signer: first.address, nonce: BigInt(nonce), chainPath: this.market.split("/"), actions: [], fee: 0n }), signers: [first, ...from].map((x) => x.address), accountActions: [...from.map((x) => ({ owner: x.address, delta: -x.n })), { owner: to, delta: sum }] };
+    await this.#post(body, first.key, Object.fromEntries(from.map((x) => { const s = this.sdk.signTransactionBody(body, x.key); return [s.publicKey, s.signature]; })));
+  }
+  /** Sends what several sign: `more` has the others' signatures, by their public keys. */
+  #post(body, key, more) { return this.tx.submit(this.sdk, this.node, body, key, (url, o) => { const s = this.sdk.signTransactionBody(body, key); return fetch(url, { ...o, body: JSON.stringify(this.sdk.transactionPayload({ [s.publicKey]: s.signature, ...more }, body)) }); }); }
   received(address) { return this.balance(address); }
 }

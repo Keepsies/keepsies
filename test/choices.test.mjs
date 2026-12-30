@@ -47,7 +47,7 @@ test("a keeper names its price for a proof, an owner the most it takes, and both
   assert.equal(s.value.split(" ")[4], "50"); assert.equal(bodies[0].fee, 30n, "the owner pays the fee, and says how much"); assert.ok(l.accepts("HOST", t, s, { ...w, pay: 50 })); assert.ok(!l.accepts("HOST", t, s, { ...w, pay: 20 }));
 });
 test("a keeper decides when to fetch what it earned, and how long a line may get", async () => {
-  const run = async (offer) => { let n = 0; const a = { store: 100 / 1440, serve: 0, billed: 0, at: 0, since: 0, received: 1e6 }, k = { height: 0, offer, accounts: { a }, edit: (_, f) => f(a), log: () => {}, money: { sent: async () => n, collect: async () => { n++; } } }; for (let d = 0; d < 30; d++) { k.height += 1440; await collect(k, "me"); if (a.taking) { a.taken = (a.taken ?? 0) + a.taking.amount; delete a.taking; } } return n; };
+  const run = async (offer) => { let n = 0; const a = { store: 100 / 1440, serve: 0, billed: 0, at: 0, since: 0, received: 1e6 }, accounts = { a }, k = { height: 0, offer, accounts, state: { value: { accounts }, change(f) { f(this.value); } }, log: () => {}, money: { sent: async () => n, collect: async () => { n++; } } }; for (let d = 0; d < 30; d++) { k.height += 1440; await collect(k, "me"); } return n; };
   assert.equal(await run(start("keeper")), 4); assert.equal(await run({ collect: 500, every: 1440 }), 6); assert.equal(await run({ collect: 10, every: 15 * 1440 }), 2);
   const line = new Line({ rate: () => 1, weight: () => 1, queue: () => 2, now: () => 0 }), got = []; for (let i = 0; i < 5; i++) line.turn("a", 1e6).then((x) => got.push(x)); await null; await null; assert.deepEqual(got, [true, false, false], "one goes, two wait"); clearTimeout(line.timer);
 });

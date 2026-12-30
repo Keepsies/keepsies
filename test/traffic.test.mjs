@@ -1,5 +1,6 @@
 // Paying for delivery, with no chain and no browser: keepers whose line is shared by what each app pays, apps that
 // hire them, and readers that are the real loader. HEARTH is the folder of @hearthnet/hearth, for the Lattice SDK.
+import { TILL } from "../src/till.mjs";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -107,7 +108,9 @@ test("one that is away is paid nothing meanwhile, and is replaced after a day; a
 });
 test("a payment for public files is not one for backups, and what was earned is fetched once", { skip }, async (t) => {
   const s = await scene(t, { names: ["a"] }), app = await s.app("app", { wanted: 1, weekly: 70, ahead: 14, speeds: { a: 1 } }), { host } = s.hosts.a; await app.round(); const [id] = app.account("a"), keeper = await s.net.open({ key: "a" }); assert.notEqual(await keeper.addressFor(id), app.account("a")[1].address);
-  s.clock.now += 8 * DAY; await host.tick(); const { received } = app.account("a")[1]; near(bill(app.account("a")[1], s.clock.now), 80, 1e-6); await host.collect("bank"); await host.collect("bank"); await host.tick(); await host.collect("bank"); assert.equal(s.net.has("m", "bank"), 79); assert.equal(app.account("a")[1].received, received, "what was fetched still counts as paid");
+  s.clock.now += 8 * DAY; await host.tick(); const { received } = app.account("a")[1]; near(bill(app.account("a")[1], s.clock.now), 80, 1e-6);
+  await keeper.collect(TILL, { each: {}, nonce: 0, to: "other" }); // its backups' round has a nonce of its own
+  await host.collect("bank"); await host.collect("bank"); await host.tick(); await host.collect("bank"); assert.equal(s.net.has("m", "bank"), 79); assert.equal(app.account("a")[1].received, received, "what was fetched still counts as paid");
 });
 test("an account is its owner's alone, holds no more than its room, and a full keeper takes nobody", { skip }, async (t) => {
   const s = await scene(t), app = await s.app("app"); await app.round(); const { host, at } = s.hosts.a, [id] = app.account("a"), { made } = app, root = release(sdk, [{ path: "x", type: "text/plain", bytes: new Uint8Array(9) }]).root, me = who("stranger"), user = me.id, open = (o, by = me) => { const body = JSON.stringify({ store: 1 / WEEK, serve: 1 / WEEK, root, ...o }); return fetch(`${at}/open`, { method: "POST", headers: { authorization: signed(by, s.hosts.a.id, { method: "POST", path: "/open", body, height: s.clock.now }) }, body }).then((r) => r.status); };

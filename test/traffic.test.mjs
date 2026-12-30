@@ -1,5 +1,5 @@
-// Paying for traffic, with no chain and no browser: keepers that serve for coin, an app that hires them, and
-// readers that are the real loader. HEARTH is the folder of @hearthnet/hearth, for the Lattice SDK.
+// Paying for delivery, with no chain and no browser: keepers whose line is shared by what each app pays, apps that
+// hire them, and readers that are the real loader. HEARTH is the folder of @hearthnet/hearth, for the Lattice SDK.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -11,7 +11,8 @@ import { test } from "node:test";
 import { newKey } from "../src/backup.mjs";
 import { Host } from "../src/host.mjs";
 import { parseEntry } from "../src/ledger.mjs";
-import { Patron } from "../src/patron.mjs";
+import { Line } from "../src/line.mjs";
+import { Patron, timing } from "../src/patron.mjs";
 import { release } from "../src/release.mjs";
 import { Release } from "../src/web/loader.mjs";
 import { town } from "./town.mjs";
@@ -20,97 +21,97 @@ const SDK = join(process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/h
 const sdk = skip ? null : await import(SDK), held = (value) => ({ value, change(f) { const next = structuredClone(this.value), r = f(next); this.value = next; return r; } }), MIB = 1 << 20, DAY = 24 * 3600_000;
 const near = (a, b, by) => assert.ok(Math.abs(a - b) <= by, `${a} is not near ${b}`);
 
-/** An app of about 3 MB, its keepers at `price` a GB served, and time that only a test moves. */
-async function scene(t, { names = ["a", "b", "c"], price = 1000, keep = 1, ...wants } = {}) {
+/** Keepers on lines of `line` bytes a second, apps of about 3 MB, and time that only a test moves. */
+async function scene(t, { names = ["a", "b", "c"], price = 1, line = 1e9 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "traffic-")), clock = { now: Date.now() }, now = () => clock.now, net = town(root), ends = [], hosts = {}, pins = new Set();
   t.after(async () => { for (const f of ends) f(); await net.stop(); rmSync(root, { recursive: true, force: true }); });
   const serve = async (f) => { const s = http.createServer(f).listen(0, "127.0.0.1"); await once(s, "listening"); ends.push(() => { s.closeAllConnections(); s.close(); }); return `http://127.0.0.1:${s.address().port}`; };
-  const made = release(sdk, [{ path: "film", type: "video/mp4", bytes: new Uint8Array(randomBytes(3 * MIB)) }]), size = [...made.volumes.values()].reduce((n, b) => n + b.length, 0);
-  const add = async (name) => {
-    const money = await net.open({ key: name }), host = new Host({ dir: join(root, name), sdk, now, money, settings: held({ offer: { price: keep, web: { on: true, bytes: 1e9, price } } }), state: held({ accounts: {} }), pin: async (c) => pins.add(`${name} ${c}`), unpin: async (c) => pins.delete(`${name} ${c}`) });
-    await host.start(); const l = host.listener(), it = hosts[name] = { host, id: money.address, name, way: (q, r) => l.emit("request", q, r) }; it.at = await serve((q, r) => it.way(q, r));
-    net.books.list.set(it.id, { at: "http://127.0.0.1:9", price: keep, free: 1e9, answer: 1440, hold: 20160, grace: 30, web: { at: it.at, price } }); net.give(`burned ${it.id}`, 100, net.KINDLING); return it;
+  const add = async (name, speed = line) => {
+    const money = await net.open({ key: name }), host = new Host({ dir: join(root, name), sdk, now, money, settings: held({ offer: { price, web: { on: true, bytes: 1e9, line: speed } } }), state: held({ accounts: {} }), pin: async (c) => pins.add(`${name} ${c}`), unpin: async (c) => pins.delete(`${name} ${c}`) });
+    await host.start(); const l = host.listener(), it = hosts[name] = { host, id: money.address, name, way: (q, r) => l.emit("request", q, r) }; it.serve = it.way; it.at = await serve((q, r) => it.way(q, r));
+    net.books.list.set(it.id, { at: "http://127.0.0.1:9", price, free: 1e9, answer: 1440, hold: 20160, grace: 30, web: { at: it.at } }); net.give(`burned ${it.id}`, 100, net.KINDLING); return it;
   };
   for (const n of names) await add(n);
-  const key = newKey(), purse = await net.open({ key: "app" }); net.give(purse.address, 10_000);
-  const patron = new Patron({ ledger: purse, recoveryKey: key, now, bytes: Math.ceil(size * 1.1), state: held({ members: {}, dropped: {} }), ...wants });
-  /** What a day's rounds do: the app pays, keepers see it, and take the release in. */
-  const quiet = async (host) => { for (const end = Date.now() + 5000; [...host.out.values()].some((n) => n) && Date.now() < end;) await new Promise((f) => setTimeout(f, 5)); }; // a reader has all of an answer a moment before the keeper knows
-  const settle = async () => { for (const { host } of Object.values(hosts)) await quiet(host); const paid = await patron.round(); for (const { host, id } of Object.values(hosts)) { await host.tick(); for (const [a, x] of Object.entries(host.accounts)) if (!x.dry && patron.members[id]?.address === x.address) await host.hold(a, made.root, async (c) => made.volumes.get(c)); } return paid; };
-  const node = await serve((q, r) => r.end(JSON.stringify({ webAddresses: [...pins].filter((p) => p.endsWith(made.root)).map((p) => hosts[p.split(" ")[0]].at) })));
-  /** One reader: takes the film, and says what it got unless it is a bot. */
-  const read = async ({ says = true, only } = {}) => { const r = new Release({ sdk, root: made.root, nodes: [node] }); if (only) r.find = async () => [hosts[only].at]; await r.open(); const { bytes } = await r.get("film"); assert.equal(bytes.length, 3 * MIB); if (says) patron.report(JSON.parse(JSON.stringify(Object.fromEntries(r.got)))); return r; };
-  const tick = async (name) => { await quiet(hosts[name].host); await hosts[name].host.tick(); }, account = (name) => Object.values(hosts[name].host.accounts)[0], view = (name) => hosts[name].host.view(Object.keys(hosts[name].host.accounts)[0]);
-  return { net, hosts, tick, add, patron, purse, settle, read, made, size, clock, pins, account, view, all: () => Object.values(hosts) };
+  const node = (root) => serve((q, r) => r.end(JSON.stringify({ webAddresses: [...pins].filter((p) => p.endsWith(root)).map((p) => hosts[p.split(" ")[0]].at) })));
+  /** An app with a release of its own. speeds: what it measures of each keeper by name; without it, it really measures. */
+  const app = async (name, { speeds, ...wants } = {}) => {
+    const made = release(sdk, [{ path: "film", type: "video/mp4", bytes: new Uint8Array(randomBytes(3 * MIB)) }]), size = [...made.volumes.values()].reduce((n, b) => n + b.length, 0), purse = await net.open({ key: name }), big = [...made.volumes].filter(([, b]) => b.length > MIB).map(([c]) => c), real = timing(sdk, made.root, big); net.give(purse.address, 10_000);
+    const patron = new Patron({ ledger: purse, recoveryKey: newKey(), now, root: made.root, bytes: Math.ceil(size * 1.1), state: held({ members: {}, dropped: {} }), measure: async (at) => { const n = Object.values(hosts).find((h) => h.at === at).name; return speeds && n in speeds ? speeds[n] : real(at); }, ...wants }), lookup = await node(made.root);
+    /** A round of the app; then keepers see their coin, and take the release in. */
+    const round = async () => { const paid = await patron.round(); for (const { host, id } of Object.values(hosts)) { await host.tick(); for (const [a, x] of Object.entries(host.accounts)) if (!x.dry && patron.members[id]?.address === x.address) await host.hold(a, made.root, async (c) => made.volumes.get(c)); } return paid; };
+    const read = async () => { const r = await new Release({ sdk, root: made.root, nodes: [lookup] }).open(); assert.equal((await r.get("film")).bytes.length, 3 * MIB); return r; }, member = (n) => patron.members[hosts[n].id], account = (n) => Object.entries(hosts[n].host.accounts).find(([, a]) => a.address === member(n)?.address);
+    const block = (n) => `${hosts[n].at}/releases/${made.root}/${big[0]}`;
+    return { made, patron, purse, round, read, member, account, block, big, rates: () => Object.fromEntries(Object.values(hosts).filter((h) => patron.members[h.id]).map((h) => [h.name, patron.members[h.id].rate])) };
+  };
+  return { net, hosts, add, app, clock, pins };
+}
+/** Readers that ask for one block over and over until `ms` have gone by: the bytes that came. */
+async function hammer(url, readers, ms) {
+  let bytes = 0, refused = 0; const stop = AbortSignal.timeout(ms), agent = new http.Agent({ keepAlive: true, maxSockets: Infinity });
+  await Promise.all(Array.from({ length: readers }, async () => { while (!stop.aborted) await new Promise((done) => { const q = http.get(url, { agent, signal: stop }, (r) => { if (r.statusCode !== 200) { refused++; r.resume(); setTimeout(done, 20); } else r.on("data", (d) => { bytes += d.length; }); r.on("close", done).on("error", done); }).on("error", done); }); }));
+  agent.destroy(); return { bytes, refused };
 }
 
-test("a list entry says where public files are served and for how much, and a wrong one spoils nothing else", () => {
-  const e = { at: "https://k.example", price: 5, free: 1e9 }, read = (web) => parseEntry("k", JSON.stringify({ ...e, web }));
-  assert.deepEqual(read({ at: "https://w.example", price: 9 }).web, { at: "https://w.example", price: 9 });
-  for (const web of [undefined, null, {}, 7, { at: "javascript:1", price: 1 }, { at: "https://w.example", price: -1 }, { at: "https://w.example", price: 0.5 }, { at: 3, price: 1 }]) { const x = read(web); assert.equal(x.price, 5); assert.equal(x.web, undefined, JSON.stringify(web)); }
+test("a list entry says where public files are served, and a wrong one spoils nothing else", () => {
+  const e = { at: "https://k.example", price: 5, free: 1e9 }, read = (web) => parseEntry("k", JSON.stringify({ ...e, web })); assert.deepEqual(read({ at: "https://w.example" }).web, { at: "https://w.example" });
+  for (const web of [undefined, null, {}, 7, { at: "javascript:1" }, { at: 3 }]) { const x = read(web); assert.equal(x.price, 5); assert.equal(x.web, undefined, JSON.stringify(web)); }
 });
-test("an app pays, readers read, and the keeper's count and the pages' agree", { skip }, async (t) => {
-  const s = await scene(t); await s.patron.hire(); s.clock.now += 60_000; const first = await s.settle(); assert.deepEqual(first.map((x) => x.amount), [10, 10, 10], "never more than is to be paid ahead"); assert.equal(s.pins.size, 3);
-  for (let i = 0; i < 6; i++) await s.read(); await s.settle();
-  for (const { name, id } of s.all()) { const m = s.patron.members[id]; near(m.claimed, m.reported, 3 * 70_000); near(s.view(name).credit, s.patron.credit(id), 0.01); }
-  const sent = s.all().reduce((n, { name }) => n + s.view(name).served, 0); assert.ok(sent >= 18 * MIB && sent < 19 * MIB, `${sent} sent`); assert.deepEqual(s.patron.state.value.dropped, {});
+test("a busy line is shared by what is paid, however many ask; a quiet one is all for whoever does", async () => {
+  const pays = { a: 3, b: 1, c: 4 }, sent = { a: 0, b: 0, c: 0 }, line = new Line({ rate: () => 40e6, weight: (id) => pays[id] }); let on = true;
+  const ask = async (id) => { while (on && await line.turn(id, 65536)) { sent[id] += 65536; await new Promise((f) => setTimeout(f)); } }, all = [...Array(4).fill("a"), ...Array(200).fill("b")].map(ask), t0 = performance.now(); await new Promise((f) => setTimeout(f, 800));
+  const secs = (performance.now() - t0) / 1000, { a, b } = sent; near(a / b, 3, 0.4); near((a + b) / secs, 40e6, 4e6); pays.a = 1; sent.a = sent.b = 0; await new Promise((f) => setTimeout(f, 500)); near(sent.a / sent.b, 1, 0.2); on = false; await Promise.all(all);
+  on = true; sent.c = 0; const one = ask("c"), t1 = performance.now(); await new Promise((f) => setTimeout(f, 300)); near(sent.c / ((performance.now() - t1) / 1000), 40e6, 8e6); on = false; await one;
 });
-test("nothing goes out without credit for all of it, however many ask at once; then it is no longer announced, and after some days gone", { skip }, async (t) => {
-  const s = await scene(t, { ahead: 10 }); await s.settle(); const { host, at } = s.hosts.a, root = s.made.root, cids = [...s.made.volumes.keys()], pay = s.account("a").received; assert.equal(pay, 10); // 10 MB at 1,000 coin a GB
-  const all = await Promise.all(Array.from({ length: 40 }, async (_, i) => { const r = await fetch(`${at}/releases/${root}/${cids[i % cids.length]}`); return [r.status, (await r.arrayBuffer()).byteLength]; }));
-  const sent = all.filter(([x]) => x === 200).reduce((n, [, b]) => n + b, 0); assert.ok(all.some(([x]) => x === 402), "some were refused"); assert.ok(sent <= 10e6 && sent > 8e6, `${sent}`);
-  await s.tick("a"); assert.ok(s.view("a").credit >= 0 && s.view("a").credit < 1.1); assert.equal(s.view("a").served, sent, "the count is what was sent"); assert.ok(!s.pins.has(`a ${root}`), "not announced");
-  await s.read({ only: "b" }); await assert.rejects(s.read({ only: "a" }), /No keeper gave/);
-  // Coin again, and it is back.
-  s.net.give(s.account("a").address, 10); await host.tick(); assert.ok(s.pins.has(`a ${root}`)); await s.read({ only: "a" });
-  s.clock.now += 200_000 * DAY; await host.tick(); s.clock.now += 4 * DAY; await host.tick(); assert.equal(s.account("a"), undefined); assert.equal(host.delivery.held.size, 0);
+test("a flooded app keeps to its own part: the other's readers get theirs, and its bill does not change", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a"], line: 20e6 }), good = await s.app("good", { weekly: 30, wanted: 1, speeds: { a: 1 } }), hit = await s.app("hit", { weekly: 10, wanted: 1, speeds: { a: 1 } }); for (const x of [good, hit]) { await x.round(); await x.round(); }
+  const alone = await hammer(good.block("a"), 4, 700);  const before = hit.account("a")[1].spent;
+  const [flood, fair] = await Promise.all([hammer(hit.block("a"), 400, 1500), hammer(good.block("a"), 16, 1500)]); assert.ok(flood.refused > 0, "more than may wait are refused"); near(fair.bytes / (fair.bytes + flood.bytes), 0.75, 0.1); assert.ok(alone.bytes / 0.7 > 1.1 * (fair.bytes / 1.5), "alone it had more than its part");
+  await s.hosts.a.host.tick(); assert.equal(hit.account("a")[1].spent, before, "no time went by, so nothing was charged"); assert.equal(hit.rates().a, 10);
 });
-test("a reader that leaves in the middle is counted for what was sent to it", { skip }, async (t) => {
-  const s = await scene(t); await s.settle(); const { host, at } = s.hosts.a, big = [...s.made.volumes].find(([, b]) => b.length > MIB)[0], url = new URL(`${at}/releases/${s.made.root}/${big}`);
-  const q = http.get(url); const [r] = await once(q, "response"); await once(r, "readable"); q.destroy(); await s.tick("a");
-  assert.ok(s.view("a").served <= MIB + 300 && s.view("a").served > 0); near(s.view("a").credit, 10 - s.view("a").served / 1e6, 0.001);
-  const before = s.view("a").served; assert.equal((await fetch(url, { method: "HEAD" })).status, 200); await host.tick(); assert.equal(s.view("a").served, before, "a HEAD is free");
+test("a reader that takes its time holds up nobody", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a"], line: 60e6 }), app = await s.app("app", { wanted: 1, speeds: { a: 1 } }); await app.round(); await app.round();
+  const held = [], { serve } = s.hosts.a; s.hosts.a.way = (q, r) => { held.push(r); serve(q, r); }; const slow = await Promise.all(Array.from({ length: 30 }, () => new Promise((f) => { const q = http.get(app.block("a"), (r) => { r.pause(); f(q); }); }))); await new Promise((f) => setTimeout(f, 1000)); /* what the system holds for them is sent first */ assert.ok(held.every((r) => r.writableLength <= 70_000), "no more than a part of it is in memory for each"); assert.ok((await hammer(app.block("a"), 4, 700)).bytes / 0.7 > 25e6, "the line is free for others"); for (const q of slow) q.destroy();
 });
-test("a keeper that claims more than it served is let go, another is hired, and it takes no more than it was paid ahead", { skip }, async (t) => {
-  for (const lie of [(n) => n * 5 + 20 * MIB, () => 1e15]) {
-    const s = await scene(t, { names: ["a", "b", "c", "d"], ahead: 20 }); await s.settle(); const liar = s.all().find(({ id }) => s.patron.members[id]), { host } = liar, view = host.view; host.view = function (id) { const v = view.call(this, id); return { ...v, served: lie(v.served) }; };
-    for (let i = 0; i < 9; i++) await s.read(); await s.settle();
-    assert.match(s.patron.state.value.dropped[liar.id], /claims more/); assert.equal(Object.keys(s.patron.members).length, 3); assert.equal(Object.keys(s.patron.state.value.dropped).length, 1, "the honest stay");
-    for (let i = 0; i < 5; i++) { for (let j = 0; j < 3; j++) await s.read(); await s.settle(); } assert.equal(s.account(liar.name).received, 20, "paid once"); assert.ok(!s.patron.members[liar.id], "and never hired again");
-  }
+test("credit runs down by the week, whatever is served; at nothing it stops, is no longer announced, and is gone after some days", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a"] }), app = await s.app("app", { wanted: 1, weekly: 70, ahead: 3, speeds: { a: 1 } }), { host } = s.hosts.a, at = async () => (await fetch(app.block("a"))).status; await app.round(); assert.equal(app.account("a")[1].received, 30); assert.ok(s.pins.size === 1);
+  for (let i = 0; i < 20; i++) await app.read(); await host.tick(); assert.equal(app.account("a")[1].spent, 0, "twenty readers cost nothing"); s.clock.now += 2 * DAY; await host.tick(); near(host.view(app.account("a")[0]).credit, 10, 1e-6); near(app.patron.credit(s.hosts.a.id), 10, 1e-6); assert.equal(await at(), 200);
+  s.clock.now += DAY + 1000; assert.equal(await at(), 402, "at once, not at the next look"); await host.tick(); assert.equal(s.pins.size, 0); const [id, { address }] = app.account("a");
+  s.net.give(address, 10); await host.tick(); assert.equal(s.pins.size, 1); assert.equal(await at(), 200); s.clock.now += 2 * DAY; await host.tick(); s.clock.now += 4 * DAY; await host.tick(); assert.equal(host.accounts[id], undefined); assert.equal(host.delivery.held.size, 0);
 });
-test("a keeper that adds a little each day gets half of what is paid ahead and a quarter of what it truly served, and no more", { skip }, async (t) => {
-  const s = await scene(t, { ahead: 20, week: 1000 }); await s.settle(); const { host, id } = s.hosts.a, view = host.view; let extra = 0; host.view = function (x) { const v = view.call(this, x); return { ...v, served: v.served + extra }; };
-  let days = 0, got = 0; for (; days < 30 && s.patron.members[id]; days++) { extra += 2e6; s.clock.now += DAY; await s.read(); got = s.patron.members[id].reported; await s.settle(); } // 2 coin a day
-  assert.ok(days >= 5 && days < 30, `${days} days`); near(extra, 10e6 + 0.25 * got, 2.3e6);
+test("coin goes where the speed is, never more than the week's in all, and each keeper's room is paid first", { skip }, async (t) => {
+  const s = await scene(t, { price: 1000 }), speeds = { a: 8e6, b: 1e6, c: 1e6 }, app = await s.app("app", { weekly: 100, away: 1000, speeds }), room = app.patron.bytes / 1e6; await app.round(); assert.ok(Object.values(app.rates()).every((x) => Math.abs(x - 100 / 3) < 1e-6), "even, before anything is known");
+  await app.round(); let r = app.rates(); near(r.a, room + (100 - 3 * room) * 0.8, 1e-6); near(r.b, r.c, 1e-9); assert.ok(r.b >= room); speeds.a = 1e6; speeds.c = 8e6; for (let i = 0; i < 12; i++) { await app.round(); near(Object.values(app.rates()).reduce((a, b) => a + b), 100, 1e-6); } r = app.rates(); near(r.c, room + (100 - 3 * room) * 0.8, 0.1);
+  for (let d = 0; d < 28; d++) { s.clock.now += DAY / 2; await app.round(); } const paid = Object.values(app.patron.members).reduce((n, m) => n + m.paid, 0); assert.ok(paid >= 200 && paid <= 200 + 100 * 3 / 7 + 3, `${paid} in two weeks`); // two weeks, and what is ahead
+  for (const n of ["a", "b", "c"]) near(app.patron.credit(s.hosts[n].id), s.hosts[n].host.view(app.account(n)[0]).credit, 0.2);
 });
-test("bots that say nothing make no keeper a liar, for they come to all of them", { skip }, async (t) => {
-  const s = await scene(t, { ahead: 50, week: 1000 }); await s.settle(); for (let i = 0; i < 4; i++) for (const { name } of s.all()) { await s.read({ only: name }); for (let j = 0; j < 4; j++) await s.read({ only: name, says: false }); if (name === "c") await s.settle(); }
-  await s.settle(); assert.ok(s.patron.members[s.hosts.a.id].claimed > 4 * s.patron.members[s.hosts.a.id].reported); assert.deepEqual(s.patron.state.value.dropped, {});
+test("a keeper cannot raise its pay: not by readers of its own, nor by any word of its", { skip }, async (t) => {
+  const s = await scene(t), app = await s.app("app", { speeds: { a: 5, b: 5, c: 5 } }); await app.round(); await app.round(); const was = app.rates(), view = s.hosts.a.host.view; s.hosts.a.host.view = function (id) { return { ...view.call(this, id), credit: -1e9, served: 1e15, rate: 1e9, used: 1e12 }; };
+  await hammer(app.block("a"), 20, 300); assert.deepEqual(await app.round(), []); assert.deepEqual(app.rates(), was);
 });
-test("with no page reporting, nobody is let go and nobody is paid for traffic nobody saw", { skip }, async (t) => {
-  const s = await scene(t); await s.settle(); for (const { name } of s.all()) for (let j = 0; j < 2; j++) await s.read({ only: name, says: false }); assert.deepEqual(await s.settle(), []); assert.equal(Object.keys(s.patron.members).length, 3);
+test("one that serves slowly loses its coin to the others, and its place when another is to be had", { skip }, async (t) => {
+  const s = await scene(t, { line: 60e6 }); s.hosts.a.host.settings.value.offer.web.line = 3e6; const app = await s.app("app", { weekly: 60 }); await app.round(); for (let i = 0; i < 4; i++) await app.round(); // measured in earnest
+  const r = app.rates(); assert.ok(r.a < 6 && r.b > 15 && r.c > 15, JSON.stringify(r)); s.clock.now += 1.5 * DAY; await app.round(); assert.ok(app.member("a"), "slow is better than none"); await s.add("d", 60e6); await app.round(); await app.round(); assert.equal(app.member("a"), undefined); assert.ok(app.member("d").speed > 0);
+  s.clock.now += 8 * DAY; assert.match(app.patron.state.value.dropped[s.hosts.a.id].why, /slow/);
 });
-test("a keeper that reads its own files and reports it, as many readers, gets the week's limit and no more", { skip }, async (t) => {
-  const s = await scene(t, { ahead: 10, week: 25 }); await s.settle(); const { host, id, at } = s.hosts.a, view = host.view; let made = 0; host.view = function (x) { const v = view.call(this, x); return { ...v, served: v.served + made }; };
-  for (let i = 0; i < 20; i++) { made += 9e6; s.patron.report({ [at]: 9e6 }); await s.settle(); } assert.ok(s.patron.members[id], "it cannot be told from a busy one"); assert.equal(s.account("a").received, 25);
-  s.clock.now += 8 * DAY; await s.settle(); assert.ok(s.account("a").received > 25 && s.account("a").received <= 50, "a new week");
+test("one that sends anything but the file is let go at once and for good, with no more than it was paid ahead", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a", "b", "c", "d"] }), app = await s.app("app", { weekly: 70, ahead: 3 }); await app.round(); const liar = Object.values(s.hosts).find((h) => app.patron.members[h.id]), { address } = app.patron.members[liar.id];
+  liar.way = (q, r) => { if (!q.url.startsWith("/releases/")) return liar.serve(q, r); const end = r.end.bind(r); r.end = (b, ...x) => { if (b?.length) { b = Buffer.from(b); b[b.length - 1] ^= 1; } return end(b, ...x); }; liar.serve(q, r); };
+  for (let i = 0; i < 6; i++) await app.read(); await app.round(); assert.match(app.patron.state.value.dropped[liar.id].why, /something else/); await app.round(); assert.equal(Object.keys(app.patron.members).length, 3); for (let d = 0; d < 40; d++) { s.clock.now += DAY; await app.round(); } assert.equal(app.patron.members[liar.id], undefined); assert.ok(s.net.has("m", address) <= 10, "three days of a third of 70");
 });
-test("reports from anyone are only numbers", { skip }, async (t) => {
-  const s = await scene(t); await s.settle(); const { at, id } = s.hosts.a; for (const bad of [null, 7, "x", [], { [at]: -5 }, { [at]: 1.5 }, { [at]: "9" }, { [at]: Infinity }, { "http://other": 9 }, { __proto__: 5 }]) s.patron.report(bad); assert.equal(s.patron.members[id].reported, 0);
-});
-test("a keeper that is away for long is replaced; one that takes coin and gives no file is too", { skip }, async (t) => {
-  const s = await scene(t, { names: ["a", "b", "c"], look: async (at) => { if (at === s.hosts.b.at) throw new Error("gave nothing"); } }); await s.settle(); await s.settle(); await s.add("d"); await s.add("e"); const away = s.hosts.a; away.way = (q, r) => r.destroy();
-  s.clock.now += DAY / 2; await s.settle(); assert.ok(s.patron.members[away.id], "half a day is not long"); s.clock.now += DAY; await s.settle(); assert.deepEqual(Object.keys(s.patron.members).sort(), [s.hosts.c.id, s.hosts.d.id, s.hosts.e.id].sort());
+test("one that is away is paid nothing meanwhile, and is replaced after a day; after a week it may come back", { skip }, async (t) => {
+  const s = await scene(t), app = await s.app("app", { weekly: 70, ahead: 1 }), a = s.hosts.a; await app.round(); await app.round(); const { address } = app.member("a"), had = s.net.has("m", address); a.way = (q, r) => r.destroy(); const pass = async (days) => { for (let i = 0; i < days * 10; i++) { s.clock.now += DAY / 10; await app.round(); } }; await pass(0.9); assert.ok(app.member("a")); assert.equal(s.net.has("m", address), had); await app.read();
+  await pass(0.2); assert.equal(app.member("a"), undefined); assert.equal(s.net.has("m", address), had); a.way = a.serve; await app.round(); assert.equal(app.member("a"), undefined); s.clock.now += 8 * DAY; await app.round(); assert.ok(app.member("a"));
 });
 test("a payment for public files is not one for backups, and what was earned is fetched once", { skip }, async (t) => {
-  const s = await scene(t, { ahead: 60, week: 1000 }); await s.settle(); const { host } = s.hosts.a, [id] = Object.keys(host.accounts), keeper = await s.net.open({ key: "a" }); assert.notEqual(await keeper.addressFor(id), s.account("a").address);
-  for (let i = 0; i < 10; i++) await s.read({ only: "a" }); s.clock.now += 8 * DAY; await s.tick("a"); const { received, spent } = s.account("a"), whole = Math.floor(spent); assert.ok(whole >= 30); await host.collect("bank"); assert.equal(s.net.has("m", "bank"), whole - 1); await host.collect("bank"); await host.tick(); await host.collect("bank");
-  assert.equal(s.net.has("m", "bank"), whole - 1); assert.equal(s.account("a").received, received, "what was fetched still counts as paid"); near(s.view("a").credit, received - spent, 0.001);
+  const s = await scene(t, { names: ["a"] }), app = await s.app("app", { wanted: 1, weekly: 70, ahead: 14, speeds: { a: 1 } }), { host } = s.hosts.a; await app.round(); const [id] = app.account("a"), keeper = await s.net.open({ key: "a" }); assert.notEqual(await keeper.addressFor(id), app.account("a")[1].address);
+  s.clock.now += 8 * DAY; await host.tick(); const { received, spent } = app.account("a")[1]; assert.equal(Math.floor(spent), 80); await host.collect("bank"); await host.collect("bank"); await host.tick(); await host.collect("bank"); assert.equal(s.net.has("m", "bank"), 79); assert.equal(app.account("a")[1].received, received, "what was fetched still counts as paid");
 });
-test("an account is its owner's alone, holds no more than its room, and a full keeper takes nobody", { skip }, async (t) => {
-  const s = await scene(t); await s.settle(); const { host, at } = s.hosts.a, [id] = Object.keys(host.accounts), open = (o) => fetch(`${at}/open`, { method: "POST", body: JSON.stringify(o) }).then((r) => r.status), hash = `${"A".repeat(27)}=`, user = `p${"0".repeat(32)}`;
-  assert.equal((await fetch(`${at}/${id}/account`)).status, 401); assert.equal(await open({ user: id, hash, bytes: 5 }), 403); assert.equal(await open({ user, hash, bytes: 1e9 }), 507); assert.equal(await open({ user, hash, bytes: -1 }), 400); assert.equal(await open({ user, hash, bytes: 1e6 }), 200);
-  await assert.rejects(host.hold(user, s.made.root, async () => assert.fail("nothing is fetched before a coin")), /credit/); s.net.give(host.accounts[user].address, 5); await host.tick();
-  await assert.rejects(host.hold(user, s.made.root, async (c) => s.made.volumes.get(c)), /larger/); assert.deepEqual(host.accounts[user].releases, []); assert.equal((await fetch(`${at}/releases/${s.made.root}/..%2f..%2fetc`)).status, 404);
+test("an account is its owner's alone, pays for its room, holds no more, and a full keeper takes nobody", { skip }, async (t) => {
+  const s = await scene(t), app = await s.app("app"); await app.round(); const { host, at } = s.hosts.a, [id] = app.account("a"), open = (o) => fetch(`${at}/open`, { method: "POST", body: JSON.stringify({ rate: 1, ...o }) }).then((r) => r.status), hash = `${"A".repeat(27)}=`, user = `p${"0".repeat(32)}`, { made } = app;
+  assert.equal((await fetch(`${at}/${id}/account`)).status, 401); assert.equal(await open({ user: id, hash, bytes: 5 }), 403); assert.equal(await open({ user, hash, bytes: 1e9 }), 507); for (const o of [{ bytes: -1 }, { bytes: 1e6, rate: 0 }, { bytes: 1e6, rate: "9" , user: 3 }, { bytes: 1e6, rate: null }]) assert.equal(await open({ user, hash, ...o }), 400); assert.equal(await open({ user, hash, bytes: 5e8, rate: 0.4 }), 402); assert.equal(await open({ user, hash, bytes: 1e6 }), 200);
+  await assert.rejects(host.hold(user, made.root, async () => assert.fail("nothing is fetched before a coin")), /credit/); s.net.give(host.accounts[user].address, 5); await host.tick(); await assert.rejects(host.hold(user, made.root, async (c) => made.volumes.get(c)), /larger/); assert.deepEqual(host.accounts[user].releases, []); assert.equal((await fetch(`${at}/releases/${made.root}/..%2f..%2fetc`)).status, 404);
 });
+test("an app that paid too late pays, and does not blame its keepers", { skip }, async (t) => {
+  const s = await scene(t), app = await s.app("app"); await app.round(); await app.round(); s.clock.now += 10 * DAY; for (const { host } of Object.values(s.hosts)) await host.tick(); await app.round(); await app.round(); assert.deepEqual(app.patron.state.value.dropped, {}); assert.ok(Object.values(app.patron.members).every((m) => m.speed > 0)); await app.read();
+});
+test("rooms that cost more than the week's coin are not hired", { skip }, async (t) => { const s = await scene(t, { price: 1000 }), app = await s.app("app", { weekly: 8 }); await app.round(); assert.equal(Object.keys(app.patron.members).length, 2); });

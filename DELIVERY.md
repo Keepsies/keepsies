@@ -41,34 +41,39 @@ Home boxes suit small sites; busy ones need keepers in data centres.
 
 ## Pay
 
-The app pays, never the visitor. A keeper's list entry may have `web: { at, price }`: where it serves public files, and the coin
-for a GB served. Room costs what it does for backups, by the GB a week, for all the app asked for.
+**Coin buys a part of the line.** The app pays, never the visitor. It pays each keeper so much a week, at least what its room costs. While a
+keeper's line is busy, each app gets the part of it that it pays of all that those now sending pay. While it is quiet, anyone has all of it.
 
-- **Paid ahead, in small amounts.** Each app has an address of its own at each keeper, and what that got is its credit. A block
-  goes out only when there is credit for all of it. At zero the keeper answers 402 and stops announcing the release; three days later
-  it deletes it.
-- **A request names its release**, `/releases/<release>/<block>`, so the app that is charged is the one whose page asked.
-- **The app checks the count.** The loader tells the app how much came from whom. The app lets go a keeper that claims more than
-  1.25 times that, once the difference is worth half of what it is paid ahead.
-- **Bots do not make liars.** Some traffic is never reported, on every keeper alike. With three or more to compare, the middle one says
-  how much is usual.
-- **No reports, no more pay.** When no page reports anything, nobody is let go, and a keeper that claims more than
-  the half is not paid again.
+There is no price for a GB, no allowance and no count of what was sent. Nobody can prove such a count: a keeper can pose as visitors. So pay by
+the GB rewards false readers, and a fixed price with an allowance rewards serving as little as
+one can. Here nothing is said that anyone has to believe:
 
-What a dishonest keeper can take, since no signature from an anonymous reader settles who read what:
+- **The keeper sees the coin.** Each app has an address of its own at each keeper. What it got runs down by the week at the pace the app
+  named, whatever is served. At nothing the keeper answers 402 and stops announcing the release; three days later it deletes it.
+- **The app sees the speed.** It fetches a block now and then, with the same request as a page, and shares out its week's coin by how fast each
+  keeper was, after each one's room. Everyone is paid three days ahead, and those that give nothing are paid nothing more.
 
-| It | It gets |
+| What happens | What comes of it |
 |---|---|
-| claims far too much | what it was paid ahead, once |
-| claims a little too much, always | a quarter on top of what it really served, and half of what is paid ahead |
-| poses as readers, and reports them | the most the app pays one keeper in a week, each week |
-| sends altered files | the same as one that claims too much: pages report only what was right |
+| A keeper makes up visitors | Nothing: its pay does not depend on them |
+| A keeper is slow, for whatever reason | Its coin goes to faster ones. Under a quarter of the fastest for a day, and another is hired if there is one |
+| A keeper takes in too many apps | All get less, and they leave |
+| A keeper sends altered files | Let go at once and for good; it keeps what it was paid ahead |
+| Someone floods one app | That app gets slow there. Its bill stays, and the others keep their part |
+| An app wants more speed | It pays more, or hires more keepers |
 
-The app sets all four numbers: 10 coin ahead, 100 a week, 1.25, and 3 keepers to begin with. What is paid ahead must last
-from one round to the next, so a busy site needs more of it. **Anyone can run up traffic**, as with any CDN billed by the GB; the week's
-limit is the cap.
+A keeper must say how fast its line is, and a little less than it really is: past that the network shares by connections, not by coin.
+A keeper that is billed by the GB sets the line it can afford.
 
-The chain's rules need no change: a keeper's entry is its own to write, and boxes that do not know `web` pass it by.
+What this does not settle:
+
+- **A keeper that knows the app's own look** can favour it. The look must come from changing addresses; now it comes from
+  the app's own machine.
+- **No speed is promised.** Others can pay more at a busy hour.
+- **An app with one request at a time** may get less than its part when a crowd asks for another. The loader has four at once.
+
+The chain's rules need no change: a keeper's entry is its own to write. It may have `web: { at }`, where it serves public files; boxes that do not know
+it pass it by. A request names its release, `/releases/<release>/<block>`, and so whose part of the line it takes.
 
 ## Taking things down
 
@@ -88,7 +93,7 @@ Keepers of public files can see them, and may answer for them in law. So:
 | Keeper list, prices, payment, burned coin | In Keepsies, for backup |
 | Looking up any release over `https` | Written: `GET /api/providers/<cid>`, on a node branch, with a fix in Ivy; neither is released |
 | Public files on a keeper: hold, serve without a password, drop | Written: `src/delivery.mjs`, not yet in the app |
-| Credit, the count, stopping at zero | Written: `src/host.mjs`, not yet in the app |
+| Credit, and the line shared by it | Written: `src/host.mjs` and `src/line.mjs`, not yet in the app |
 | Hiring, paying and checking keepers, for an app | Written: `src/patron.mjs`. There is no program around it yet |
 | Loader | Written: `src/web/loader.mjs`. The service worker is missing |
 | Making a release | Written: `src/release.mjs`. Sending it to keepers is missing |
@@ -106,9 +111,9 @@ later, until that record expired. Fixed in Ivy, on a branch: it always asks the 
    check. Stop one keeper mid-download, and have one send wrong bytes: the page must still load.
    **Done 2026-12-29**, `test/web.mjs`: in Chrome, over plain `http`, with four nodes that all know each other. Not
    shown yet: a certificate, a search through a large network, and real distances.
-2. **Pay.** The price for traffic, the count, the stop at zero, and a keeper that lies about its count.
-   **Done 2026-12-30**: `test/traffic.test.mjs` for the rules, `test/web.mjs` with a browser's own reports, and
-   `test/chain.mjs` with coin on a private chain. Not shown yet: real visitors, and whether 1.25 is right for them.
+2. **Pay.** A line shared by what is paid, keepers that cheat, and an app that is flooded.
+   **Done 2026-12-30**: `test/traffic.test.mjs` for the rules, `test/web.mjs` with a browser, and `test/chain.mjs` with
+   coin on a private chain. Not shown yet: a real line, and many apps on one keeper.
 3. **Video.** Seeking in a 1 GB file, in Chrome, Safari and Firefox.
 4. **Measure** from several places, next to an ordinary CDN. Only then call it a CDN.
 

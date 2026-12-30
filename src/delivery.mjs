@@ -2,15 +2,16 @@
 // by hash. They are not encrypted. Its node pins each release's root, and so tells of
 // it in Lattice's Kademlia; a node's pins go when it is wiped, so `announce` makes them again.
 import { randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdir, readFile as read, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdir, open as openFile, readFile as read, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LIMITS, readFile, readList, readRoot } from "./release.mjs";
 
+const PART = 1 << 16; // bytes sent in one turn
 const NAME = /^[a-z2-7]{20,100}$/, KIND = "application/vnd.lattice.volume";
 export class Delivery {
-  /** pin(cid, bytes) and unpin(cid): on this keeper's own node. pays(root): whether a release may be announced; take(root, bytes): null when it may not go out, or what to tell how many bytes did. */
-  constructor({ dir, sdk, pin, unpin, pays = () => true, take = () => () => {}, log = () => {} }) { Object.assign(this, { dir, sdk, pin, unpin, pays, take, log, held: new Map(), busy: new Set() }); }
+  /** pin(cid, bytes) and unpin(cid): on this keeper's own node. pays(root): whether a release may be announced; turn(root, bytes, gone): waits until so many bytes of it may go out, or false. */
+  constructor({ dir, sdk, pin, unpin, pays = () => true, turn = async () => true, log = () => {} }) { Object.assign(this, { dir, sdk, pin, unpin, pays, turn, log, held: new Map(), busy: new Set() }); }
   #path(cid) { if (!NAME.test(cid)) throw new Error("Bad request."); return join(this.dir, cid); }
   #archive(cid, bytes) { return this.sdk.encodeVolumeArchive({ rootCID: cid, entries: [{ cid, bytes }] }); }
   async #block(cid) { return this.sdk.verifyVolume(this.sdk.decodeVolumeArchive(cid, new Uint8Array(await read(this.#path(cid))), LIMITS), cid, LIMITS).rootBytes(); }
@@ -52,11 +53,16 @@ export class Delivery {
     const [, root, cid] = /^\/releases\/([^/?]+)\/([^/?]+)$/.exec(req.url) ?? []; if (!cid) return false;
     const open = { "access-control-allow-origin": "*" }, say = (status) => { res.writeHead(status, open).end(); };
     if (req.method !== "GET" && req.method !== "HEAD") say(405); else if (!this.held.get(root)?.cids.has(cid)) say(404);
-    else try {
-      const path = this.#path(cid), { size } = await stat(path), done = req.method === "HEAD" ? () => {} : this.take(root, size); if (!done) { say(402); return true; }
-      const { socket } = res, before = socket.bytesWritten; res.on("close", () => done(res.writableFinished ? size : Math.min(size, socket.bytesWritten - before))); res.writeHead(200, { ...open, "content-type": KIND, "content-length": size, "cache-control": "public, max-age=31536000, immutable" });
-      if (req.method === "HEAD") res.end(); else createReadStream(path).on("error", () => res.destroy()).pipe(res);
-    } catch { say(404); }
+    else if (!this.pays(root)) say(402);
+    else {
+      let file; try { file = await openFile(this.#path(cid)); const { size } = await file.stat(), gone = () => res.destroyed, next = (at) => this.turn(root, Math.min(PART, size - at), gone), head = req.method === "HEAD";
+        if (!head && !(await next(0))) { if (!gone()) say(503); return true; }
+        res.writeHead(200, { ...open, "content-type": KIND, "content-length": size, "cache-control": "public, max-age=31536000, immutable" }); if (head) { res.end(); return true; }
+        // No more is read than the reader takes: a slow one holds neither the line nor the memory.
+        const closed = once(res, "close").catch(() => {});
+        for (let at = 0; ;) { const { bytesRead, buffer } = await file.read(Buffer.allocUnsafe(Math.min(PART, size - at)), 0); if (!bytesRead) throw new Error("cut short"); at += bytesRead; if (at >= size) { res.end(buffer.subarray(0, bytesRead)); break; } if (!res.write(buffer.subarray(0, bytesRead))) await Promise.race([new Promise((f) => res.once("drain", f)), closed]); if (gone() || !(await next(at))) { res.destroy(); break; } }
+      } catch { if (res.headersSent) res.destroy(); else say(404); } finally { await file?.close(); }
+    }
     return true;
   }
 }

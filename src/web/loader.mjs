@@ -6,10 +6,15 @@ import { CHUNK, LIMITS, readFile, readList } from "../release.mjs";
 const PATIENCE = 4000, LONGEST = 30_000, FIRST = 4; // ms a keeper has for a block before another is asked too, and at most; keepers asked for the first one
 /** Where a keeper serves its files: on the host of the web address its node declares. */
 export function base(address) { const u = new URL(address); u.protocol = { "wss:": "https:", "ws:": "http:" }[u.protocol] ?? u.protocol; return u.origin; }
+/** A block of a release from one keeper, checked. An app that tests a keeper asks as its readers do. */
+export async function readBlock(sdk, keeper, root, cid, signal) {
+  const r = await fetch(`${keeper}/releases/${root}/${cid}`, { signal }); if (!r.ok) throw new Error(`status ${r.status}`); const body = new Uint8Array(await r.arrayBuffer());
+  try { return sdk.verifyVolume({ rootCID: cid, entries: sdk.decodeVolumeArchive(cid, body, LIMITS).entries }, cid, LIMITS).rootBytes(); } catch (e) { throw Object.assign(e, { kind: "bad" }); }
+}
 
 export class Release {
   /** nodes: public read addresses of Lattice nodes, any of which can look a keeper up. */
-  constructor({ sdk, root, nodes, patience = PATIENCE, most = 64 * CHUNK, log = () => {} }) { Object.assign(this, { sdk, root, nodes, patience, most, log, keepers: [], from: new Map(), got: new Map(), failed: [] }); }
+  constructor({ sdk, root, nodes, patience = PATIENCE, most = 64 * CHUNK, log = () => {} }) { Object.assign(this, { sdk, root, nodes, patience, most, log, keepers: [], from: new Map(), failed: [] }); }
   /** Asks each node in turn until one knows somebody. */
   async find() {
     for (const node of this.nodes) try {
@@ -17,22 +22,6 @@ export class Release {
       const found = [...new Set((await r.json()).webAddresses.map(base))]; if (found.length) return found; this.log(`${node} knows no keeper`);
     } catch (e) { this.log(`${node}: ${e.message}`); }
     throw new Error("No keeper of this release was found.");
-  }
-  async #ask(keeper, cid, signal) {
-    const r = await fetch(`${keeper}/releases/${this.root}/${cid}`, { signal }); if (!r.ok) throw new Error(`status ${r.status}`);
-    const parts = []; let size = 0; const got = () => this.got.set(keeper, (this.got.get(keeper) ?? 0) + size);
-    // What came before another was quicker was sent, and counts.
-    try { for (const from = r.body.getReader(); ;) { const { done, value } = await from.read(); if (done) break; parts.push(value); size += value.length; } } catch (e) { if (signal.reason?.name === "AbortError") got(); throw e; }
-    const body = new Uint8Array(await new Blob(parts).arrayBuffer()), entries = this.sdk.decodeVolumeArchive(cid, body, LIMITS).entries;
-    const bytes = this.sdk.verifyVolume({ rootCID: cid, entries }, cid, LIMITS).rootBytes(); got(); return bytes;
-  }
-  /**
-   * Tells the app at `url` how much came from whom, now and then and when the page is left: it is how the app
-   * knows that a keeper does not claim more. Returns what sends the rest at once.
-   */
-  report(url, every = 60_000) {
-    const send = () => { if (!this.got.size) return; const body = JSON.stringify({ root: this.root, got: Object.fromEntries(this.got) }); if (globalThis.navigator?.sendBeacon?.(url, body)) this.got.clear(); else { const was = this.got; this.got = new Map(); return fetch(url, { method: "POST", body, keepalive: true }).catch(() => { for (const [k, n] of was) this.got.set(k, (this.got.get(k) ?? 0) + n); }); } };
-    const timer = setInterval(send, every); timer.unref?.(); globalThis.document?.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") send(); }); return send;
   }
   /**
    * A block, from the first keeper that gives the right one. `wide` are asked at once;
@@ -44,7 +33,7 @@ export class Release {
       let timer; const more = () => {
         clearTimeout(timer); const keeper = line.shift(); if (!keeper) { if (!out) fail(new Error(`No keeper gave ${cid}.`)); return; }
         out++; timer = setTimeout(more, this.patience);
-        this.#ask(keeper, cid, AbortSignal.any([stop.signal, AbortSignal.timeout(LONGEST)])).then((bytes) => {
+        readBlock(this.sdk, keeper, this.root, cid, AbortSignal.any([stop.signal, AbortSignal.timeout(LONGEST)])).then((bytes) => {
           if (stop.signal.aborted) return; stop.abort(); clearTimeout(timer); this.from.set(keeper, (this.from.get(keeper) ?? 0) + bytes.length);
           // The one that was quickest leads from now on.
           if (this.keepers[0] !== keeper) this.keepers = [keeper, ...this.keepers.filter((k) => k !== keeper)]; done(bytes);

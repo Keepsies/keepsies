@@ -9,6 +9,7 @@ import http from "node:http";
 import https from "node:https";
 import { start } from "./choices.mjs";
 import { decode, encode } from "./code.mjs";
+import { signed } from "./deal.mjs";
 import { fileLeaf, fileTree } from "./merkle.mjs";
 import { HEAD as PART, SEAL, answers, rootOf } from "./shelf.mjs";
 
@@ -31,7 +32,7 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 });
 
 export class Spread {
-  /** keepers: () => [{ id, url, user, password }]; seal: a secret from the recovery key. */
+  /** keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
   constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
   #code(keepers) { return codeFor(keepers, this.wanted, this.stretch); }
   async #ask(k, path, { method = "GET", body, timeout = this.timeout, headers = {} } = {}) {
@@ -39,7 +40,7 @@ export class Spread {
     if (Date.now() < this.silent.get(k.id)) throw new KeeperError("unreachable", "is silent"); if (this.silent.has(k.id)) this.silent.set(k.id, Date.now() + AGAIN);
     this.busy.set(k.id, (this.busy.get(k.id) ?? 0) + 1); const began = Date.now();
     try {
-      const auth = k.user ? { authorization: `Basic ${Buffer.from(`${k.user}:${k.password}`).toString("base64")}` } : {};
+      const auth = k.who ? { authorization: signed(k.who, k.id, { method, path: `/${k.who.id}/${path}`, body, file: method === "POST" && !["prove", "sign"].includes(path), height: await k.height() }) } : {};
       const r = await send(`${k.url.replace(/\/*$/, "")}/${path}`, { method, body, headers: { ...auth, ...headers }, timeout }); this.silent.delete(k.id);
       if (r.status >= 200 && r.status < 300) return r.bytes;
       throw new KeeperError({ 402: "unpaid", 404: "missing", 403: "refused", 401: "refused", 507: "full" }[r.status] ?? "unreachable", `answered ${r.status}`);
@@ -172,7 +173,7 @@ export class Spread {
   /** Makes room for the repository at every keeper. One that has it says so, which is well. */
   async create() { const r = await Promise.allSettled(this.keepers().map((k) => this.#ask(k, "?create=true", { method: "POST" }))); if (!r.some((x) => x.status === "fulfilled")) throw new KeeperError("unreachable", "No keeper can be reached."); }
 
-  /** What restic speaks to. On loopback only: it holds every keeper's login. */
+  /** What restic speaks to. On loopback only: it speaks with this owner's keys. */
   listener() {
     const STATUS = { missing: 404, full: 507, refused: 403, bad: 400 };
     return http.createServer(async (req, res) => {

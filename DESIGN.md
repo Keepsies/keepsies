@@ -101,8 +101,10 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   good, a quarter of what the other chains allow: filling it costs next to nothing, and
   every home box has to hold it. That still takes 54 answers a block, 78,000 a day. The rules
   set no size of their own, for an entry or a piece shown: these limits do, and both sign the tree.
+- **What two boxes agree on is a layer of its own** ([NETWORK.md](NETWORK.md)), decided 2026-12-30: signed deals, one running count for each
+  pair, and proofs, all in blocks and all signed by keys. No passwords, weeks or days between boxes.
 - **Terms are the two sides' own.** A keeper lists its price, its blocks to answer, the blocks
-  each promise lasts, and the days it keeps things after the pay ends. An owner says how far
+  each promise lasts, and its price for a proof. An owner says how far
   ahead it pays, and the worst of each it will take. They are fixed for an owner when it comes.
   The program's numbers are only what both start with.
 - **Nothing that is somebody's to decide is fixed** (`src/choices.mjs`), decided 2026-12-30. Every number that is about
@@ -112,7 +114,7 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   judges for itself alone: a keeper has no say in it), and what fees it offers. A keeper names its price for a proof;
   an owner says the most it takes, so one that makes itself too dear to ask is not hired.
   What is not in the table is no choice. Two boxes must have it the same: the chain's rules, how files, trees
-  and messages are written, a week as the time a price is for and room is held for, 200 pieces asked for at once.
+  and messages are written, a block as the time a price is for, how old a signed request may be, 200 pieces asked for at once.
   Or it is how machines work: time-outs, how often to look for news, what fits in memory. Shares worked out of a choice, such as looking twice within
   the days a keeper may be away, follow it. And the
   page's own safety is not for sale: 10 characters for a password, a second for a wrong one.
@@ -150,19 +152,18 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   known, and nothing about it need be written down anywhere.
 - **Any amount.** More data is more keepers, each holding what it has room for. Nothing
   stored has to move when one joins.
-- **The paper is all a new box needs** (`src/identity.mjs`). The coin and the login at
+- **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list
-  whether it knows that login. Nothing public says who stores what, and two keepers
-  cannot tell that they serve the same owner by its logins. (Payments can show it: one
+  whether it knows that key. Nothing public says who stores what, and two keepers
+  cannot tell that they serve the same owner by its keys. (Payments can show it: one
   address pays them all.)
 - **The list** (`src/ledger.mjs`) is on that chain: `storage/<address>`, one entry a
   keeper, that only it can write, with where it is, its price and its room.
 - **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so
   what that address received is its credit, and storing uses it up. Nothing is taken
-  before the first coin. When the credit ends, what is there can be read for 30 days:
-  an owner whose box died must be able to come back. What that time costs is owed,
-  not forgiven. A payment holds its room for a week, stored in or not; an account that
-  paid nothing holds none, and no program is started for it.
+  before the first coin. The bill is for the room set aside, full or not, block by block. When the credit ends, what is there can be read
+  until the last promise is over, 14 days to begin with: an owner whose box died must be able to come back. What that time
+  costs is owed, not forgiven. One that paid nothing holds no room, is not remembered, and no program is started for it.
 - **Coin burned is a keeper's name, on a chain of its own, Kindling** (`draw` in `src/network.mjs`).
   A keeper burns that chain's coin at an address made from its own, a plain transfer
   nobody can undo; the chain needs no rules. The storage chain's policy cannot be
@@ -221,7 +222,7 @@ What this does not solve:
 - **Proof of having is not proof of giving.** A keeper can answer the chain and refuse its
   owner. The other parts are for that.
 - **Nobody asks for a dead box.** Once its last root ends, 14 days on, nothing can be asked.
-- **The days after the pay ends, 30 unless a keeper says otherwise, are a promise.** Nothing on a chain makes a keeper wait, or stops it
+- **Giving is a promise.** While a signed root is good the chain can make a keeper show what it has, not hand it over, and nothing stops it
   asking for more on the day of a restore. Needing only 10 of 25 helps.
 - **No coin, no backup.** A new owner must first keep for others, mine or buy.
 - **A keeper cannot leave well.** It can take no one new, but those it keeps stay until they

@@ -20,13 +20,13 @@ await onChains(26640, async ({ root, node, HEARTH, send, until, say, ends }) => 
   const done = async (b) => { await until("the job", () => !b.busy, 80); assert.ok(b.last.ok, b.last.error); return b.api.status(); };
   const [ann, ...keepers] = await Promise.all(["ann", "k1", "k2", "k3", "k4", "k5"].map((n) => box(n))); say("six boxes run");
   await send(market, [ann, ...keepers].map((b) => ({ to: b.storage.purse.address, amount: 500n }))); await send(kindling, keepers.map((b) => ({ to: b.storage.earner.address, amount: 100n })));
-  for (const b of keepers) await b.api.offer({ on: true, gigabytes: 1, price: 100 });
+  for (const b of keepers) await b.api.offer({ on: true, gigabytes: 1, rate: 100 });
   await until("the list", async () => (await ann.storage.purse.keepers()).length === 5); say("five offer room, each lent the fee by its own purse");
   await Promise.all(keepers.map((b) => b.api.burn({ amount: 50 }))); await until("the burns", async () => (await ann.storage.purse.keepers()).every((e) => e.burned === 50)); say("each burned kindling for its name");
   ann.storage.at.list = 0; await ann.api.useNetwork({}); ann.api.backUp(); let s = await done(ann); assert.ok(s.places[0].saved, JSON.stringify(s.places)); assert.equal(s.storage.keepers.length, 5); say("a sixth hired them, paid, waited for its payment to arrive, and backed up");
   ann.api.check({ id: s.places[0].id }); s = await done(ann); assert.equal(s.safety.level, "safe", JSON.stringify(s.safety)); const key = ann.settings.value.recoveryKey;
   ann.api.drill({ id: s.places[0].id, key }); s = await done(ann); assert.deepEqual([s.places[0].drill.failed, s.places[0].drill.gaps], [[], []]); say("the fire drill passed, with nothing but the key");
-  const k = keepers[0], [id, a] = Object.entries(k.storage.keeper.accounts)[0]; k.storage.keeper.state.change((x) => { x.accounts[id].price = 1e9; x.accounts[id].opened -= 8 * 864e5; }); // as if a long time went by
+  const k = keepers[0], [id, a] = Object.entries(k.storage.keeper.accounts)[0]; k.storage.keeper.state.change((x) => { x.accounts[id].billed += 40; x.accounts[id].since -= 8 * 1440; }); // as if a long time went by
   await ann.storage.purse.pay([{ to: a.address, amount: 50 }]);
   await until("earnings to be fetched", () => k.storage.keeper.accounts[id].taken >= 10, 40); assert.ok(await ann.storage.purse.balance(a.address) < 50); say("a keeper fetched what it earned, and counted it once");
   const again = await box("again", key); await again.api.useNetwork({}); again.api.find(); s = await done(again); assert.equal(s.last.result, 5); const place = s.places[0].id, { snapshots } = await again.api.snapshots({ id: place });

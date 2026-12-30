@@ -9,10 +9,11 @@ import { Tree, blocksOf, fileLeaf, fileTree, proofText, readProof } from "./merk
 
 /**
  * What a keeper promises, in numbers of its own choice; these are what it starts with, and what one that does not say is held to. Blocks in which it can be asked
- * under a root, blocks it then has to answer, days it keeps what is there after its pay has run out, and coin it is paid for an answer.
+ * under a root, blocks it then has to answer, and coin it is paid for an answer.
  */
-export const { hold: HOLD, answer: ANSWER, grace: GRACE, proof: PROOF } = start("keeper");
-export const mayKeep = (days) => Number.isSafeInteger(days) && days >= 0 && days <= 1e6;
+export const { hold: HOLD, answer: ANSWER, proof: PROOF } = start("keeper");
+/** A price: coin for a TB for a block, whole or not. */
+export const mayCost = (rate) => typeof rate === "number" && rate >= 0 && rate <= 1e12;
 /** Any number of blocks, short of what a computer cannot count. */
 export const mayTake = (blocks) => Number.isSafeInteger(blocks) && blocks >= 1 && blocks <= 1e12;
 export const SEAL = 32; // bytes before what a file's tree is of; HEAD more say which part of the file it is

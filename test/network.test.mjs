@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createHash, randomBytes } from "node:crypto";
 import { newKey } from "../src/backup.mjs";
+import { Count } from "../src/count.mjs";
 import { SETTINGS, STATE } from "../src/defaults.mjs";
 import { Store } from "../src/files.mjs";
 import { coinKey } from "../src/identity.mjs";
-import { Network, draw, usualPrice } from "../src/network.mjs";
+import { Network, draw, usualRate } from "../src/network.mjs";
 import { Storage } from "../src/storage.mjs";
 import { town } from "./town.mjs";
 
@@ -18,9 +18,9 @@ test("coin burned is the chance to be hired: a name split in ten gains nothing, 
   assert.ok(Math.abs(one - 0.2) < 0.03 && Math.abs(ten - 0.2) < 0.03, `${one} ${ten}`);
   assert.deepEqual(draw([{ id: "a", burned: 0 }]), []);
 });
-test("the usual price is not moved by names without coin behind them", () => {
-  const list = [{ price: 5, burned: 10 }, { price: 6, burned: 10 }, { price: 7, burned: 10 }];
-  assert.equal(usualPrice(list), 6); assert.equal(usualPrice([...list, ...Array(50).fill({ price: 900, burned: 0 })]), 6); assert.equal(usualPrice([]), 0);
+test("the usual rate is not moved by names without coin behind them", () => {
+  const list = [{ rate: 5, burned: 10 }, { rate: 6, burned: 10 }, { rate: 7, burned: 10 }];
+  assert.equal(usualRate(list), 6); assert.equal(usualRate([...list, ...Array(50).fill({ rate: 900, burned: 0 })]), 6); assert.equal(usualRate([]), 0);
 });
 test("a backup waits until so many keepers have seen its payment that it can go on, though some look only now and then", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "slow-")), net = town(root), key = newKey();
@@ -33,13 +33,44 @@ test("a backup waits until so many keepers have seen its payment that it can go 
   await storage.ready(1e6, () => {}, { wait: 20_000, every: 50 });
   assert.equal((await fetch(`${storage.url}config`, { method: "HEAD" })).status, 404); // nothing there yet, and it can tell
 });
-test("two owners who keep backups for each other pay coin only for the difference; when one lets go, the other pays in full", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "swap-")), town_ = town(root), DAY = 24 * 3600_000, clock = { now: Date.now() }, now = () => clock.now; t.after(async () => { await town_.stop(); rmSync(root, { recursive: true, force: true }); });
-  const box = async (name) => { const { k, id } = await town_.keeper(name, 1e9, 1000), purse = await town_.open({ key: `${name} purse` }); k.now = now; town_.give(purse.address, 1000); return { k, id, purse, net: new Network({ ledger: purse, recoveryKey: newKey(), state: { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, bytes: 4e6, wanted: 1, not: [id], swap: k.swap, now }) }; };
-  const a = await box("a"), b = await box("b"), all = [a, b], look = async () => { for (const x of all) await x.k.tick(); for (const x of all) await x.net.round(); for (const x of all) await x.k.tick(); }, week = async () => { await look(); await look(); const was = all.map((x) => Object.values(x.net.members)[0]?.cost); for (let i = 0; i < 7; i++) { clock.now += DAY; await look(); } return all.map((x, i) => Object.values(x.net.members)[0]?.cost - was[i]); };
-  const keep = async (x, n) => { const body = randomBytes(n); for (let i = 0; ; i++) try { await x.net.spread.create(); await x.net.spread.put("data", createHash("sha256").update(body).digest("hex"), body); return; } catch (e) { if (i > 60) throw e; await new Promise((r) => setTimeout(r, 50)); } };
-  await look(); for (const x of all) assert.equal(Object.values(x.k.accounts)[0].keeper, all.find((y) => y !== x).id); for (const x of all) await x.net.pay(4e6); for (const x of all) await x.k.tick(); await keep(a, 1e6); await keep(b, 1e6);
-  let [ca, cb] = await week(); assert.ok(Math.abs(ca) < 0.01 && Math.abs(cb) < 0.01, `${ca} ${cb}`); await keep(a, 2e6); [ca, cb] = await week(); assert.ok(Math.abs(ca - 2) < 0.02 && Math.abs(cb) < 0.01, `${ca} ${cb}`);
-  assert.ok(Math.abs(Object.values(b.k.accounts)[0].spent - a.net.members[b.id].cost) < 0.05, "both count the same");
-  b.net.drop(a.id, "a test"); b.net.wanted = 0; [ca] = await week(); assert.ok(Math.abs(ca - 3) < 0.02, `${ca}`);
+/** Boxes that each keep for others and have backups of their own, on one count with those they know. */
+async function boxes(t, asks, wants = {}) {
+  const root = mkdtempSync(join(tmpdir(), "count-")), t_ = town(root); t.after(async () => { await t_.stop(); rmSync(root, { recursive: true, force: true }); }); const all = [];
+  for (const [name, { rate = 1000, bytes = 1e9, coin = 1e5, known = true, ...more }] of Object.entries(asks)) {
+    const { k, id } = await t_.keeper(name, 5e9, rate), purse = await t_.open({ key: `${name} purse` }); t_.give(purse.address, coin);
+    all.push({ k, id, purse, spent: () => coin - t_.has("m", purse.address), net: new Network({ ledger: purse, recoveryKey: newKey(), state: { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, bytes: bytes / 1.1, wanted: 1, ahead: 100, payEvery: 70, away: 1e4, not: [id], ...(known && { count: k.count }), ...wants, ...more }) });
+  }
+  return { t_, all, pass: async (blocks = 0, by = 50) => { for (let n = 0; n <= blocks; n += by) { if (blocks && n) t_.books.height += by; for (const x of all) { await x.k.tick(); await x.net.round(); await x.net.show(); } } } };
+}
+const only = (x) => Object.values(x.net.members)[0], near = (a, b, by = 0.01) => assert.ok(Math.abs(a - b) <= by, `${a} is not near ${b}`);
+test("a buyer and its keeper have the same bill for the room, full or not, and coin is sent about when it was chosen", async (t) => {
+  const { t_, all: [a, b], pass } = await boxes(t, { a: { known: false }, b: { bytes: 1, known: false } }); b.net.wanted = 0; await pass(); const id = only(a).deal.id; assert.equal(a.spent(), 101, "100 blocks of a GB at a coin a block, and the fee"); await pass(1000); near(a.net.credit(b.id), b.k.view(id).credit);
+  const got = t_.has("m", only(a).deal.address); assert.ok(got >= 1030 && got <= 1100, `${got}`); a.net.bytes *= 2; await pass(100); near(a.net.credit(b.id), b.k.view(id).credit); near(only(a).deal.room, 2e9, 2);
+});
+test("two who keep as much for each other: one pays ahead once, and then neither pays anything", async (t) => {
+  const { all: [a, b], pass } = await boxes(t, { a: {}, b: {} }); await pass(); await pass(); const was = [a.spent(), b.spent()]; assert.ok(was[0] <= 101 && was[1] <= 2, `${was}`); await pass(3000); assert.deepEqual([a.spent(), b.spent()], was); for (const [x, y] of [[a, b], [b, a]]) { assert.ok(x.k.view(only(y).deal.id).good); near(x.k.count.stands(y.id), -y.k.count.stands(x.id)); }
+});
+test("what is not even is paid by one side: by how much is kept, and at each keeper's own rate", async (t) => {
+  const { all: [a, b], pass } = await boxes(t, { a: { bytes: 3e9 }, b: {} }); await pass(); await pass(); const was = [a.spent(), b.spent()]; await pass(1000); near(a.spent() - was[0], 2000, 215); assert.equal(b.spent(), was[1]); near(a.k.count.stands(b.id), -b.k.count.stands(a.id));
+  const two = await boxes(t, { a: { rate: 1500 }, b: { rate: 1000 } }, { over: 5 }), [c, d] = two.all; await two.pass(); await two.pass(); const had = [c.spent(), d.spent()]; await two.pass(1000); near(d.spent() - had[1], 500, 160); assert.equal(c.spent(), had[0]);
+}); // and at most what is ahead, and a fee for each
+test("one that denies what is kept for it is paid in coin, and then owes as much: its own room is no longer paid for", async (t) => {
+  const { all: [a, b], pass } = await boxes(t, { a: {}, b: {} }); await pass(); await pass(); await pass(100); const was = a.spent(), rate = b.k.count.buyers[0].credit; b.k.count.buyers[0].credit = () => 0; b.k.count.buyers[0].rate = () => 0; b.k.count.buyers[0].advance = () => 0; b.k.count.holders[0].credit = ((f) => (id) => f.call(b.k, id) - 200)(b.k.credit);
+  await pass(400); assert.ok(a.spent() > was, "it wants coin"); assert.ok(a.spent() - was <= 720, `no more than for its own room: ${a.spent() - was}`); assert.ok(!a.k.view(only(b).deal.id).good, "and so it is owed as much here"); assert.ok(rate);
+});
+test("no count is shared unless a box says who it is, and it can stop saying so", async (t) => {
+  const { all: [a, b], pass } = await boxes(t, { a: { known: false }, b: { known: false } }); await pass(); await pass(500); assert.equal(Object.values(b.k.accounts)[0].peer, null); assert.ok(a.spent() > 500 && b.spent() > 500); a.net.count = a.k.count; await pass(); assert.equal(Object.values(b.k.accounts)[0].peer, a.id); a.net.count = new Count(); await pass(); assert.equal(Object.values(b.k.accounts)[0].peer, null); assert.equal(a.k.count.buyers.length, 0);
+});
+test("a new box learns what it asked for from its own signature, whatever the keeper says; and what it owes, up to what can be owed", async (t) => {
+  const { all: [a, b], pass } = await boxes(t, { a: { known: false }, b: { known: false } }); b.net.wanted = 0; await pass(); await pass(50); a.net.bytes *= 2; await pass(50); const m = only(a), id = m.deal.id, state = () => ({ value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }), fresh = async (lie) => { const n = new Network({ ledger: a.purse, recoveryKey: "K", state: state(), bytes: 1e6 }), ask = n.ask.bind(n); n.ask = async (...x) => { const v = await ask(...x); return { ...v, ...lie?.(v) }; }; await n.recover(); return n; };
+  let n = await fresh(); near(n.members[b.id].deal.room, m.deal.room); assert.equal(n.members[b.id].deal.rate, 1000); near(n.credit(b.id), a.net.credit(b.id)); n = await fresh((v) => ({ deal: { ...v.deal, room: 9e12, rate: 9e9 }, credit: 1e9 })); near(n.members[b.id].deal.room, m.deal.room); assert.equal(n.members[b.id].deal.rate, 1000); assert.equal(n.credit(b.id), m.paid);
+  n = await fresh((v) => ({ deal: { ...v.deal, room: 9e12, rate: 9e9 }, word: { ...v.word, body: v.word.body.replace(/"room":\d+/g, '"room":9000000000000') }, credit: -1e12 })); assert.ok(n.members[b.id].deal.room <= 1e6 && n.members[b.id].deal.rate <= 2000); assert.equal(n.credit(b.id), 0); n = await fresh(() => ({ credit: -77 })); assert.equal(n.credit(b.id), -77); n = await fresh(() => ({ credit: -1e12 })); near(n.credit(b.id), -(m.deal.room / 1e12) * 1000 * (20160 + 1440), 1); assert.ok(id);
+});
+test("a keeper that is silent is sent nothing meanwhile; one that takes coin and never begins is let go", async (t) => {
+  const { t_, all: [a, b], pass } = await boxes(t, { a: { known: false, away: 500 }, b: { known: false } }); b.net.wanted = 0; await pass(); await pass(100); const ask = a.net.ask, had = a.spent(); a.net.ask = async () => { throw new Error("cannot be reached"); }; await pass(400); assert.equal(a.spent(), had); assert.ok(only(a)); await pass(200); assert.equal(only(a), undefined);
+  a.net.state.value.dropped = {}; a.net.ask = async function (id, path, q) { const v = await ask.call(this, id, path, q); return q?.deal ? { deal: q.deal, held: false } : { ...v, held: false }; }; t_.books.height += 1; a.net.not = [a.id]; await a.net.round(); assert.ok(only(a) === undefined || only(a).deal.on === false); await pass(700); assert.ok(a.spent() - had < 250, "no more than was paid ahead");
+});
+test("a denial never costs more than if nothing were kept, and time on a count does not go back", () => {
+  const c = new Count({ address: "me" }); c.holders.push({ credit: () => -500, rate: () => 5, accounts: {} }); c.buyers.push({ credit: () => 30, rate: () => 1, advance: () => 0 }); assert.equal(c.left("x", 30), 530);
+  c.heard("x", { good: false, stands: -1e9 }); assert.equal(c.left("x", 30), 30); c.buyers[0].credit = () => -50; c.heard("x", { good: false, stands: -20 }); assert.equal(c.left("x", -50), -20, "nor more than it says"); c.height = 9; c.height = 5; assert.equal(c.height, 9);
 });

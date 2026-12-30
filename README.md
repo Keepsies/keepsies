@@ -44,10 +44,10 @@ Experimental: it has not run on a real card yet.
 ## Back up
 
 1. **Make your recovery key** and write it on paper. It is the only way back if the
-   box is lost, and everything else comes from it: your coin, and your login at each keeper.
+   box is lost, and everything else comes from it: your coin, and your key at each keeper.
 2. **Use the network**, and send some of the network's coin to the address it shows. A box
    that mines or keeps for others earns its own.
-3. **Look at what it will send and what it costs a week**, leave out what you could get
+3. **Look at what it will send and what it costs**, leave out what you could get
    again, and press *Start*. From then on it is daily.
 
 The box hires keepers from a public list, pays each ten days ahead, or as long as you choose, and asks each every
@@ -67,7 +67,7 @@ and give its address under *Settings*.
 
 | Every | It |
 |---|---|
-| hour | asks every keeper for 100 pieces at random, then, about once a week, pays it as many days ahead as you chose (ten, if you did not) |
+| hour | asks every keeper for 100 pieces at random, then, about once a week, pays it as far ahead as you chose (ten days, if you did not) |
 | day | backs up each app: a folder in your apps' folder, or a Docker volume |
 | week | checks the backup is whole; of a disk, reads an eighth back |
 | month | restores a few files as practice |
@@ -84,7 +84,7 @@ page says which app has none.
 
 **Leave out what you can get again.** Under each app, *Choose folders…* shows what
 its folders weigh. You pay for films, downloads and
-camera footage every week; an app's settings and your own files are what matter.
+camera footage for as long as they are there; an app's settings and your own files are what matter.
 
 **Alerts.** Under **Settings**, give an [ntfy](https://ntfy.sh) address, or a
 webhook such as Home Assistant's, which gets `{"title", "message", "ok"}` as JSON.
@@ -93,7 +93,7 @@ after a day. **A box that has died cannot say so**: nobody tells you yet.
 
 **If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
 key, wait for the node to catch up, and press *Look for my backup*. Your pieces can be
-read for as long as your keepers promised after your credit ends: 30 days or more, unless you accepted less. **Restore…** puts each app in a new folder under `restore`
+read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Restore…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.
 
@@ -102,7 +102,7 @@ your backup. It also means it only grows for now. On a disk, press *Delete old b
 
 ## Earn
 
-Under *Earn*, say how much room you give and your price for a GB a week. You go on the
+Under *Earn*, say how much room you give and your price, in coin for a TB for each block (a minute). The page shows what that is a month. You go on the
 public list, and other boxes store encrypted pieces with you. What you earn goes to the
 same coin address your own backup is paid from.
 

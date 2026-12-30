@@ -6,7 +6,7 @@
 import { hkdfSync } from "node:crypto";
 import { join } from "node:path";
 import { start } from "./choices.mjs";
-import { ANSWER, GRACE, HOLD, mayKeep, mayTake, readRoot, rootValue, PROOF } from "./shelf.mjs";
+import { ANSWER, HOLD, mayCost, mayTake, readRoot, rootValue, PROOF } from "./shelf.mjs";
 
 const PREFIX = "storage/", SLACK = 10; // blocks for a demand to get onto the chain
 const { remember: REMEMBER, given: GIVEN, askFee: FIRM, askMost: MOST } = start("network"), { hurry: HURRY } = start("keeper"); // for who sets nothing else
@@ -15,11 +15,11 @@ export const ANSWERS = 40; // in one transaction: what they add for good stays u
 export function parseEntry(id, text) {
   try {
     if (text.length > 2048) return null; // each box reads the whole list
-    const { at, price, free, answer = ANSWER, hold = HOLD, grace = GRACE, proof = PROOF, web = null } = JSON.parse(text);
-    if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(free) || free < 0 || !mayTake(answer) || !mayTake(hold) || !mayKeep(grace) || !mayTake(proof)) return null;
+    const { at, rate, free, answer = ANSWER, hold = HOLD, proof = PROOF, web = null } = JSON.parse(text);
+    if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !mayCost(rate) || !Number.isSafeInteger(free) || free < 0 || !mayTake(answer) || !mayTake(hold) || !mayTake(proof)) return null;
     // web: where it serves public files. One not in order takes nothing from the rest.
     const serves = web && /^https?:$/.test(URL.parse(web.at)?.protocol ?? "");
-    return { id, at, price, free, answer, hold, grace, proof, ...(serves && { web: { at: web.at } }) };
+    return { id, at, rate, free, answer, hold, proof, ...(serves && { web: { at: web.at } }) };
   } catch { return null; }
 }
 export class Ledger {
@@ -28,7 +28,13 @@ export class Ledger {
     const [sdk, { reader }, tx, state, { burnAddress }] = await Promise.all(["vendor/lattice-sdk.js", "client/market.mjs", "client/tx.mjs", "client/state.mjs", "client/records.mjs"].map((f) => import(join(hearth, f))));
     return Object.assign(new Ledger(), { sdk, tx, records: state, burnAddress, node, market, kindling, key: new Uint8Array(key), fee, day, blockMs, reader: reader(sdk, node), address: sdk.accountFromPrivateKey(new Uint8Array(key)).address });
   }
-  async height() { return Number((await this.reader.tip(this.market)).height); }
+  async height() { const n = Number((await this.reader.tip(this.market)).height); this.#tip = { n, at: Date.now() }; return n; }
+  #tip = null;
+  /** The height of some blocks ago at most: for what is asked many times a minute. While its node is down it goes by the clock, or a backup could not be fetched without one. */
+  async recent() {
+    if (this.#tip && Date.now() - this.#tip.at < 5 * this.blockMs) return this.#tip.n;
+    try { return await this.height(); } catch (e) { if (!this.#tip) throw e; return this.#tip.n + Math.floor((Date.now() - this.#tip.at) / this.blockMs); }
+  }
   async #entries() { const { state, height } = await this.reader.tip(this.market); return { height: Number(height), ...this.records.view(this.records.volumeLoader(this.reader.volumes, this.sdk.decodeDagCbor), state.generalStateCID) }; }
   get #hour() { return Math.max(1, Math.round(this.day / 24)); }
   #times = new Map(); #burns = new Map();
@@ -54,7 +60,7 @@ export class Ledger {
     for (let i = 0; i < old.length; i += 20) await Promise.all(old.slice(i, i + 20).map(async (id) => this.#burns.set(id, { at: now, n: await this.balance(this.burnAddress(this.sdk, id), this.kindling) })));
     return (id) => this.#burns.get(id).n;
   }
-  /** The list, with what the chains say of each. Anyone can write entries and demands, so those of a name with nothing burned are not read. The chain keeps a late answer for good: `remember` is how many days back this owner counts it, and `given` what it takes for having had its time. */
+  /** The list, with what the chains say of each. Anyone can write entries and demands, so those of a name with nothing burned are not read. The chain keeps a late answer for good: `remember` is how many blocks back this owner counts it, and `given` what it takes for having had its time. */
   async keepers(anew = [], { remember = REMEMBER, given = GIVEN } = {}) {
     const found = [], entries = await this.#entries(), { height } = entries, { day } = this;
     for await (const [key, value] of entries.list(PREFIX)) { const e = parseEntry(key.slice(PREFIX.length), value); if (e) found.push({ ...e, broken: 0, late: 0 }); }
@@ -68,7 +74,7 @@ export class Ledger {
         const had = async (to) => { const r = readRoot(await entries.get(`root/${e.id}/${owner}`) ?? ""), long = r.root === root ? r.time : ANSWER; return this.#gave(by - long, to, given, long); };
         if (state === "asked" && by < height && (e.broken || await had(height))) e.broken++;
         // Many demands in one bad day are one day, by when they were due: the keeper has no say in that.
-        if (state === "late" && at > height - remember * day && !late.has(due) && await had(Math.min(at, height))) late.add(due);
+        if (state === "late" && at > height - remember && !late.has(due) && await had(Math.min(at, height))) late.add(due);
       }
       e.late = late.size;
     }
@@ -104,6 +110,8 @@ export class Ledger {
   // address for each keeper: using one root leaves the others good, and keepers
   // cannot tell that they serve the same one. It gets coin only when it needs it.
   #side(keeper) { const key = new Uint8Array(hkdfSync("sha256", this.key, "keepsies/v1", `side ${keeper}`, 32)); return { key, address: this.sdk.accountFromPrivateKey(key).address }; }
+  /** This owner's key for one other: its account there, and who asks it on the chain. */
+  as(other) { const { key, address } = this.#side(other), { publicKey } = this.sdk.accountFromPrivateKey(key); return { id: address, sign: (text) => ({ publicKey, signature: this.sdk.signPreimage(text, key) }) }; }
   #rootBody({ keeper, owner, nonce, old, value, fee = FIRM }) { return { ...this.tx.recordsBody({ signer: owner, nonce: BigInt(nonce), chainPath: this.market.split("/"), fee: this.fee * BigInt(fee), actions: [{ key: `root/${keeper}/${owner}`, ...(old === null ? {} : { oldValue: old }), newValue: value }] }), signers: [owner, keeper] }; }
   /** Owner: what a keeper needs to know to sign. */
   async terms(keeper) { const entries = await this.#entries(); const { address: owner } = this.#side(keeper); return { owner, nonce: Number(await this.#nonce(owner)), old: await entries.get(`root/${keeper}/${owner}`) ?? null, height: entries.height }; }

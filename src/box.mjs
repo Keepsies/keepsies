@@ -11,6 +11,7 @@ import { SETTINGS, STATE } from "./defaults.mjs";
 import { Door } from "./door.mjs";
 import { Backup, OWN, cleanKey, newKey } from "./backup.mjs";
 import { Node, PUBLIC_READ } from "./node.mjs";
+import { mayCost } from "./shelf.mjs";
 import { KINDLING, MARKET, Storage } from "./storage.mjs";
 import { news, send } from "./alerts.mjs";
 import { checkWindows, mayWork } from "./power.mjs";
@@ -142,11 +143,11 @@ export class Box {
     useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); },
     showKey: async ({ password }) => { await this.open.login({ password }); return { key: this.settings.value.recoveryKey }; },
     /** Uses the network. On a new box with an old key, it looks for what is there. */
-    useNetwork: async ({ maxPrice, ...wants }) => {
+    useNetwork: async ({ maxRate, ...wants }) => {
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");
-      if (maxPrice && !(maxPrice > 0)) throw new Error("Give the most to pay, or leave it empty.");
+      if (maxRate && !(maxRate > 0)) throw new Error("Give the most to pay, or leave it empty.");
       const now = chosen("network", wants);
-      this.settings.change((s) => { Object.assign(s, now, { maxPrice: maxPrice || null }); if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); }); this.storage.wants();
+      this.settings.change((s) => { Object.assign(s, now, { maxRate: maxRate || null }); if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); }); this.storage.wants();
       await this.storage.open(); this.#soon();
     },
     find: () => { if (!this.storage.on) throw new Error("Use the network first."); this.job("find", null, () => this.storage.find()); },
@@ -154,16 +155,18 @@ export class Box {
       if (!(this.disk && existsSync(this.disk))) throw new Error("No disk is connected. Add a line for /disk in the Compose file.");
       this.settings.change((s) => { if (!s.places.some((p) => p.kind === "disk")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "disk", name: "Your own disk", path: join(this.disk, "backup") }); });
     },
-    /** Room for others' backups, in GB, and its price for a GB a week. */
-    offer: async ({ on, gigabytes, price, ...given }) => {
+    /** Room for others' backups, in GB, and its rate: coin for a TB for a block. */
+    offer: async ({ on, gigabytes, rate, ...given }) => {
       const now = on && chosen("keeper", given);
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first: what you earn is behind it.");
       if (on) {
-        if (!(gigabytes >= 1) || !Number.isSafeInteger(price) || price < 1) throw new Error("Give at least 1 GB, and a price that is a whole number.");
+        if (!(gigabytes >= 1) || !(mayCost(rate) && rate > 0)) throw new Error("Give at least 1 GB, and a price above nothing.");
         const disk = await statfs(this.data), free = disk.bavail * disk.bsize + this.storage.view().keep.used; if (gigabytes * 1e9 > free) throw new Error(`This disk has ${Math.floor(free / 1e9)} GB to give at most.`);
       }
-      this.settings.change((s) => { s.offer = on ? { ...s.offer, ...now, on: true, bytes: Math.round(gigabytes * 1e9), price } : { ...s.offer, on: false }; }); await this.storage.open(); this.#soon();
+      this.settings.change((s) => { s.offer = on ? { ...s.offer, ...now, on: true, bytes: Math.round(gigabytes * 1e9), rate } : { ...s.offer, on: false }; }); await this.storage.open(); this.#soon();
     },
+    /** What one other server may owe, by its name on the list; null for what anyone may. */
+    trust: ({ id, coin }) => { if (!/^[a-z0-9]{1,200}$/.test(id)) throw new Error("Give its name on the list."); if (coin !== null && !(Number.isSafeInteger(coin) && coin >= 0)) throw new Error("Give a whole number of coin."); this.settings.change((s) => { const l = (s.offer.limits ??= {}); if (coin === null) delete l[id]; else l[id] = coin; }); },
     burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },
     removePlace: async ({ id }) => { this.#place(id); this.settings.change((s) => { s.places = s.places.filter((p) => p.id !== id); }); this.state.change((s) => { delete s.places[id]; }); },
     chooseApp: ({ name, on }) => { if (!this.backup.apps().includes(name)) throw new Error("No such app."); this.settings.change((s) => { s.skipApps = s.skipApps.filter((a) => a !== name); if (!on) s.skipApps.push(name); }); },

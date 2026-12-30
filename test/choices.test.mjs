@@ -39,16 +39,16 @@ test("an owner decides over how many boxes a file goes and how many may be lost"
   Object.assign(s, { wanted: 25, stretch: 2.5 }); for (const path of [...kept.keys()].slice(0, 4)) kept.delete(path); assert.deepEqual(await s.get("data", name), body); server.close(); server.closeAllConnections();
 });
 test("a keeper names its price for a proof, an owner the most it takes, and both sign it", async () => {
-  const entry = (o) => parseEntry("k", JSON.stringify({ at: "http://x", price: 1, free: 1, ...o })); assert.equal(entry({}).proof, 10); assert.equal(entry({ proof: 50 }).proof, 50); assert.equal(entry({ proof: 0 }), null);
-  const net = (o) => new Network({ ledger: { day: 1440 }, recoveryKey: "K", state: held({ members: {}, disputes: {}, dropped: {} }), bytes: 1e6, ...o }), e = { id: "k", burned: 1, late: 0, broken: 0, answer: 60, grace: 30, hold: 20160 };
+  const entry = (o) => parseEntry("k", JSON.stringify({ at: "http://x", rate: 1, free: 1, ...o })); assert.equal(entry({}).proof, 10); assert.equal(entry({ proof: 50 }).proof, 50); assert.equal(entry({ proof: 0 }), null);
+  const net = (o) => new Network({ ledger: { day: 1440 }, recoveryKey: "K", state: held({ members: {}, disputes: {}, dropped: {} }), bytes: 1e6, ...o }), e = { id: "k", burned: 1, late: 0, broken: 0, answer: 60, hold: 20160 };
   assert.ok(net().suits({ ...e, proof: 20 })); assert.ok(!net().suits({ ...e, proof: 21 })); assert.ok(net({ proofMost: 50 }).suits({ ...e, proof: 50 }));
   const bodies = [], l = Object.assign(new Ledger(), { market: "m", address: "HOST", fee: 1n, day: 1440, height: async () => 100, tx: { recordsBody: (x) => x }, sdk: { signTransactionBody: (b) => { bodies.push(b); return { publicKey: "", signature: "" }; }, addressFromMultikey: () => "HOST", verifyPreimage: () => true, transactionSigningPreimage: () => "", encodeTransactionBody: () => ({}) } });
   const t = { owner: "A", nonce: 0, old: null, height: 100, fee: 30 }, w = { root: "r", files: 1, hold: 20160, answer: 60 }, s = await l.signRoot({ ...t, ...w, pay: 50 });
   assert.equal(s.value.split(" ")[4], "50"); assert.equal(bodies[0].fee, 30n, "the owner pays the fee, and says how much"); assert.ok(l.accepts("HOST", t, s, { ...w, pay: 50 })); assert.ok(!l.accepts("HOST", t, s, { ...w, pay: 20 }));
 });
 test("a keeper decides when to fetch what it earned, and how long a line may get", async () => {
-  const run = async (offer) => { let now = 1e12, n = 0; const a = { opened: now, received: 1e6, spent: 0 }, k = { offer, accounts: { a }, edit: (_, f) => f(a), now: () => now, log: () => {}, money: { sent: async () => n, collect: async () => { n++; } } }; for (let d = 0; d < 30; d++) { now += DAY; a.spent += 100; await collect(k, "me"); if (a.taking) { a.taken = (a.taken ?? 0) + a.taking.amount; delete a.taking; } } return n; };
-  assert.equal(await run(start("keeper")), 4); assert.equal(await run({ collect: 500, every: 1 }), 6); assert.equal(await run({ collect: 10, every: 15 }), 2);
+  const run = async (offer) => { let n = 0; const a = { store: 100 / 1440, serve: 0, billed: 0, at: 0, since: 0, received: 1e6 }, k = { height: 0, offer, accounts: { a }, edit: (_, f) => f(a), log: () => {}, money: { sent: async () => n, collect: async () => { n++; } } }; for (let d = 0; d < 30; d++) { k.height += 1440; await collect(k, "me"); if (a.taking) { a.taken = (a.taken ?? 0) + a.taking.amount; delete a.taking; } } return n; };
+  assert.equal(await run(start("keeper")), 4); assert.equal(await run({ collect: 500, every: 1440 }), 6); assert.equal(await run({ collect: 10, every: 15 * 1440 }), 2);
   const line = new Line({ rate: () => 1, weight: () => 1, queue: () => 2, now: () => 0 }), got = []; for (let i = 0; i < 5; i++) line.turn("a", 1e6).then((x) => got.push(x)); await null; await null; assert.deepEqual(got, [true, false, false], "one goes, two wait"); clearTimeout(line.timer);
 });
 test("an owner decides how often to back up, check and practise, and when to be told", () => {

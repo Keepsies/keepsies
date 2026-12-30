@@ -43,7 +43,7 @@ await onChains(26740, async ({ root, node, HEARTH, send, until, say, ends }) => 
   await there("docker", "exec", bob.c, "sh", "-c", "mkdir -p /apps/notes && head -c 8000000 /dev/urandom > /apps/notes/a");
   const at = async (b) => (await b.call("status")).storage, addresses = await until("their addresses", async () => { const s = await Promise.all([...keepers, ann, bob].map(at)); return s.every((x) => x.address && x.keep.address) && s; }, 90);
   await send(market, addresses.map((s) => ({ to: s.address, amount: 500n }))); await send(kindling, addresses.slice(0, 4).map((s) => ({ to: s.keep.address, amount: 100n })));
-  for (const k of keepers) await k.call("offer", { on: true, gigabytes: 1, price: 100 });
+  for (const k of keepers) await k.call("offer", { on: true, gigabytes: 1, rate: 100 });
   await until("the burns", async () => { for (const k of keepers) if (!k.burned && (await at(k)).keep.kindling > 50) { await k.call("burn", { amount: 50 }); k.burned = true; } return keepers.every((k) => k.burned); }, 200);
   await until("all on the list", async () => (await Promise.all(keepers.map(at))).every((s) => s.keep.listed), 300); await sleep(6000); say("four keepers on the list, known only by the tickets of their doors");
   const done = async (b, seconds = 400) => { let s; await until(`${b.name}'s job`, async () => !(s = await b.call("status")).busy, seconds); assert.ok(s.last.ok, `${b.name}: ${s.last.error}`); return s; };

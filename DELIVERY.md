@@ -49,12 +49,12 @@ are traded, **storage** and **serving**, each counted by itself. Neither pays fo
 | **Storage** | The files stay, and are announced | The size, at the keeper's own price | Coin, a sponsor's coin, or storage in return |
 | **Serving** | A part of the line while it is busy | Nothing fixed: the part is what is given for this release of all that is given for those now sending | Coin, a sponsor's coin, or service in return |
 
-**Storage in return.** Two keepers that keep for each other set one bill against the other, each at its keeper's own price, and coin pays the rest.
-So nobody has to agree what a GB is worth, and neither gains or loses by the swap. Backups and public files are both on the bill. Each side sees what it keeps
-and checks what is kept for it, and only as much is set off as both say: one that denies the swap has none. An owner who swaps backups tells that keeper which keeper is its own, so it is a choice.
+**In return.** Two keepers that keep or serve for each other have one running count of who owes whom, in coin ([NETWORK.md](NETWORK.md)): each one's
+bill at its own keeper's price, block by block. What is even costs nothing and coin pays the rest. So nobody has to agree what a GB is
+worth. Backups and public files are both on it. To have one, a box shows which keeper is its own, so it is a choice.
 
 **Service in return.** This is Bitswap's idea with one change. Bitswap counts the bytes a peer sent you; here they go to your visitors, and a keeper can pose as those, so
-you measure the speed instead. Each side gives the other as much of its line as the other's is worth to its own apps, and coin pays the difference.
+you measure the speed instead. Each side names what the other's line is worth to its own apps, and that goes on the count.
 
 **A quiet line is anyone's.** Capacity nobody wants earns nothing either way. For the same reason files no longer paid for stay on the disk, not
 served, until someone who pays wants the room.
@@ -63,21 +63,20 @@ served, until someone who pays wants the room.
 
 **A sponsor** is anyone who wants a release served: a fan, a company, another app. It pays for the room, for serving, or for both, looks at the speed for itself, and needs no leave.
 
-A keeper signs for accounts of its own, so nobody can claim what another gives. Coin is paid a few days ahead, and what is given in return never is: one that stops serving loses its part of
-the line at the next look, and its room takes coin once it was away for as long as the other allows. So a short fault costs nobody's files.
+A keeper signs for accounts of its own, so nobody can claim what another gives. Coin is paid a few days ahead. One that stops serving is let go once it was away for as long as the other allows; nothing more goes on the count for it, and it pays coin for its own.
 
 **Who decides what**
 
 | A keeper sets | An app sets |
 |---|---|
 | Whether it keeps, whether it delivers | How many keepers |
-| Its price for a GB a week, and how much room | What it gives a week in all |
+| Its price for a TB a block, and how much room | What it gives a block in all |
 | How fast a line it gives | The most it pays for a GB; none given is twice the usual |
-| How many accounts that never gave anything it remembers | How many days it pays ahead |
+| How much another may owe, for all or for one; how many that never gave anything it remembers | How many blocks it pays ahead |
 | | How slow is slow, how long one may be away, and when it may come back |
 
 Each has a value to begin with, and every one can be changed. What is left in the code is how the trade itself works (a part of the line for a part of
-what is given, the week's worth by speed) and bounds that keep one stranger from filling the memory.
+what is given, the budget by speed) and bounds that keep one stranger from filling the memory.
 
 **No keeper claims a speed.** Its list entry has no place for one. The chain counts minutes, and a page needs an answer in less than a second, so a
 claim could not be enforced. What can be, in blocks, is how long a keeper may take to show that it has a file (DESIGN.md); here the app looks for itself, and its coin follows.
@@ -86,9 +85,9 @@ There is no price for a GB, no allowance and no count of what was sent. Nobody c
 the GB rewards false readers, and a fixed price with an allowance rewards serving as little as
 one can. Here nothing is said that anyone has to believe:
 
-- **The keeper sees the coin.** Each app or sponsor has an address of its own at each keeper. What it got runs down by the week at the pace
+- **The keeper sees the coin.** Each app or sponsor has an address of its own at each keeper. What it got runs down by the block at the pace
   it named, whatever is served. When what is given for the room no longer covers it, the keeper answers 402 and stops announcing the release. Time without credit is not charged.
-- **The app sees the speed.** It fetches a block now and then, with the same request as a page, and shares out its week's worth by how fast each
+- **The app sees the speed.** It fetches a block now and then, with the same request as a page, and shares out its budget by how fast each
   keeper was, after each one's room. Everyone is paid three days ahead, and those that give nothing are paid nothing more.
 
 | What happens | What comes of it |
@@ -96,7 +95,7 @@ one can. Here nothing is said that anyone has to believe:
 | A keeper makes up visitors | Nothing: its pay does not depend on them |
 | A keeper is slow, for whatever reason | Its coin goes to faster ones. Under a quarter of the fastest for a day, and another is hired if there is one |
 | A keeper takes in too many apps | All get less, and they leave |
-| A keeper says it gives more in return than it does | It is paid less coin, and given no more |
+| A keeper denies what is kept or served for it | It is paid that much in coin, and by the same count owes it: its own files are no longer paid for |
 | A sponsor stops | The release has that much less; when nothing covers the room it is not served, unless the app pays |
 | A keeper sends altered files | Let go at once and for good; it keeps what it was paid ahead |
 | Someone floods one app | That app gets slow there. Its bill stays, and the others keep their part |

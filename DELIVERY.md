@@ -77,6 +77,9 @@ Two details for the build. A node's pins are lost when it is wiped, so the keepe
 again at each start. And Kademlia returns only nodes with a reachable address, with the web address the node
 declares: the keeper's files must answer on that same host.
 
+To check before a release: a node that has found one keeper answers from memory until that record expires, about 20 minutes, so it may
+miss keepers that announced later. Read in Ivy's `discoverProviders`, not yet tested.
+
 ## Order of work
 
 1. **Prove the path.** Three keepers with nodes of their own and one page in a real browser: publish, find through Kademlia, fetch,

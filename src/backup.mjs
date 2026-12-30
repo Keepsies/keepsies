@@ -9,10 +9,8 @@ import { run } from "./process.mjs";
 import { findDatabases } from "./databases.mjs";
 
 const HOUR = 3600_000, DAY = 24 * HOUR;
-export const PARTS = 8; // a check reads one part of a copy; all of it in this many
 const SNAPSHOT = join(dirname(fileURLToPath(import.meta.url)), "snapshot-sqlite.mjs");
 const CHECK = join(dirname(fileURLToPath(import.meta.url)), "check-sqlite.mjs");
-const SPARE = 2e9; // a drill leaves this much of the disk free
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no I, O, 0 or 1
 
 /** 160 random bits, written to be copied by hand. */
@@ -137,7 +135,7 @@ export class Backup {
     }
     for (const { path, kind } of found.servers) {
       exclude.push(join(source, path));
-      if (Date.now() - found.newestDump > 2 * DAY) problems.push(`The ${kind} database in ${path || app} is not backed up: ${app} needs a daily dump beside it.`);
+      if (Date.now() - found.newestDump > this.#stale()) problems.push(`The ${kind} database in ${path || app} is not backed up: ${app} needs a fresh dump beside it.`);
     }
     if (found.unreadable.length) problems.push(`${found.unreadable.length} folders could not be read, such as ${found.unreadable[0]}.`);
     return { source, staged: existsSync(staged) ? staged : null, exclude, problems };
@@ -176,10 +174,10 @@ export class Backup {
    * keepers are asked for blocks at random every hour, so here the index is enough.
    */
   async check(place) {
-    const part = (this.state.value.places[place.id]?.part ?? 0) % PARTS + 1;
+    const { checkParts } = this.settings.value, part = (this.state.value.places[place.id]?.part ?? 0) % checkParts + 1;
     try {
       await this.reach(place);
-      await this.restic(place, ["check", "--no-cache", ...(place.kind === "disk" ? [`--read-data-subset=${part}/${PARTS}`] : [])]);
+      await this.restic(place, ["check", "--no-cache", ...(place.kind === "disk" ? [`--read-data-subset=${part}/${checkParts}`] : [])]);
       this.#note(place, (p) => { p.checked = Date.now(); p.checkTried = p.checked; p.part = part; delete p.damage; });
     } catch (e) {
       // Out of reach is not damage: a place that went away during the check is asked again later.
@@ -229,7 +227,7 @@ export class Backup {
         await rm(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
         try {
           const bytes = JSON.parse((await this.restic(place, ["stats", ...fresh, "--mode", "restore-size", "--json", snapshot.id], options)).out).total_size, disk = await statfs(dir);
-          if (disk.bavail * disk.bsize < bytes + SPARE) { r.gaps.push(`${name} was not tried: this box has no room for its ${Math.ceil(bytes / 1e9)} GB.`); continue; }
+          if (disk.bavail * disk.bsize < bytes + this.settings.value.leaveFree * 1e9) { r.gaps.push(`${name} was not tried: this box has no room for its ${Math.ceil(bytes / 1e9)} GB.`); continue; }
           const began = Date.now(); await this.#fetch(place, snapshot, dir, fresh, options); r.ms += Date.now() - began; r.bytes += bytes;
         } catch (e) {
           if (e.kind !== "failed" || /no space left/i.test(e.message)) throw e;
@@ -253,32 +251,35 @@ export class Backup {
     for (const { id } of latest.values()) {
       const small = [];
       await this.restic(place, ["ls", "--json", id], { onLine: (l) => { try { const n = JSON.parse(l); if (n.type === "file" && n.size < 20e6) { small.push(n); if (small.length > 5000) small.splice(Math.floor(Math.random() * small.length), 1); } } catch {} } });
-      for (const f of small.sort(() => Math.random() - 0.5).slice(0, 3)) { let n = 0; await this.restic(place, ["dump", id, f.path], { onLine: () => { n++; } }); files++; }
+      for (const f of small.sort(() => Math.random() - 0.5).slice(0, this.settings.value.practiseFiles)) { let n = 0; await this.restic(place, ["dump", id, f.path], { onLine: () => { n++; } }); files++; }
     }
     this.#note(place, (p) => { p.practised = Date.now(); p.practisedFiles = files; });
     return files;
   }
-  /** Drops old backups: keeps 7 daily, 4 weekly, 12 monthly. On a disk only: keepers delete nothing yet. */
+  /** Drops old backups: keeps as many daily, weekly and monthly ones as its owner says. On a disk only: keepers delete nothing yet. */
   async tidy(place) {
+    const { keepDaily, keepWeekly, keepMonthly } = this.settings.value; if (!(keepDaily + keepWeekly + keepMonthly)) throw new Error("Your settings keep no backup at all. Keep at least one.");
     if (place.kind !== "disk") throw new Error("The network keeps every backup for now.");
     await this.reach(place);
-    await this.restic(place, ["forget", "--prune", "--group-by", "tags", "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12"]);
+    await this.restic(place, ["forget", "--prune", "--group-by", "tags", "--keep-daily", String(keepDaily), "--keep-weekly", String(keepWeekly), "--keep-monthly", String(keepMonthly)]);
     this.#note(place, (p) => { p.tidied = Date.now(); });
   }
+  /** How old the newest backup may be before it is trouble. */
+  #stale() { const { backupEvery, staleDays } = this.settings.value; return (backupEvery - 1 + staleDays) * DAY; }
   /** What is due now, most urgent first: { what, place? } or null. `heavy`: whether heavy work may run. */
   due(now = Date.now(), heavy = true) {
     const s = this.settings.value, st = this.state.value;
     if (!s.started || !s.keyConfirmed || !s.places.length) return null;
     const at = new Date(now); at.setHours(s.backupHour, 0, 0, 0);
-    const slot = at.getTime() > now ? at.getTime() - DAY : at.getTime();
+    if (at.getTime() > now) at.setDate(at.getDate() - 1); at.setDate(at.getDate() - s.backupEvery + 1); const slot = at.getTime();
     const failed = s.places.some((p) => (st.places[p.id]?.saved ?? 0) < slot);
-    if ((st.tried ?? 0) < slot || (failed && now - st.tried > HOUR)) return { what: "backup" };
+    if ((st.tried ?? 0) < slot || (failed && now - st.tried > s.retryHours * HOUR)) return { what: "backup" };
     for (const place of s.places) {
-      const p = st.places[place.id]; if (!p?.saved || now - (p.checkTried ?? 0) < 6 * HOUR) continue;
+      const p = st.places[place.id]; if (!p?.saved || now - (p.checkTried ?? 0) < s.recheckHours * HOUR) continue;
       const age = now - (p.checked ?? 0);
-      // A week, or two when heavy work is not allowed: a check is never put off for good.
-      if (age > 7 * DAY && (heavy || age > 14 * DAY)) return { what: "check", place };
-      if (heavy && now - (p.practised ?? 0) > 30 * DAY) return { what: "practise", place };
+      // Its time, or twice that when heavy work is not allowed: a check is never put off for good.
+      if (age > s.checkDays * DAY && (heavy || age > 2 * s.checkDays * DAY)) return { what: "check", place };
+      if (heavy && now - (p.practised ?? 0) > s.practiseDays * DAY) return { what: "practise", place };
     }
     return null;
   }
@@ -291,7 +292,7 @@ export class Backup {
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
       if (p.damage) list.push({ key: `${id} damage`, text: `The copy at ${name} is damaged: ${p.damage.message}` });
       else if (p.error && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
-      if (p.saved && !p.damage && now - p.saved > 2 * DAY) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });
+      if (p.saved && !p.damage && now - p.saved > this.#stale()) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });
     }
     for (const [app, texts] of Object.entries(st.problems ?? {})) for (const x of texts) list.push({ key: `${app} ${x}`, text: `${app}: ${x}` });
     return list;
@@ -302,7 +303,7 @@ export class Backup {
     if (!s.keyConfirmed || !s.places.length) return { level: "none", reasons };
     const good = s.places.some(({ id, kind }) => {
       const p = st.places[id] ?? {};
-      return kind !== "disk" && p.saved && !p.damage && p.error?.kind !== "gone" && now - p.saved <= 2 * DAY && p.checked && now - p.checked < 21 * DAY;
+      return kind !== "disk" && p.saved && !p.damage && p.error?.kind !== "gone" && now - p.saved <= this.#stale() && p.checked && now - p.checked < 3 * s.checkDays * DAY;
     });
     return { level: reasons.length ? "trouble" : good ? "safe" : "started", reasons };
   }

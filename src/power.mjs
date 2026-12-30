@@ -1,6 +1,6 @@
 // May heavy work run now? A timetable, and a switch other software can set.
+import { start } from "./choices.mjs";
 const minutes = (hhmm) => { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm); if (!m) throw new Error(`${hhmm}: give a time as 20:00`); return m[1] * 60 + +m[2]; };
-export const SWITCH_LASTS = 3600_000;
 
 /** Checks a timetable: [{ days: [0-6, Sunday 0], from, to }]. A window that ends before it starts runs past midnight. */
 export function checkWindows(windows) {
@@ -20,9 +20,9 @@ export function inWindow(windows, now) {
     return (days.includes(day) && at >= a) || (days.includes((day + 6) % 7) && at < b);
   });
 }
-/** { allowed, why }. The switch rules while it was set in the last hour. */
-export function mayWork({ windows, always, flip }, now = new Date()) {
-  if (flip && now - flip.at < SWITCH_LASTS && now - flip.at >= 0) return { allowed: flip.on, why: "switch" };
+/** { allowed, why }. The switch rules for `switchHours` after it was set. */
+export function mayWork({ windows, always, flip }, now = new Date(), { switchHours } = start("power")) {
+  if (flip && now - flip.at < switchHours * 3600_000 && now - flip.at >= 0) return { allowed: flip.on, why: "switch" };
   if (always) return { allowed: true, why: "always" };
   return { allowed: inWindow(windows, now), why: "timetable" };
 }

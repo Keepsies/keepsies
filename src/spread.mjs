@@ -7,14 +7,15 @@
 import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
+import { start } from "./choices.mjs";
 import { decode, encode } from "./code.mjs";
 import { fileLeaf, fileTree } from "./merkle.mjs";
 import { HEAD as PART, SEAL, answers, rootOf } from "./shelf.mjs";
 
 const V2 = "application/vnd.x.restic.rest.v2", TYPES = ["data", "index", "keys", "snapshots"], RECENT = 8, HEAD = SEAL + PART;
-export const MOST = 25; // parts of a file, when there are as many keepers
-/** How a file is cut for so many keepers: any m of n parts make it whole. It takes 2.5 times its room. */
-export const codeFor = (keepers) => { const n = Math.min(MOST, keepers), m = Math.max(1, Math.floor(n / 2.5)); return { m, n, enough: Math.min(n, m + Math.max(1, (n - m) >> 1)) }; };
+const { wanted: WANTED, stretch: STRETCH } = start("network"); // parts of a file, when there are as many keepers; times its size they take
+/** How a file is cut for so many keepers: any m of n parts make it whole. It takes `stretch` times its room. */
+export const codeFor = (keepers, wanted = WANTED, stretch = STRETCH) => { const n = Math.min(wanted, keepers), m = Math.max(1, Math.floor(n / stretch)); return { m, n, enough: Math.min(n, m + Math.max(1, (n - m) >> 1)) }; };
 const sha256 = (x) => createHash("sha256").update(x).digest("hex");
 /** Blocks to ask for that nobody can foresee: [file, block] each. */
 export const pick = (files, n = 100) => Array.from({ length: n }, () => [randomInt(files), randomInt(2 ** 32)]);
@@ -31,7 +32,8 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 
 export class Spread {
   /** keepers: () => [{ id, url, user, password }]; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set() }); }
+  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
+  #code(keepers) { return codeFor(keepers, this.wanted, this.stretch); }
   async #ask(k, path, { method = "GET", body, timeout = this.timeout, headers = {} } = {}) {
     // A box that is gone does not say so: each request to it would wait in vain. One of them finds out if it is back.
     if (Date.now() < this.silent.get(k.id)) throw new KeeperError("unreachable", "is silent"); if (this.silent.has(k.id)) this.silent.set(k.id, Date.now() + AGAIN);
@@ -78,7 +80,7 @@ export class Spread {
   async put(type, name, body) {
     const config = type === "config", path = config ? type : `${type}/${name}`;
     if (!config && sha256(body) !== name) throw new KeeperError("bad", "The file does not match its name.");
-    const line = this.order(path), code = codeFor(line.length), { m, n, enough } = config ? { ...code, m: 1 } : code;
+    const line = this.order(path), code = this.#code(line.length), { m, n, enough } = config ? { ...code, m: 1 } : code;
     if (!n) throw new KeeperError("unreachable", "There are no keepers.");
     const { done, errors } = await this.#deal(path, encode(body, m, n).map((p, i) => this.#wrap(path, i, { m, n }, body.length, p)), line);
     if (done < enough) throw new KeeperError(errors.every((e) => e.kind === "full") ? "full" : "unreachable", "Too few keepers took it.");
@@ -94,7 +96,7 @@ export class Spread {
   }
   /** { body, m, n, at: Map(part number => keeper) } of a file. */
   async #gather(path) {
-    const line = this.order(path), likely = line.splice(0, codeFor(line.length).n), parts = new Map(), at = new Map(); let away = false, need = codeFor(likely.length + line.length).m, code = null;
+    const line = this.order(path), likely = line.splice(0, this.#code(line.length).n), parts = new Map(), at = new Map(); let away = false, need = this.#code(likely.length + line.length).m, code = null;
     if (path === "config") need = 1;
     const next = () => { const from = likely.length ? likely : line, load = (k) => this.busy.get(k.id) ?? 0; if (!from.length) return null; const k = from.reduce((a, b) => (load(b) < load(a) ? b : a)); from.splice(from.indexOf(k), 1); return k; };
     while (parts.size < need) {
@@ -160,7 +162,7 @@ export class Spread {
     for (const type of TYPES) for (const name of (await this.holdings(type)).has.keys()) if (!files.has(`${type}/${name}`)) files.set(`${type}/${name}`, []);
     for (const [path, holders] of files) try {
       const line = this.order(path), there = new Map(); for (const [k, h] of holders) if (!there.has(h.i)) there.set(h.i, k);
-      const full = Math.min(holders[0]?.[1].n ?? codeFor(line.length).n, line.length); if (there.size >= full) continue;
+      const full = Math.min(holders[0]?.[1].n ?? this.#code(line.length).n, line.length); if (there.size >= full) continue;
       const { body, m, n } = await this.#gather(path), holding = new Set(holders.map(([k]) => k.id));
       const missing = encode(body, m, n).map((p, i) => [i, p]).filter(([i]) => !there.has(i)).slice(0, full - there.size).map(([i, p]) => this.#wrap(path, i, { m, n }, body.length, p));
       const { done } = await this.#deal(path, missing, line.filter((k) => !holding.has(k.id))); made += done; if (done < missing.length) short++;

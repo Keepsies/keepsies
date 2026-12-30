@@ -3,6 +3,7 @@
 // be slow, gone or lying, and all that costs is a turn.
 import { CHUNK, LIMITS, readFile, readList } from "../release.mjs";
 
+// What an app that says nothing gets.
 const PATIENCE = 4000, LONGEST = 30_000, FIRST = 4; // ms a keeper has for a block before another is asked too, and at most; keepers asked for the first one
 /** Where a keeper serves its files: on the host of the web address its node declares. */
 export function base(address) { const u = new URL(address); u.protocol = { "wss:": "https:", "ws:": "http:" }[u.protocol] ?? u.protocol; return u.origin; }
@@ -13,8 +14,8 @@ export async function readBlock(sdk, keeper, root, cid, signal) {
 }
 
 export class Release {
-  /** nodes: public read addresses of Lattice nodes, any of which can look a keeper up. */
-  constructor({ sdk, root, nodes, patience = PATIENCE, most = 64 * CHUNK, log = () => {} }) { Object.assign(this, { sdk, root, nodes, patience, most, log, keepers: [], from: new Map(), failed: [] }); }
+  /** nodes: public read addresses of Lattice nodes, any of which can look a keeper up. patience, longest, wide: the app's to choose. */
+  constructor({ sdk, root, nodes, patience = PATIENCE, longest = LONGEST, wide = FIRST, most = 64 * CHUNK, log = () => {} }) { Object.assign(this, { sdk, root, nodes, patience, longest, wide, most, log, keepers: [], from: new Map(), failed: [] }); }
   /** Asks each node in turn until one knows somebody. */
   async find() {
     for (const node of this.nodes) try {
@@ -33,7 +34,7 @@ export class Release {
       let timer; const more = () => {
         clearTimeout(timer); const keeper = line.shift(); if (!keeper) { if (!out) fail(new Error(`No keeper gave ${cid}.`)); return; }
         out++; timer = setTimeout(more, this.patience);
-        readBlock(this.sdk, keeper, this.root, cid, AbortSignal.any([stop.signal, AbortSignal.timeout(LONGEST)])).then((bytes) => {
+        readBlock(this.sdk, keeper, this.root, cid, AbortSignal.any([stop.signal, AbortSignal.timeout(this.longest)])).then((bytes) => {
           if (stop.signal.aborted) return; stop.abort(); clearTimeout(timer); this.from.set(keeper, (this.from.get(keeper) ?? 0) + bytes.length);
           // The one that was quickest leads from now on.
           if (this.keepers[0] !== keeper) this.keepers = [keeper, ...this.keepers.filter((k) => k !== keeper)]; done(bytes);
@@ -47,7 +48,7 @@ export class Release {
   }
   async open() {
     this.keepers = await this.find(); let first = true;
-    this.files = readList(this.sdk, await readFile(this.sdk, (cid) => { const wide = first ? FIRST : 1; first = false; return this.#block(cid, wide); }, this.root, this.most)); return this;
+    this.files = readList(this.sdk, await readFile(this.sdk, (cid) => { const wide = first ? this.wide : 1; first = false; return this.#block(cid, wide); }, this.root, this.most)); return this;
   }
   /** A file of the release: { type, bytes }. */
   async get(path) { const root = this.files.get(path); if (!root) throw new Error(`No ${path} in this release.`); return readFile(this.sdk, (cid) => this.#block(cid), root, this.most); }

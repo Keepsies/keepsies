@@ -14,9 +14,9 @@ const DAY = 24 * 3600_000, WEEK = 7 * DAY, ADDRESS = /^[a-z0-9]{1,200}$/;
 /**
  * What an app wants, each its own to change: how many keepers; what all of them get in a week, for room and serving, in coin or in return, 0 to leave it to sponsors; the days each is paid ahead,
  * which is all that a bad one can take; the part of the fastest one's speed below which one is slow; the days one may be away or slow before another
- * is hired in its place, and the days until it may come back; and the most to pay for a GB a week, null for twice the usual.
+ * is hired in its place, and the days until it may come back; and the most to pay for a GB a week, null for `over` times the usual.
  */
-export const WANTS = { wanted: 3, weekly: 30, ahead: 3, slow: 1 / 4, away: 1, back: 7, maxPrice: null };
+export const WANTS = { over: 2, wanted: 3, weekly: 30, ahead: 3, slow: 1 / 4, away: 1, back: 7, maxPrice: null };
 /** How fast a keeper gives one of a release's blocks, in bytes a second. Throws when it does not, with kind "bad" when it gives something else. */
 export const timing = (sdk, root, cids, longest = 30_000) => async (at) => { const t = performance.now(), { length } = await readBlock(sdk, at, root, cids[randomInt(cids.length)], AbortSignal.timeout(longest)); return length / Math.max(1e-3, (performance.now() - t) / 1000); };
 
@@ -41,7 +41,7 @@ export class Patron {
   }
   /** Those that could be hired, in the order of the same draw as for backups, those that something is kept for here first: there it costs less coin. */
   async #others() {
-    const all = await this.ledger.keepers(), most = this.maxPrice ?? 2 * usualPrice(all), out = this.state.value.dropped, now = this.now(), partners = this.swap.partners();
+    const all = await this.ledger.keepers(), most = this.maxPrice ?? this.over * usualPrice(all), out = this.state.value.dropped, now = this.now(), partners = this.swap.partners();
     return draw(all.filter((e) => e.web && !this.not.includes(e.id) && e.id !== this.swap.wallet?.address && !this.members[e.id] && !(out[e.id] && (out[e.id].until ?? Infinity) > now) && !e.broken && e.price <= most)).sort((a, b) => partners.has(b.id) - partners.has(a.id));
   }
   #floors() { return Object.values(this.members).reduce((n, m) => n + least(this.bytes, m.price), 0); }

@@ -8,6 +8,7 @@
 // What is sent is not counted, so there is nothing to lie about.
 import http from "node:http";
 import { Delivery, NAME } from "./delivery.mjs";
+import { start } from "./choices.mjs";
 import { Line } from "./line.mjs";
 import { Swap } from "./swap.mjs";
 import { collect, income } from "./till.mjs";
@@ -19,17 +20,17 @@ export const least = (bytes, price) => (bytes / 1e9) * price;
 
 export class Host {
   /**
-   * As a Keeper: settings.offer.web is { on, bytes, line, waiting }, waiting the accounts it remembers that never gave anything, line the bytes a second it may send: a little less than the real line, or the shares are not kept. offer.price is that of a GB kept a week. pin and unpin: on its own node.
+   * As a Keeper: settings.offer.web is { on, bytes, line, waiting }, waiting the accounts it remembers that never gave anything, queue the turns an app may wait for, line the bytes a second it may send: a little less than the real line, or the shares are not kept. offer.price is that of a GB kept a week. pin and unpin: on its own node.
    * swap: this box's dealings with other keepers.
    */
   constructor({ dir, sdk, settings, state, money, pin, unpin, swap = new Swap(money), log = () => {}, now = Date.now }) {
     // Its addresses are not those of backups, or one payment could count for both.
     const own = (id) => `web ${id}`; Object.assign(this, { settings, state, swap, log, now, told: new Map(), money: { addressFor: (id) => money.addressFor(own(id)), sent: (id) => money.sent(own(id)), collect: (id, o) => money.collect(own(id), o), received: (a) => money.received(a) } });
     swap.holders.push(this);
-    this.line = new Line({ rate: () => this.offer.line, weight: (root) => this.serving(root) || Number.MIN_VALUE });
+    this.line = new Line({ queue: () => this.offer.queue, rate: () => this.offer.line, weight: (root) => this.serving(root) || Number.MIN_VALUE });
     this.delivery = new Delivery({ dir, sdk, pin, unpin, log, pays: (root) => this.#covered(root), turn: async (root, bytes, gone) => this.#covered(root) && this.line.turn(root, bytes, gone) });
   }
-  get offer() { const { price, web } = this.settings.value.offer; return { on: false, bytes: 0, line: 1e6, waiting: 1000, ...web, price }; }
+  get offer() { const { price, web } = this.settings.value.offer; return { ...start("keeper"), queue: 256, ...this.settings.value.offer, on: false, bytes: 0, line: 1e6, ...web, price }; }
   get accounts() { return this.state.value.accounts; }
   edit(id, f) { this.state.change((s) => { f(s.accounts[id]); }); }
   #credit(id) { const a = this.accounts[id]; return a.received ? a.received - a.spent - (a.store + a.serve) * Math.max(0, this.now() - a.at) / WEEK : 0; }

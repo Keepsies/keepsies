@@ -5,21 +5,21 @@
 // ships with Hearth, to read and write chains. Short of a dispute, nothing here says who stores what.
 import { hkdfSync } from "node:crypto";
 import { join } from "node:path";
-import { ANSWER, GRACE, HOLD, mayKeep, mayTake, readRoot, rootValue } from "./shelf.mjs";
+import { start } from "./choices.mjs";
+import { ANSWER, GRACE, HOLD, mayKeep, mayTake, readRoot, rootValue, PROOF } from "./shelf.mjs";
 
-const PREFIX = "storage/", ASK = 10n, SLACK = 10; // what an answer is paid; blocks for a demand to get onto the chain
-const FIRM = 10n, MOST = 640n; // times the usual fee: what a dispute offers at first, and at most
-const GIVEN = 3 / 4; // of the time a keeper has to answer, by the clock, before it is held to have had it: blocks do not come evenly. One rule for all: a keeper must not excuse itself
+const PREFIX = "storage/", SLACK = 10; // blocks for a demand to get onto the chain
+const { remember: REMEMBER, given: GIVEN, askFee: FIRM, askMost: MOST } = start("network"), { hurry: HURRY } = start("keeper"); // for who sets nothing else
 export const ANSWERS = 40; // in one transaction: what they add for good stays under a block's 250 KB
 /** A keeper's entry, or null for one that is not in order. */
 export function parseEntry(id, text) {
   try {
     if (text.length > 2048) return null; // each box reads the whole list
-    const { at, price, free, answer = ANSWER, hold = HOLD, grace = GRACE, web = null } = JSON.parse(text);
-    if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(free) || free < 0 || !mayTake(answer) || !mayTake(hold) || !mayKeep(grace)) return null;
+    const { at, price, free, answer = ANSWER, hold = HOLD, grace = GRACE, proof = PROOF, web = null } = JSON.parse(text);
+    if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(free) || free < 0 || !mayTake(answer) || !mayTake(hold) || !mayKeep(grace) || !mayTake(proof)) return null;
     // web: where it serves public files. One not in order takes nothing from the rest.
     const serves = web && /^https?:$/.test(URL.parse(web.at)?.protocol ?? "");
-    return { id, at, price, free, answer, hold, grace, ...(serves && { web: { at: web.at } }) };
+    return { id, at, price, free, answer, hold, grace, proof, ...(serves && { web: { at: web.at } }) };
   } catch { return null; }
 }
 export class Ledger {
@@ -39,12 +39,12 @@ export class Ledger {
   }
   /**
    * Whether the blocks from one height to another gave a keeper its time by the
-   * clock too: `long` is how many it was promised. After a time with no miner a day's blocks can go by in a minute.
+   * clock too: `given` percent of what `long` blocks should take, `long` being how many it was promised. Blocks do not come evenly. After a time with no miner a day's blocks can go by in a minute.
    * Each part, a 24th, counts for no more than it should take, so the silence before
    * does not count as time to answer in. Parts begin at the same heights for every demand: each is read once.
    */
-  async #gave(from, to, long = this.day) {
-    const part = Math.max(1, Math.round(long / 24)), ms = part * this.blockMs; let left = GIVEN * long * this.blockMs, at = Math.ceil(Math.max(1, from) / part) * part, was = left > 0 && at <= to ? await this.#time(at) : null;
+  async #gave(from, to, given, long = this.day) {
+    const part = Math.max(1, Math.round(long / 24)), ms = part * this.blockMs; let left = (given / 100) * long * this.blockMs, at = Math.ceil(Math.max(1, from) / part) * part, was = left > 0 && at <= to ? await this.#time(at) : null;
     while (left > 0 && (at += part) <= to) { const now = await this.#time(at); left -= was === null || now === null ? ms : Math.max(0, Math.min(ms, now - was)); was = now; }
     return left <= 0;
   }
@@ -54,8 +54,8 @@ export class Ledger {
     for (let i = 0; i < old.length; i += 20) await Promise.all(old.slice(i, i + 20).map(async (id) => this.#burns.set(id, { at: now, n: await this.balance(this.burnAddress(this.sdk, id), this.kindling) })));
     return (id) => this.#burns.get(id).n;
   }
-  /** The list, with what the chains say of each. Anyone can write entries and demands, so those of a name with nothing burned are not read. */
-  async keepers(anew = []) {
+  /** The list, with what the chains say of each. Anyone can write entries and demands, so those of a name with nothing burned are not read. The chain keeps a late answer for good: `remember` is how many days back this owner counts it, and `given` what it takes for having had its time. */
+  async keepers(anew = [], { remember = REMEMBER, given = GIVEN } = {}) {
     const found = [], entries = await this.#entries(), { height } = entries, { day } = this;
     for await (const [key, value] of entries.list(PREFIX)) { const e = parseEntry(key.slice(PREFIX.length), value); if (e) found.push({ ...e, broken: 0, late: 0 }); }
     const burned = await this.#burned(found.map((e) => e.id), anew);
@@ -65,10 +65,10 @@ export class Ledger {
       for await (const [key, value] of entries.list(`ask/${e.id}/`)) {
         const [, , owner, root, last] = key.split("/"), by = Number(last), [state, at] = value.split(" "), due = Math.floor(by / day);
         // Its time is what both signed: what it lists now is its own word, and it could list a thousand years after it failed.
-        const had = async (to) => { const r = readRoot(await entries.get(`root/${e.id}/${owner}`) ?? ""), long = r.root === root ? r.time : ANSWER; return this.#gave(by - long, to, long); };
+        const had = async (to) => { const r = readRoot(await entries.get(`root/${e.id}/${owner}`) ?? ""), long = r.root === root ? r.time : ANSWER; return this.#gave(by - long, to, given, long); };
         if (state === "asked" && by < height && (e.broken || await had(height))) e.broken++;
         // Many demands in one bad day are one day, by when they were due: the keeper has no say in that.
-        if (state === "late" && at > height - 90 * day && !late.has(due) && await had(Math.min(at, height))) late.add(due);
+        if (state === "late" && at > height - remember * day && !late.has(due) && await had(Math.min(at, height))) late.add(due);
       }
       e.late = late.size;
     }
@@ -104,19 +104,19 @@ export class Ledger {
   // address for each keeper: using one root leaves the others good, and keepers
   // cannot tell that they serve the same one. It gets coin only when it needs it.
   #side(keeper) { const key = new Uint8Array(hkdfSync("sha256", this.key, "keepsies/v1", `side ${keeper}`, 32)); return { key, address: this.sdk.accountFromPrivateKey(key).address }; }
-  #rootBody({ keeper, owner, nonce, old, value }) { return { ...this.tx.recordsBody({ signer: owner, nonce: BigInt(nonce), chainPath: this.market.split("/"), fee: this.fee * FIRM, actions: [{ key: `root/${keeper}/${owner}`, ...(old === null ? {} : { oldValue: old }), newValue: value }] }), signers: [owner, keeper] }; }
+  #rootBody({ keeper, owner, nonce, old, value, fee = FIRM }) { return { ...this.tx.recordsBody({ signer: owner, nonce: BigInt(nonce), chainPath: this.market.split("/"), fee: this.fee * BigInt(fee), actions: [{ key: `root/${keeper}/${owner}`, ...(old === null ? {} : { oldValue: old }), newValue: value }] }), signers: [owner, keeper] }; }
   /** Owner: what a keeper needs to know to sign. */
   async terms(keeper) { const entries = await this.#entries(); const { address: owner } = this.#side(keeper); return { owner, nonce: Number(await this.#nonce(owner)), old: await entries.get(`root/${keeper}/${owner}`) ?? null, height: entries.height }; }
-  /** Keeper: signs `files` files under `root`, good to ask by for `hold` blocks from now, with `answer` blocks to show one. */
-  async signRoot({ owner, nonce, old, files, root, hold, answer }) {
-    const value = rootValue(root, files, await this.height() + hold + answer, answer, ASK), body = this.#rootBody({ keeper: this.address, owner, nonce, old, value });
+  /** Keeper: signs `files` files under `root`, good to ask by for `hold` blocks from now, with `answer` blocks to show one, for `pay` coin. `fee`, times the usual, is the owner's to say: it pays it. */
+  async signRoot({ owner, nonce, old, fee, files, root, hold, answer, pay = PROOF }) {
+    const value = rootValue(root, files, await this.height() + hold + answer, answer, pay), body = this.#rootBody({ keeper: this.address, owner, nonce, old, value, fee });
     if (owner === this.address) throw new Error("Bad request.");
     return { value, ...this.sdk.signTransactionBody(body, this.key) };
   }
   /** Owner: whether what came back is what was meant, and good on the chain. */
-  accepts(keeper, terms, { value, publicKey, signature }, { root, files, hold, answer }) {
+  accepts(keeper, terms, { value, publicKey, signature }, { root, files, hold, answer, pay = PROOF }) {
     const r = readRoot(value), body = this.#rootBody({ keeper, ...terms, value });
-    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === answer && r.pay === Number(ASK) && r.until >= terms.height + answer + hold - this.day && r.until <= terms.height + answer + hold + this.day && this.sdk.addressFromMultikey(publicKey) === keeper
+    return value === rootValue(root, files, r.until, r.time, r.pay) && Number.isSafeInteger(r.until) && r.time === answer && r.pay === pay && r.until >= terms.height + answer + hold - this.day && r.until <= terms.height + answer + hold + this.day && this.sdk.addressFromMultikey(publicKey) === keeper
       && this.sdk.verifyPreimage(this.sdk.transactionSigningPreimage(this.sdk.encodeTransactionBody(body).cid, body.chainPath, body.nonce), signature, Buffer.from(publicKey, "hex").subarray(2));
   }
   /**
@@ -125,20 +125,20 @@ export class Ledger {
    * "done": it was asked, or it is too late. The address signs for nothing but these two, so its next nonce says how
    * far it got, whatever a keeper has since removed: nothing is paid for twice.
    */
-  async press(keeper, { terms, signed, file, block }) {
+  async press(keeper, { terms, signed, file, block }, { most = MOST, given = GIVEN } = {}) {
     const side = this.#side(keeper), entries = await this.#entries(), key = `root/${keeper}/${side.address}`, there = await entries.get(key), r = readRoot(signed.value), nonce = Number(await this.#nonce(side.address)), by = this.#on(entries.height + r.time + SLACK, Math.min(this.#hour, Math.ceil(r.time / 6)));
     const post = (body, more = {}) => this.tx.submit(this.sdk, this.node, body, side.key, (url, o) => { const s = this.sdk.signTransactionBody(body, side.key); return fetch(url, { ...o, body: JSON.stringify(this.sdk.transactionPayload({ [s.publicKey]: s.signature, ...more }, body)) }); });
     if (nonce > terms.nonce + (terms.old === signed.value ? 0 : 1) || by > r.until) return "done";
-    if (!await this.#gave(entries.height - this.day, entries.height)) return "wait";
-    const fund = async (amount) => { await this.#send({ actions: [], payments: [{ to: side.address, amount }] }); return "coin"; }, first = this.fee * FIRM, need = ASK + first * (there === signed.value ? 1n : 2n), has = BigInt(await this.balance(side.address)); if (has < need) return fund(need);
+    if (!await this.#gave(entries.height - this.day, entries.height, given)) return "wait";
+    const fund = async (amount) => { await this.#send({ actions: [], payments: [{ to: side.address, amount }] }); return "coin"; }, first = this.fee * BigInt(terms.fee ?? FIRM), pay = BigInt(r.pay), need = pay + first * (there === signed.value ? 1n : 2n), has = BigInt(await this.balance(side.address)); if (has < need) return fund(need);
     if (there !== signed.value) {
       if (nonce !== terms.nonce) return "done";
       await post(this.#rootBody({ keeper, ...terms, value: signed.value }), { [signed.publicKey]: signed.signature }); return "root";
     }
-    const body = (fee) => this.tx.recordsBody({ signer: side.address, nonce: BigInt(nonce), chainPath: this.market.split("/"), fee, payments: [{ to: keeper, amount: BigInt(r.pay) }],
+    const body = (fee) => this.tx.recordsBody({ signer: side.address, nonce: BigInt(nonce), chainPath: this.market.split("/"), fee, payments: [{ to: keeper, amount: pay }],
       actions: [{ key, oldValue: there, newValue: there }, { key: `ask/${keeper}/${side.address}/${r.root}/${by}`, newValue: `asked ${r.files} ${file} ${block}` }] });
     // Refused for all it has: it gets as much again, up to a limit.
-    try { await this.#insist(first, has - ASK, (fee) => post(body(fee))); } catch (e) { if (/feeTooLow/.test(e.message) && has < this.fee * MOST) return fund(has); throw e; }
+    try { await this.#insist(first, has - pay, (fee) => post(body(fee))); } catch (e) { if (/feeTooLow/.test(e.message) && has < this.fee * BigInt(most)) return fund(has); throw e; }
     return "ask";
   }
   /** Keeper: what is asked of it: first what can still be in time, the soonest due first. */
@@ -148,15 +148,15 @@ export class Ledger {
     return out.sort((a, b) => over(a) - over(b) || a.by - b.by);
   }
   /** In one transaction, or, when that is refused, the first that is taken alone: one bad demand must not stand in the way of others. */
-  async answer(ready) {
+  async answer(ready, hurry = HURRY) {
     const some = ready.slice(0, ANSWERS); let last;
-    for (const x of [some, ...(some.length > 1 ? some.map((q) => [q]) : [])]) try { return await this.#answer(x); } catch (e) { last = e; }
+    for (const x of [some, ...(some.length > 1 ? some.map((q) => [q]) : [])]) try { return await this.#answer(x, hurry); } catch (e) { last = e; }
     throw last;
   }
   // The later in the day, the more it offers to be taken, for each answer: others may be filling the blocks, and
-  // its name is worth more. Never more than it has; and once late there is no hurry.
-  async #answer(ready) {
-    const next = await this.height() + 1, left = ready[0].by - next, each = left < 0 ? 1n : left < this.day / 24 ? 512n : left < this.day / 8 ? 64n : left < this.day / 2 ? 8n : 1n;
+  // its name is worth more. Never more than its owner says, or than it has; and once late there is no hurry.
+  async #answer(ready, hurry) {
+    const next = await this.height() + 1, left = ready[0].by - next, each = BigInt(left < 0 ? 1 : Math.max(1, Math.floor(hurry / (left < this.day / 24 ? 1 : left < this.day / 8 ? 8 : left < this.day / 2 ? 64 : 512))));
     const more = this.fee * each * BigInt(ready.length), has = BigInt(await this.balance()), most = has > this.fee ? has : this.fee;
     const actions = ready.map(({ key, value, by, proof }) => ({ key, oldValue: value, newValue: next <= by ? `kept ${proof}` : `late ${this.#on(next + SLACK)} ${proof}` }));
     await this.#insist(more < most ? more : most, most, (fee) => this.#send({ fee, actions }));

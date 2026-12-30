@@ -1,16 +1,15 @@
 // One line out, shared by those who pay for it. While there is more to send than the line takes, each app
 // gets the part of it that it pays of all that those now sending pay. What some do not use, the others get. A turn is for one app, not
 // one reader: many readers, or many false ones, make no app's part larger.
-const WAITING = 256; // turns an app may wait for; more are refused, and a reader goes to another keeper
 const SLACK = 20; // ms a late timer may catch up
 
 export class Line {
-  /** rate(): bytes a second the line takes. weight(id): what an app pays. */
-  constructor({ rate, weight, now = () => performance.now() }) { Object.assign(this, { rate, weight, now, waiting: new Map(), mark: new Map(), at: 0, free: 0 }); }
+  /** rate(): bytes a second the line takes. weight(id): what an app pays. queue(): turns it may wait for; more are refused, and a reader goes to another keeper. */
+  constructor({ rate, weight, queue = () => 256, now = () => performance.now() }) { Object.assign(this, { rate, weight, queue, now, waiting: new Map(), mark: new Map(), at: 0, free: 0 }); }
   /** Waits until `bytes` of this app may go. False when too many wait already, or its reader is gone. */
   turn(id, bytes, gone = () => false) {
     let line = this.waiting.get(id); if (!line) { this.waiting.set(id, line = []); this.mark.set(id, Math.max(this.at, this.mark.get(id) ?? 0)); } // time not used is not saved up
-    if (line.length >= WAITING) return Promise.resolve(false);
+    if (line.length >= this.queue()) return Promise.resolve(false);
     return new Promise((go) => { line.push({ bytes, gone, go }); this.#run(); });
   }
   #run() {

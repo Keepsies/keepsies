@@ -119,7 +119,7 @@ test("small questions about a large file do not take all the memory", async () =
   srv.closeAllConnections(); srv.close(); await k.stop(); assert.equal(r.filter((x) => x === 200).length, 1); assert.equal(r.filter((x) => x === 429).length, 11);
 });
 test("a keeper's word for its room does not stop others being hired", async () => {
-  const net = buyer({ keepers: async () => [..."abcd"].map((id) => ({ id, at: `http://${id}`, price: 5, answer: 1, hold: 20160, grace: 30, free: 2e6, burned: 1, broken: 0, late: 0 })) }, { bytes: 2.9e6, wanted: 1 }); await answering((u) => new Response(JSON.stringify({ address: u.hostname, price: 5, answer: 1, hold: 20160, grace: 30, bytes: 1e15 })), () => net.fill()); assert.equal(Object.keys(net.members).length, 4);
+  const net = buyer({ keepers: async () => [..."abcd"].map((id) => ({ id, at: `http://${id}`, price: 5, answer: 1, hold: 20160, grace: 30, free: 2e6, burned: 1, broken: 0, late: 0 })) }, { bytes: 7e6, wanted: 1 }); await answering((u) => new Response(JSON.stringify({ address: u.hostname, price: 5, answer: 1, hold: 20160, grace: 30, bytes: 1e15 })), () => net.fill()); assert.equal(Object.keys(net.members).length, 4);
 });
 test("the fee for an answer grows as its time runs out, to no more than the keeper has, and not once it is late", async () => {
   const fee = async (by, has) => { const l = ledger({}, 1000), sent = []; Object.assign(l, { fee: 1n, node: "", tx: { recordsBody: (x) => x, submit: async (a, b, x) => { sent.push(x.fee); } } }); l.reader.account = async () => ({ balance: BigInt(has), nonce: 0n }); delete l.answer; await l.answer([{ key: "k", value: "v", by, proof: "p" }]); return Number(sent[0]); };
@@ -246,4 +246,17 @@ test("each file's first parts go to quick keepers, and a restore asks those", as
 test("one that broke its word more often than its owner takes makes room for another, if there is one", async () => {
   const run = async (more) => { const { net, hours } = watched({ often: 60, good: 60 }, {}, { keepers: async () => [listed("often", 60, 1, { late: 3 }), listed("good", 60, 1), ...more] }); await answering((u) => new Response(JSON.stringify({ ...says(), answer: 60, price: 1, address: "b", bytes: 1e9 })), () => hours(1)); return net; };
   let net = await run([listed("other", 60, 1)]); assert.equal(net.members.often, undefined); assert.ok(net.members.good && net.members.other); assert.deepEqual(net.state.value.disputes ?? {}, {}, "it did answer, late: there is nothing to ask"); net = await run([]); assert.ok(net.members.often, "a late one is better than none");
+});
+test("how far back a late answer counts, and what it takes to have had its time, is for each owner to say", async () => {
+  const at = 500_000, late = { ...ENTRY, "root/HOST/A": "r 1 900000 1440 10", [`ask/HOST/A/r/${at}`]: `late ${at + 5} x` }, seen = async (days, o) => (await timed(late, at + days * 1440, (h) => h * MIN).keepers([], o))[0].late;
+  assert.deepEqual([await seen(50), await seen(100), await seen(100, { remember: 365 }), await seen(50, { remember: 30 }), await seen(1, { remember: 0 })], [1, 0, 1, 0, 0]);
+  // Blocks at half their pace: it had 100 percent of half its time.
+  const half = async (given) => (await timed(late, at + 1440, (h) => h * MIN / 2).keepers([], { given }))[0].late; assert.deepEqual([await half(75), await half(40)], [0, 1]);
+  let asked; await buyer({ keepers: async (anew, o) => { asked = o; return []; } }, { remember: 7, given: 50 }).fill(); assert.deepEqual([asked.remember, asked.given], [7, 50]);
+});
+test("a keeper's own limits are its own to set", async () => {
+  let now = 1e12; const settings = held({ offer: { on: true, bytes: 5e9, price: 7, unpaid: 4, waiting: 2, proof: 33 } }), k = new Keeper({ dir: tmp(), now: () => now, settings, state: held({ accounts: {} }), money: { addressFor: async (x) => x, received: async () => 0, sent: async () => 0 } });
+  assert.equal((await k.open({ user: name(1), hash: HASH, bytes: 1e6 })).proof, 33); settings.value.offer.proof = 90; assert.equal(k.view(name(1)).proof, 33, "as it was when that one came");
+  now += 3.5 * DAY; await k.tick(); assert.ok(k.accounts[name(1)]); now += DAY; await k.tick(); assert.equal(k.accounts[name(1)], undefined);
+  for (let i = 1; i < 5; i++) { now++; await k.open({ user: name(i), hash: HASH, bytes: 1e6 }); } assert.deepEqual(Object.keys(k.accounts), [name(3), name(4)]);
 });

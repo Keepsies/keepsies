@@ -1,7 +1,7 @@
 // Keeps other people's encrypted pieces for coin. Each account has an
 // append-only rest-server of its own, and an address that only it is told, so
 // a payment needs no message: what that address has received is its credit.
-// Storing uses the credit up, and goes on to: who comes back pays what is owed.
+// Storing uses the credit up, but for as much as another keeper keeps for this box in return (swap.mjs), and goes on to: who comes back pays what is owed.
 // Room is held for a week by the coin that would pay for it, and nothing at all is
 // done for an account before its first: anyone can open any number. With none left nothing more is taken, but what is
 // there can be read for as many days as it promised: an owner whose box died must get it back.
@@ -13,6 +13,7 @@ import { Kept, freePort, listening } from "./process.mjs";
 import { writeFile } from "./files.mjs";
 import { proxy } from "./proxy.mjs";
 import { ANSWERS } from "./ledger.mjs";
+import { Swap } from "./swap.mjs";
 import { collect, income } from "./till.mjs";
 import { ANSWER, GRACE, HOLD, LARGEST, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
 
@@ -24,7 +25,7 @@ const folderBytes = (dir) => { let n = 0; if (existsSync(dir)) for (const e of r
 
 export class Keeper {
   /** money: the Ledger, or as much of it as is used: addressFor and received, in whole coin; sent and collect; signRoot, asked and answer. settings.offer: { on, bytes, price, answer, hold, grace }, the price a GB a week. */
-  constructor({ dir, settings, state, money, program = "rest-server", as = {}, log = () => {}, now = Date.now }) { Object.assign(this, { dir, settings, state, money, program, as, log, now, servers: new Map(), coming: new Map(), proving: new Set() }); }
+  constructor({ dir, settings, state, money, swap = new Swap(money), program = "rest-server", as = {}, log = () => {}, now = Date.now }) { Object.assign(this, { dir, settings, state, money, swap, program, as, log, now, servers: new Map(), coming: new Map(), proving: new Set() }); swap.holders.push(this); }
   get offer() { return this.settings.value.offer; }
   get accounts() { return this.state.value.accounts; }
   #folder(id) { return join(this.dir, id); }
@@ -44,35 +45,36 @@ export class Keeper {
     this.servers.set(id, { port, kept, up: listening(port), shelf: new Shelf(folder, join(this.dir, `${id}.shelf`)) });
   }
   /** Opens an account, or says how one stands to whoever holds its password. */
-  async open({ user, hash, bytes }) {
+  async open({ user, hash, bytes, keeper }) {
     if (!ID.test(user) || !/^[A-Za-z0-9+/]{27}=$/.test(hash)) throw Object.assign(new Error("Bad request."), { status: 400 });
-    const there = this.accounts[user];
+    const there = this.accounts[user], whose = this.swap.whose(keeper, user);
     if (there) { if (there.hash !== hash) throw Object.assign(new Error("No."), { status: 403 });
+      if (whose !== (there.keeper ?? null)) this.edit(user, (a) => { a.keeper = whose; });
       // More data later is more room, while there is some.
       if (Number.isSafeInteger(bytes) && bytes > there.bytes && this.offer.on && bytes - there.bytes <= this.free()) this.edit(user, (a) => { a.bytes = bytes; });
       return this.view(user); }
     if (!this.offer.on || !Number.isSafeInteger(bytes) || bytes < 1e6 || bytes > this.free()) throw Object.assign(new Error("No room for that here."), { status: 507 });
     const address = await this.money.addressFor(user), waiting = Object.entries(this.accounts).filter(([, a]) => !a.received).sort(([, a], [, b]) => a.opened - b.opened);
-    this.state.change((s) => { if (waiting.length >= WAITING) delete s.accounts[waiting[0][0]]; s.accounts[user] = { hash, bytes, price: this.offer.price, ...this.promises(), address, received: 0, spent: 0, used: 0, at: this.now(), opened: this.now(), dry: this.now() }; });
+    this.state.change((s) => { if (waiting.length >= WAITING) delete s.accounts[waiting[0][0]]; s.accounts[user] = { hash, bytes, keeper: whose, price: this.offer.price, ...this.promises(), address, received: 0, spent: 0, used: 0, at: this.now(), opened: this.now(), dry: this.now() }; });
     return this.view(user);
   }
   /** What it promises whoever comes now, and keeps to for them whatever it promises later. */
   promises() { const { answer = ANSWER, hold = HOLD, grace = GRACE } = this.offer; return { answer, hold, grace }; }
-  /** What an account pays a week for what it keeps here, to who knows its login; null for anyone else. */
-  pays(id, hash) { const a = Object.hasOwn(this.accounts, id) ? this.accounts[id] : null; return a && a.hash === hash ? (a.dry ? 0 : (a.used / 1e9) * a.price) : null; }
+  /** Another keeper's bill, a week. */
+  keeps(keeper) { return Object.values(this.accounts).reduce((n, a) => n + (a.keeper === keeper ? (a.used / 1e9) * a.price : 0), 0); }
   view(id) {
-    const a = this.accounts[id], credit = a.received - a.spent, weekly = (a.used / 1e9) * a.price;
-    return { address: a.address, price: a.price, answer: a.answer, hold: a.hold, grace: a.grace, bytes: a.bytes, used: a.used, credit, weekly, until: weekly ? Math.round(this.now() + (credit / weekly) * WEEK) : null };
+    const a = this.accounts[id], credit = a.received - a.spent, weekly = (a.used / 1e9) * a.price * this.swap.due(a.keeper);
+    return { address: a.address, price: a.price, answer: a.answer, hold: a.hold, grace: a.grace, bytes: a.bytes, used: a.used, credit, weekly, nets: this.swap.nets(a.keeper), until: weekly ? Math.round(this.now() + (credit / weekly) * WEEK) : null };
   }
   /** Reads what came in and takes what the last while cost. One not paid is closed when its time is up. */
   async tick() {
     for (const [id, a] of Object.entries(this.accounts)) {
       let received; try { received = await income(this, id); } catch (e) { this.log(`payments: ${e.message}`); continue; }
-      const used = folderBytes(join(this.#folder(id))), now = this.now();
+      const used = folderBytes(join(this.#folder(id))), now = this.now(), due = this.swap.due(a.keeper);
       this.edit(id, (x) => {
         // The larger of before and now: storing much between two looks is not free.
-        x.spent = x.spent + (Math.max(used, x.used) / 1e9) * x.price * Math.max(0, now - x.at) / WEEK; if (received > x.received) x.paid = now;
-        Object.assign(x, { received, used, at: now }); if (received - x.spent > 0) x.dry = null; else x.dry ??= now;
+        x.spent = x.spent + (Math.max(used, x.used) / 1e9) * x.price * due * Math.max(0, now - x.at) / WEEK; if (received > x.received) x.paid = now;
+        Object.assign(x, { received, used, at: now }); if (received - x.spent > 0 || (received && !due)) x.dry = null; else x.dry ??= now;
       });
       this.coming.delete(id); if (received && !this.servers.has(id)) await this.#serve(id);
       const b = this.accounts[id]; if (b.dry && now - b.dry > (b.received ? b.grace : UNPAID) * DAY && !(await this.#owes(b))) await this.close(id);
@@ -123,7 +125,7 @@ export class Keeper {
       const say = (status, o = {}) => { res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(o)); };
       try {
         if (req.method === "POST" && req.url === "/open") {
-          let text = ""; for await (const c of req) if ((text += c).length > 1000) return say(413);
+          let text = ""; for await (const c of req) if ((text += c).length > 2000) return say(413);
           return say(200, await this.open(JSON.parse(text)));
         }
         const [, id, rest] = /^\/(p[0-9a-f]{32})\/(.*)$/.exec(req.url) ?? [], server = this.servers.get(id), a = this.accounts[id];

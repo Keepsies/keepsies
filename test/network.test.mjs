@@ -3,11 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createHash, randomBytes } from "node:crypto";
 import { newKey } from "../src/backup.mjs";
 import { SETTINGS, STATE } from "../src/defaults.mjs";
 import { Store } from "../src/files.mjs";
 import { coinKey } from "../src/identity.mjs";
-import { draw, usualPrice } from "../src/network.mjs";
+import { Network, draw, usualPrice } from "../src/network.mjs";
 import { Storage } from "../src/storage.mjs";
 import { town } from "./town.mjs";
 
@@ -31,4 +32,14 @@ test("a backup waits until so many keepers have seen its payment that it can go 
   setTimeout(() => slow.forEach((wake) => wake()), 2000);
   await storage.ready(1e6, () => {}, { wait: 20_000, every: 50 });
   assert.equal((await fetch(`${storage.url}config`, { method: "HEAD" })).status, 404); // nothing there yet, and it can tell
+});
+test("two owners who keep backups for each other pay coin only for the difference; when one lets go, the other pays in full", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "swap-")), town_ = town(root), DAY = 24 * 3600_000, clock = { now: Date.now() }, now = () => clock.now; t.after(async () => { await town_.stop(); rmSync(root, { recursive: true, force: true }); });
+  const box = async (name) => { const { k, id } = await town_.keeper(name, 1e9, 1000), purse = await town_.open({ key: `${name} purse` }); k.now = now; town_.give(purse.address, 1000); return { k, id, purse, net: new Network({ ledger: purse, recoveryKey: newKey(), state: { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, bytes: 4e6, wanted: 1, not: [id], swap: k.swap, now }) }; };
+  const a = await box("a"), b = await box("b"), all = [a, b], look = async () => { for (const x of all) await x.k.tick(); for (const x of all) await x.net.round(); for (const x of all) await x.k.tick(); }, week = async () => { await look(); await look(); const was = all.map((x) => Object.values(x.net.members)[0]?.cost); for (let i = 0; i < 7; i++) { clock.now += DAY; await look(); } return all.map((x, i) => Object.values(x.net.members)[0]?.cost - was[i]); };
+  const keep = async (x, n) => { const body = randomBytes(n); for (let i = 0; ; i++) try { await x.net.spread.create(); await x.net.spread.put("data", createHash("sha256").update(body).digest("hex"), body); return; } catch (e) { if (i > 60) throw e; await new Promise((r) => setTimeout(r, 50)); } };
+  await look(); for (const x of all) assert.equal(Object.values(x.k.accounts)[0].keeper, all.find((y) => y !== x).id); for (const x of all) await x.net.pay(4e6); for (const x of all) await x.k.tick(); await keep(a, 1e6); await keep(b, 1e6);
+  let [ca, cb] = await week(); assert.ok(Math.abs(ca) < 0.01 && Math.abs(cb) < 0.01, `${ca} ${cb}`); await keep(a, 2e6); [ca, cb] = await week(); assert.ok(Math.abs(ca - 2) < 0.02 && Math.abs(cb) < 0.01, `${ca} ${cb}`);
+  assert.ok(Math.abs(Object.values(b.k.accounts)[0].spent - a.net.members[b.id].cost) < 0.05, "both count the same");
+  b.net.drop(a.id, "a test"); b.net.wanted = 0; [ca] = await week(); assert.ok(Math.abs(ca - 3) < 0.02, `${ca}`);
 });

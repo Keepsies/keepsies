@@ -2,11 +2,11 @@
 import * as sdk from "/sdk.js"; import { Release } from "/src/web/loader.mjs";
 const q = new URLSearchParams(location.search), log = [], hash = async (b) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join("");
 let out; try {
-  const t0 = performance.now(), r = await new Release({ sdk, root: q.get("root"), nodes: q.get("nodes").split(","), patience: 1500, log: (l) => log.push(l) }).open(), opened = performance.now() - t0, files = {};
+  const t0 = performance.now(), r = await new Release({ sdk, root: q.get("root"), nodes: q.get("nodes").split(","), patience: 1500, log: (l) => log.push(l) }).open(), tell = r.report("/used"), opened = performance.now() - t0, files = {};
   for (const path of r.files.keys()) { const { type, bytes } = await r.get(path); files[path] = { type, size: bytes.length, hash: await hash(bytes) }; }
   document.querySelector("h1").textContent = await (await r.blob("hello.txt")).text();
   const img = document.querySelector("img"); img.src = URL.createObjectURL(await r.blob("img/logo.svg")); await img.decode();
-  out = { files, opened, all: performance.now() - t0, from: Object.fromEntries(r.from), failed: r.failed, image: img.naturalWidth, title: document.querySelector("h1").textContent, log };
+  await tell(); out = { files, opened, all: performance.now() - t0, from: Object.fromEntries(r.from), failed: r.failed, image: img.naturalWidth, title: document.querySelector("h1").textContent, log };
 } catch (e) { out = { error: e.message, log }; }
 await fetch("/report", { method: "POST", body: JSON.stringify(out) });
 </script>

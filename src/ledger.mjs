@@ -15,9 +15,11 @@ export const ANSWERS = 40; // in one transaction: what they add for good stays u
 export function parseEntry(id, text) {
   try {
     if (text.length > 2048) return null; // each box reads the whole list
-    const { at, price, free, answer = ANSWER, hold = HOLD, grace = GRACE } = JSON.parse(text);
+    const { at, price, free, answer = ANSWER, hold = HOLD, grace = GRACE, web = null } = JSON.parse(text);
     if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(free) || free < 0 || !mayTake(answer) || !mayTake(hold) || !mayKeep(grace)) return null;
-    return { id, at, price, free, answer, hold, grace };
+    // web: where it serves public files, and for how much a GB. One not in order takes nothing from the rest.
+    const serves = web && /^https?:$/.test(URL.parse(web.at)?.protocol ?? "") && Number.isSafeInteger(web.price) && web.price >= 0;
+    return { id, at, price, free, answer, hold, grace, ...(serves && { web: { at: web.at, price: web.price } }) };
   } catch { return null; }
 }
 export class Ledger {

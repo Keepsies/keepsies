@@ -9,8 +9,8 @@ import { LIMITS, readFile, readList, readRoot } from "./release.mjs";
 
 const NAME = /^[a-z2-7]{20,100}$/, KIND = "application/vnd.lattice.volume";
 export class Delivery {
-  /** pin(cid, bytes) and unpin(cid): on this keeper's own node. */
-  constructor({ dir, sdk, pin, unpin, log = () => {} }) { Object.assign(this, { dir, sdk, pin, unpin, log, held: new Map(), busy: new Set() }); }
+  /** pin(cid, bytes) and unpin(cid): on this keeper's own node. pays(root): whether a release may be announced; take(root, bytes): null when it may not go out, or what to tell how many bytes did. */
+  constructor({ dir, sdk, pin, unpin, pays = () => true, take = () => () => {}, log = () => {} }) { Object.assign(this, { dir, sdk, pin, unpin, pays, take, log, held: new Map(), busy: new Set() }); }
   #path(cid) { if (!NAME.test(cid)) throw new Error("Bad request."); return join(this.dir, cid); }
   #archive(cid, bytes) { return this.sdk.encodeVolumeArchive({ rootCID: cid, entries: [{ cid, bytes }] }); }
   async #block(cid) { return this.sdk.verifyVolume(this.sdk.decodeVolumeArchive(cid, new Uint8Array(await read(this.#path(cid))), LIMITS), cid, LIMITS).rootBytes(); }
@@ -27,10 +27,10 @@ export class Delivery {
     await mkdir(this.dir, { recursive: true });
     for (const name of await readdir(this.dir)) if (name.endsWith(".release")) { const root = name.slice(0, -8); try { await this.#keep(root, await this.#walk(root, (c) => this.#block(c), Infinity)); } catch (e) { this.log(`${root}: ${e.message}`); } }
   }
-  async #keep(root, made) { this.held.set(root, made); await this.#tell(root); }
-  async #tell(root) { try { await this.pin(root, await this.#block(root)); } catch (e) { this.log(`announcing ${root}: ${e.message}`); } }
+  async #keep(root, made) { this.held.set(root, made); await this.tell(root); }
+  async tell(root) { try { if (this.pays(root)) await this.pin(root, await this.#block(root)); else await this.unpin(root); } catch (e) { this.log(`announcing ${root}: ${e.message}`); } }
   /** To be called now and then: a node that was off or wiped is told again. */
-  async announce() { for (const root of this.held.keys()) await this.#tell(root); }
+  async announce() { for (const root of this.held.keys()) await this.tell(root); }
   /** Takes in a whole release, `get(cid)` giving each block from wherever it is: nothing is served or announced before all of it is here and right. */
   async hold(root, get, most) {
     if (this.held.has(root) || this.busy.has(root)) return; this.busy.add(root); const fresh = [];
@@ -47,13 +47,14 @@ export class Delivery {
   async drop(root) { const made = this.held.get(root); if (!made) return; this.held.delete(root); await rm(join(this.dir, `${root}.release`), { force: true }); await this.unpin(root); await this.#clear(made.cids); }
   async #clear(cids) { for (const c of cids) if (!this.#has(c)) await rm(this.#path(c), { force: true }); }
   #has(cid) { for (const { cids } of this.held.values()) if (cids.has(cid)) return true; return false; }
-  /** GET /volumes/<cid>, from any page. True when the request was for here. */
+  /** GET /releases/<root>/<cid>, from any page: a block may be in several releases, and this one's app pays for it. True when the request was for here. */
   async serve(req, res) {
-    const [, cid] = /^\/volumes\/([^/?]+)$/.exec(req.url) ?? []; if (!cid) return false;
+    const [, root, cid] = /^\/releases\/([^/?]+)\/([^/?]+)$/.exec(req.url) ?? []; if (!cid) return false;
     const open = { "access-control-allow-origin": "*" }, say = (status) => { res.writeHead(status, open).end(); };
-    if (req.method !== "GET" && req.method !== "HEAD") say(405); else if (!NAME.test(cid) || !this.#has(cid)) say(404);
+    if (req.method !== "GET" && req.method !== "HEAD") say(405); else if (!this.held.get(root)?.cids.has(cid)) say(404);
     else try {
-      const path = this.#path(cid), { size } = await stat(path); res.writeHead(200, { ...open, "content-type": KIND, "content-length": size, "cache-control": "public, max-age=31536000, immutable" });
+      const path = this.#path(cid), { size } = await stat(path), done = req.method === "HEAD" ? () => {} : this.take(root, size); if (!done) { say(402); return true; }
+      const { socket } = res, before = socket.bytesWritten; res.on("close", () => done(res.writableFinished ? size : Math.min(size, socket.bytesWritten - before))); res.writeHead(200, { ...open, "content-type": KIND, "content-length": size, "cache-control": "public, max-age=31536000, immutable" });
       if (req.method === "HEAD") res.end(); else createReadStream(path).on("error", () => res.destroy()).pipe(res);
     } catch { say(404); }
     return true;

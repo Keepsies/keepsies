@@ -1,6 +1,6 @@
 # Delivery: public files for apps
 
-Design, 2026-12-29. Step 1 is written and tested on one machine; nothing of it is in the app yet. Backup is in [DESIGN.md](DESIGN.md).
+Design, 2026-12-29, payment 2026-12-30. Steps 1 and 2 are written and tested on one machine; nothing of it is in the app yet. Backup is in [DESIGN.md](DESIGN.md).
 
 **An app pays keepers to hold its public files and serve them. A visitor's browser finds
 those keepers through Lattice's Kademlia, takes each piece from the fastest, and checks it.**
@@ -41,16 +41,34 @@ Home boxes suit small sites; busy ones need keepers in data centres.
 
 ## Pay
 
-The app pays, never the visitor. A keeper lists two prices: a GB kept for a week, as now, and a GB served.
+The app pays, never the visitor. A keeper's list entry may have `web: { at, price }`: where it serves public files, and the coin
+for a GB served. Room costs what it does for backups, by the GB a week, for all the app asked for.
 
-- **Paid ahead, in small amounts.** The keeper counts what it serves against the credit, and stops at zero.
-- **The app checks the count.** Its loader reports what came from whom. If a keeper claims much more, the app
-  stops paying it. The most it can lose is what it had paid ahead.
-- **No proof of traffic.** A keeper can pose as visitors, and visitors can lie. No signature from an anonymous reader
-  settles that, so we bound the loss.
-- **Anyone can run up traffic**, as with any CDN billed by the GB. The credit is the cap.
+- **Paid ahead, in small amounts.** Each app has an address of its own at each keeper, and what that got is its credit. A block
+  goes out only when there is credit for all of it. At zero the keeper answers 402 and stops announcing the release; three days later
+  it deletes it.
+- **A request names its release**, `/releases/<release>/<block>`, so the app that is charged is the one whose page asked.
+- **The app checks the count.** The loader tells the app how much came from whom. The app lets go a keeper that claims more than
+  1.25 times that, once the difference is worth half of what it is paid ahead.
+- **Bots do not make liars.** Some traffic is never reported, on every keeper alike. With three or more to compare, the middle one says
+  how much is usual.
+- **No reports, no more pay.** When no page reports anything, nobody is let go, and a keeper that claims more than
+  the half is not paid again.
 
-The chain's rules need no change: a keeper's entry is its own to write.
+What a dishonest keeper can take, since no signature from an anonymous reader settles who read what:
+
+| It | It gets |
+|---|---|
+| claims far too much | what it was paid ahead, once |
+| claims a little too much, always | a quarter on top of what it really served, and half of what is paid ahead |
+| poses as readers, and reports them | the most the app pays one keeper in a week, each week |
+| sends altered files | the same as one that claims too much: pages report only what was right |
+
+The app sets all four numbers: 10 coin ahead, 100 a week, 1.25, and 3 keepers to begin with. What is paid ahead must last
+from one round to the next, so a busy site needs more of it. **Anyone can run up traffic**, as with any CDN billed by the GB; the week's
+limit is the cap.
+
+The chain's rules need no change: a keeper's entry is its own to write, and boxes that do not know `web` pass it by.
 
 ## Taking things down
 
@@ -68,8 +86,10 @@ Keepers of public files can see them, and may answer for them in law. So:
 | Kademlia, and announcing pins | In the node |
 | Pieces, hashes, fetching and checking over `https` | In the Lattice SDK, from nodes the page names |
 | Keeper list, prices, payment, burned coin | In Keepsies, for backup |
-| Looking up any release over `https` | Written: `GET /api/providers/<cid>`, on a node branch, not released |
-| Public files on a keeper: hold, serve without a password, drop | Written: `src/delivery.mjs`, not yet in the app. Counting is missing |
+| Looking up any release over `https` | Written: `GET /api/providers/<cid>`, on a node branch, with a fix in Ivy; neither is released |
+| Public files on a keeper: hold, serve without a password, drop | Written: `src/delivery.mjs`, not yet in the app |
+| Credit, the count, stopping at zero | Written: `src/host.mjs`, not yet in the app |
+| Hiring, paying and checking keepers, for an app | Written: `src/patron.mjs`. There is no program around it yet |
 | Loader | Written: `src/web/loader.mjs`. The service worker is missing |
 | Making a release | Written: `src/release.mjs`. Sending it to keepers is missing |
 
@@ -77,8 +97,8 @@ Two details for the build. A node's pins are lost when it is wiped, so the keepe
 again at each start. And Kademlia returns only nodes with a reachable address, with the web address the node
 declares: the keeper's files must answer on that same host.
 
-To check before a release: a node that has found one keeper answers from memory until that record expires, about 20 minutes, so it may
-miss keepers that announced later. Read in Ivy's `discoverProviders`, not yet tested.
+A node used to answer from memory once it knew one keeper, even one that was gone, and so missed those that announced
+later, until that record expired. Fixed in Ivy, on a branch: it always asks the network, and the node reuses what it found for 10 seconds.
 
 ## Order of work
 
@@ -87,6 +107,8 @@ miss keepers that announced later. Read in Ivy's `discoverProviders`, not yet te
    **Done 2026-12-29**, `test/web.mjs`: in Chrome, over plain `http`, with four nodes that all know each other. Not
    shown yet: a certificate, a search through a large network, and real distances.
 2. **Pay.** The price for traffic, the count, the stop at zero, and a keeper that lies about its count.
+   **Done 2026-12-30**: `test/traffic.test.mjs` for the rules, `test/web.mjs` with a browser's own reports, and
+   `test/chain.mjs` with coin on a private chain. Not shown yet: real visitors, and whether 1.25 is right for them.
 3. **Video.** Seeking in a 1 GB file, in Chrome, Safari and Firefox.
 4. **Measure** from several places, next to an ordinary CDN. Only then call it a CDN.
 

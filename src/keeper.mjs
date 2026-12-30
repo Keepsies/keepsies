@@ -13,11 +13,11 @@ import { Kept, freePort, listening } from "./process.mjs";
 import { writeFile } from "./files.mjs";
 import { proxy } from "./proxy.mjs";
 import { ANSWERS } from "./ledger.mjs";
+import { collect, income } from "./till.mjs";
 import { ANSWER, GRACE, HOLD, LARGEST, Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
 
 const DAY = 24 * 3600_000, WEEK = 7 * DAY, OWNERS = 20, ROOTS = 4; // addresses an account may have roots under; roots a day, for as long as each is good: each can be asked for
 const WAITING = 1000, PROOFS = 2; // accounts with no coin yet, the oldest going first; accounts shown proofs at a time: each file is read whole
-const COLLECT = 10; // coin worth a transaction to fetch, once a week
 const UNPAID = 1; // days an account may wait for its first coin
 const ID = /^p[0-9a-f]{32}$/;
 const folderBytes = (dir) => { let n = 0; if (existsSync(dir)) for (const e of readdirSync(dir, { withFileTypes: true, recursive: true })) if (e.isFile() && e.name !== ".htpasswd") try { n += statSync(join(e.parentPath, e.name)).size; } catch {} return n; };
@@ -28,7 +28,7 @@ export class Keeper {
   get offer() { return this.settings.value.offer; }
   get accounts() { return this.state.value.accounts; }
   #folder(id) { return join(this.dir, id); }
-  #edit(id, f) { this.state.change((s) => { f(s.accounts[id]); }); }
+  edit(id, f) { this.state.change((s) => { f(s.accounts[id]); }); }
   /** What an account has a right to: what is there, and for a week from each payment what its credit would pay a week of. */
   #room(id) { const a = this.accounts[id], used = a.used + (this.coming.get(id) ?? 0); return a.received && this.now() - a.paid < WEEK ? Math.max(used, Math.min(a.bytes, (Math.max(0, a.received - a.spent) / a.price) * 1e9)) : used; }
   /** Space not yet promised to anyone. */
@@ -49,7 +49,7 @@ export class Keeper {
     const there = this.accounts[user];
     if (there) { if (there.hash !== hash) throw Object.assign(new Error("No."), { status: 403 });
       // More data later is more room, while there is some.
-      if (Number.isSafeInteger(bytes) && bytes > there.bytes && this.offer.on && bytes - there.bytes <= this.free()) this.#edit(user, (a) => { a.bytes = bytes; });
+      if (Number.isSafeInteger(bytes) && bytes > there.bytes && this.offer.on && bytes - there.bytes <= this.free()) this.edit(user, (a) => { a.bytes = bytes; });
       return this.view(user); }
     if (!this.offer.on || !Number.isSafeInteger(bytes) || bytes < 1e6 || bytes > this.free()) throw Object.assign(new Error("No room for that here."), { status: 507 });
     const address = await this.money.addressFor(user), waiting = Object.entries(this.accounts).filter(([, a]) => !a.received).sort(([, a], [, b]) => a.opened - b.opened);
@@ -65,10 +65,9 @@ export class Keeper {
   /** Reads what came in and takes what the last while cost. One not paid is closed when its time is up. */
   async tick() {
     for (const [id, a] of Object.entries(this.accounts)) {
-      let received = a.received; try { if (a.taking && await this.money.sent(id) > a.taking.nonce) { this.#edit(id, (x) => { x.taken = (x.taken ?? 0) + x.taking.amount; delete x.taking; }); }
-        received = Math.max(received, await this.money.received(a.address) + (this.accounts[id].taken ?? 0)); } catch (e) { this.log(`payments: ${e.message}`); continue; }
+      let received; try { received = await income(this, id); } catch (e) { this.log(`payments: ${e.message}`); continue; }
       const used = folderBytes(join(this.#folder(id))), now = this.now();
-      this.#edit(id, (x) => {
+      this.edit(id, (x) => {
         // The larger of before and now: storing much between two looks is not free.
         x.spent = x.spent + (Math.max(used, x.used) / 1e9) * x.price * Math.max(0, now - x.at) / WEEK; if (received > x.received) x.paid = now;
         Object.assign(x, { received, used, at: now }); if (received - x.spent > 0) x.dry = null; else x.dry ??= now;
@@ -94,7 +93,7 @@ export class Keeper {
     if (!mine[owner] && Object.keys(mine).length >= OWNERS) throw new Error("Too many addresses.");
     const height = await this.money.height(), good = (this.accounts[id].roots ?? []).filter((u) => u >= height); if (good.length >= ROOTS * (1 + (this.accounts[id].hold + this.accounts[id].answer) / this.money.day)) throw new Error("Too many roots.");
     const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: this.accounts[id].hold, answer: this.accounts[id].answer }), { until } = readRoot(signed.value);
-    this.#edit(id, (a) => { (a.owners ??= {})[owner] = Math.max(a.owners[owner] ?? 0, until); a.roots = [...good, until]; }); return signed;
+    this.edit(id, (a) => { (a.owners ??= {})[owner] = Math.max(a.owners[owner] ?? 0, until); a.roots = [...good, until]; }); return signed;
   }
   /** Answers what was asked of it on the chain. One it cannot answer stays there for all to see. */
   async watch() {
@@ -108,18 +107,7 @@ export class Keeper {
     }
     if (ready.length) await this.money.answer(ready); return ready.length;
   }
-  /**
-   * Moves what was earned out of the accounts' addresses; credit not used up stays,
-   * where a new box of its owner's can see it. What is taken is written down first,
-   * and counted once the address has sent it: a payment is never lost count of.
-   */
-  async collect(to) {
-    for (const [id, a] of Object.entries(this.accounts)) {
-      const amount = a.taking?.amount ?? Math.floor(Math.min(a.spent, a.received)) - (a.taken ?? 0); if (!a.taking && (amount < COLLECT || this.now() - (a.took ?? a.opened ?? 0) < WEEK)) continue;
-      const taking = a.taking ?? { amount, nonce: await this.money.sent(id) }; if (!a.taking) this.#edit(id, (x) => { x.taking = taking; x.took = this.now(); });
-      try { await this.money.collect(id, { ...taking, to }); } catch (e) { this.log(`collecting: ${e.message}`); }
-    }
-  }
+  collect(to) { return collect(this, to); }
   earned() { return Object.values(this.accounts).reduce((n, a) => n + Math.min(a.spent, a.received), 0); }
   #is(id, req) { const m = /^Basic (.+)$/.exec(req.headers.authorization ?? ""), [user, ...rest] = Buffer.from(m?.[1] ?? "", "base64").toString().split(":"); return user === id && createHash("sha1").update(rest.join(":")).digest("base64") === this.accounts[id].hash; }
   /** One lot of proofs an account at a time, and few in all: small questions about large files must not fill the memory. */

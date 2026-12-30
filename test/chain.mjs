@@ -12,9 +12,12 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { newKey } from "../src/backup.mjs";
 import { coinKey } from "../src/identity.mjs";
+import { Host } from "../src/host.mjs";
 import { Keeper } from "../src/keeper.mjs";
 import { Network } from "../src/network.mjs";
+import { Patron } from "../src/patron.mjs";
 import { run } from "../src/process.mjs";
+import { release } from "../src/release.mjs";
 import { kindling, market, onChains } from "./private.mjs";
 
 const held = (value) => ({ value, change(f) { f(this.value); } });
@@ -30,6 +33,12 @@ await onChains(26540, async ({ root, node, sdk, as, send, until, say, ends }) =>
   await Promise.all(keepers.map((x) => x.ledger.publish({ at: x.at, price: x.k.offer.price, free: x.k.free(), ...x.k.promises() }))); await until("the list", async () => (await mine.keepers()).length === 14); say("fourteen keepers offer 25 MB each on the public list");
   await Promise.all(keepers.slice(0, 13).map((x, i) => x.ledger.burn(i ? 100 : 200)));
   await until("the burns", async () => { const l = await mine.keepers(), of = (i) => l.find((e) => e.id === keepers[i].ledger.address).burned; return of(0) === 200 && of(12) === 100 && of(13) === 0; }); say("thirteen burned coin for their name, one did not");
+  // One serves public files too: an app finds its price on the list, pays, and what it sent uses the coin up.
+  { const { ledger, at } = keepers[12], host = new Host({ dir: join(root, "web"), sdk, money: ledger, settings: held({ offer: { price: 1, web: { on: true, bytes: 1e9, price: 1000 } } }), state: held({ accounts: {} }), pin: async () => {}, unpin: async () => {} }); await host.start(); const s = host.listener().listen(0, "127.0.0.1"); await once(s, "listening"); ends.unshift(() => { s.closeAllConnections(); s.close(); });
+    const web = `http://127.0.0.1:${s.address().port}`, app = await as(randomBytes(32)), files = release(sdk, [{ path: "a", type: "text/plain", bytes: new Uint8Array(randomBytes(9e5)) }]), patron = new Patron({ ledger: app, recoveryKey: newKey(), state: held({ members: {}, dropped: {} }), bytes: 1e6, ahead: 10 });
+    await ledger.publish({ at, price: 112, free: 25e6, ...keepers[12].k.promises(), web: { at: web, price: 1000 } }); await send(market, [{ to: app.address, amount: 100n }]); await until("its entry and the app's coin", async () => await app.balance() === 100 && (await app.keepers()).some((e) => e.web?.price === 1000));
+    assert.equal((await patron.round()).length, 1); const [id] = Object.keys(host.accounts); await until("the payment", async () => { await host.tick(); return !host.accounts[id].dry; }); await host.hold(id, files.root, async (c) => files.volumes.get(c)); const block = files.volumes.keys().next().value, statuses = [];
+    for (let i = 0; i < 12; i++) statuses.push((await fetch(`${web}/releases/${files.root}/${block}`).then(async (r) => { await r.arrayBuffer(); return r.status; }))); assert.equal(statuses.indexOf(402), 11, statuses.join()); assert.equal(await app.balance(), 89); say("an app paid one of them 10 coin on the chain to serve its files: eleven files of 0.9 MB went out, and the twelfth did not"); }
   // Only a keeper writes its own entry.
   await assert.rejects(async () => { const { nonce } = await mine.reader.account(market, keepers[0].ledger.address); const l = keepers[0].ledger; await l.tx.submit(sdk, node, l.tx.recordsBody({ signer: l.address, nonce, chainPath: market.split("/"), actions: [{ key: `storage/${mine.address}`, newValue: "{}" }], fee: 1n }), l.key); }, /invalidState/);
 

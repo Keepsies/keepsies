@@ -58,6 +58,8 @@ export class Keeper {
   }
   /** What it promises whoever comes now, and keeps to for them whatever it promises later. */
   promises() { const { answer = ANSWER, hold = HOLD, grace = GRACE } = this.offer; return { answer, hold, grace }; }
+  /** What an account pays a week for what it keeps here, to who knows its login; null for anyone else. */
+  pays(id, hash) { const a = Object.hasOwn(this.accounts, id) ? this.accounts[id] : null; return a && a.hash === hash ? (a.dry ? 0 : (a.used / 1e9) * a.price) : null; }
   view(id) {
     const a = this.accounts[id], credit = a.received - a.spent, weekly = (a.used / 1e9) * a.price;
     return { address: a.address, price: a.price, answer: a.answer, hold: a.hold, grace: a.grace, bytes: a.bytes, used: a.used, credit, weekly, until: weekly ? Math.round(this.now() + (credit / weekly) * WEEK) : null };

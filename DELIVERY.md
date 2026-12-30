@@ -41,7 +41,7 @@ Home boxes suit small sites; busy ones need keepers in data centres.
 
 ## Pay
 
-**What a release is given buys its part of the line.** The visitor never pays. While a keeper's line is busy, each release gets the part of it
+**A keeper serves best those that are worth most to it.** The visitor never pays. While a keeper's line is busy, each release gets the part of it
 that it is given of all that those now sending are given. While it is quiet, anyone has all of it. It can be given three things,
 by anyone, and they add up. Together they must cover what the room costs.
 
@@ -55,6 +55,12 @@ Service in return is Bitswap's idea with one change. Bitswap counts the bytes a 
 Ana's keeper serves Ben's app and Ben's serves Ana's. Each decides what the other is worth a week and gives as much of its
 line for nothing. Coin is paid only for the difference, and two who are worth the same need none. Nothing is paid ahead, so nothing can be run off with: one that stops
 serving is given nothing from the next look on. An app hires those it already serves first. Its keeper signs for the account, so nobody can claim another's service.
+
+**Backups count too.** An app whose owner pays the same keeper for backups can say so, with the login of those backups, and gets more of the line for it. They
+do not cover the app's room, as they pay for one of their own. The app has to ask, because it tells that keeper that both have one owner.
+
+**What was given before does not count.** The keeper has it already, and only what comes next is worth serving for. We tried a standing that builds up and
+fades: at the same pay, one that came new got half of what an old one did, for nothing that the keeper gained.
 
 There is no price for a GB, no allowance and no count of what was sent. Nobody can prove such a count: a keeper can pose as visitors. So pay by
 the GB rewards false readers, and a fixed price with an allowance rewards serving as little as

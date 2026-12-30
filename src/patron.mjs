@@ -21,15 +21,16 @@ export const WANTS = { wanted: 3, weekly: 30, ahead: 3, away: 1 };
 export const timing = (sdk, root, cids) => async (at) => { const t = performance.now(), { length } = await readBlock(sdk, at, root, cids[randomInt(cids.length)], AbortSignal.timeout(LONGEST)); return length / Math.max(1e-3, (performance.now() - t) / 1000); };
 
 export class Patron {
-  /** state: { members: { id: { at, price, address, worth, rate, service, paid, spent, since, speed, good } }, dropped: { id: { why, until } } }. root and bytes: the release and the room for it, 0 for a sponsor. measure(at): as `timing`. host: this box's own Host, when it keeps for others too. */
-  constructor({ ledger, recoveryKey, state, root, bytes, measure, host, not = [], log = () => {}, now = Date.now, ...wants }) { Object.assign(this, WANTS, wants, { ledger, recoveryKey, state, root, bytes, measure, host, not, log, now }); host?.patrons.push(this); }
+  /** state: { members: { id: { at, price, address, worth, rate, service, paid, spent, since, speed, good } }, dropped: { id: { why, until } } }. root and bytes: the release and the room for it, 0 for a sponsor. measure(at): as `timing`. host: this box's own Host, when it keeps for others too. backups(): the keepers that hold its owner's backups, to be told that it is the same one. */
+  constructor({ ledger, recoveryKey, state, root, bytes, measure, host, backups = () => [], not = [], log = () => {}, now = Date.now, ...wants }) { Object.assign(this, WANTS, wants, { ledger, recoveryKey, state, root, bytes, measure, host, backups, not, log, now }); host?.patrons.push(this); }
   get members() { return this.state.value.members; }
   #edit(id, f) { this.state.change((s) => { f(s.members[id]); }); }
   /** What a keeper is worth to this app, a week: what its own apps are given here. One that serves nothing is worth nothing. */
   worth(id) { const m = this.members[id]; return m && m.speed !== 0 ? m.worth : 0; }
+  #backup(id) { const { user, password } = loginAt(this.recoveryKey, id); return { user, hash: passwordHash(password) }; }
   /** Tells a keeper what coin it gets a week, and hears how things stand. */
   async #open(id, at, rate) {
-    const { user, password } = loginAt(this.recoveryKey, `web ${id}`), r = await fetch(`${at}/open`, { method: "POST", signal: AbortSignal.timeout(20_000), body: JSON.stringify({ user, hash: passwordHash(password), root: this.root, bytes: this.bytes, rate, ...(this.host && { keeper: this.host.wallet.vouch(oath(id, user)) }) }) });
+    const { user, password } = loginAt(this.recoveryKey, `web ${id}`), r = await fetch(`${at}/open`, { method: "POST", signal: AbortSignal.timeout(20_000), body: JSON.stringify({ user, hash: passwordHash(password), root: this.root, bytes: this.bytes, rate, ...(this.host && { keeper: this.host.wallet.vouch(oath(id, user)) }), ...(this.backups().includes(id) && { client: this.#backup(id) }) }) });
     if (!r.ok) throw new Error(`answered ${r.status}`); const a = await r.json(); return { ...a, service: Math.max(0, Number(a.service) || 0) };
   }
   /** Those that could be hired, in the order of the same draw as for backups, those that are served here first: there it costs no coin. */

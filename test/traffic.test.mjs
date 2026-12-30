@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { newKey } from "../src/backup.mjs";
 import { Host, oath } from "../src/host.mjs";
+import { loginAt, passwordHash } from "../src/identity.mjs";
+import { Keeper } from "../src/keeper.mjs";
 import { parseEntry } from "../src/ledger.mjs";
 import { Line } from "../src/line.mjs";
 import { Patron, timing } from "../src/patron.mjs";
@@ -27,8 +29,8 @@ async function scene(t, { names = ["a", "b", "c"], price = 1, line = 1e9 } = {})
   t.after(async () => { for (const f of ends) f(); await net.stop(); rmSync(root, { recursive: true, force: true }); });
   const serve = async (f) => { const s = http.createServer(f).listen(0, "127.0.0.1"); await once(s, "listening"); ends.push(() => { s.closeAllConnections(); s.close(); }); return `http://127.0.0.1:${s.address().port}`; };
   const add = async (name, speed = line) => {
-    const money = await net.open({ key: name }), host = new Host({ dir: join(root, name), sdk, now, money, settings: held({ offer: { price, web: { on: true, bytes: 1e9, line: speed } } }), state: held({ accounts: {} }), pin: async (c) => pins.add(`${name} ${c}`), unpin: async (c) => pins.delete(`${name} ${c}`) });
-    await host.start(); const l = host.listener(), it = hosts[name] = { host, id: money.address, name, way: (q, r) => l.emit("request", q, r) }; it.serve = it.way; it.at = await serve((q, r) => it.way(q, r));
+    const money = await net.open({ key: name }), vault = new Keeper({ dir: join(root, `${name}-vault`), settings: held({ offer: {} }), state: held({ accounts: {} }), money }), host = new Host({ dir: join(root, name), sdk, now, money, vault, settings: held({ offer: { price, web: { on: true, bytes: 1e9, line: speed } } }), state: held({ accounts: {} }), pin: async (c) => pins.add(`${name} ${c}`), unpin: async (c) => pins.delete(`${name} ${c}`) });
+    await host.start(); const l = host.listener(), it = hosts[name] = { host, vault, id: money.address, name, way: (q, r) => l.emit("request", q, r) }; it.serve = it.way; it.at = await serve((q, r) => it.way(q, r));
     net.books.list.set(it.id, { at: "http://127.0.0.1:9", price, free: 1e9, answer: 1440, hold: 20160, grace: 30, web: { at: it.at } }); net.give(`burned ${it.id}`, 100, net.KINDLING); return it;
   };
   for (const n of names) await add(n);
@@ -154,4 +156,15 @@ test("coin, a sponsor and service add up, and the line goes by the sum", { skip 
 test("a sponsor that gives less than the room costs does not keep a release there", { skip }, async (t) => {
   const s = await scene(t, { names: ["a"], price: 1000 }), app = await s.app("app", { weekly: 10, wanted: 1, speeds: { a: 1 } }), fan = await s.app("fan", { of: app, weekly: 1, ahead: 70, wanted: 1, speeds: { a: 1 } }), { host } = s.hosts.a; await app.round(); await fan.round(); await app.round(); assert.equal(host.given(app.made.root), 11);
   s.clock.now += 5 * DAY; await host.tick(); assert.equal(host.given(app.made.root), 1); assert.equal((await fetch(app.block("a"))).status, 402); s.clock.now += 4 * DAY; await host.tick(); assert.ok(host.given(app.made.root) === 1, "the sponsor still pays"); assert.equal(host.delivery.held.size, 0);
+});
+test("coming as ten gets no more than coming as one, and one that is new no less than one that came long ago", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a"] }), one = { wanted: 1, speeds: { a: 1 } }, { host } = s.hosts.a, weight = (x) => host.weight(x.made.root), old = await s.app("old", { ...one, weekly: 10 }); await old.round(); for (let i = 0; i < 40; i++) { s.clock.now += DAY; await old.round(); }
+  const ten = await Promise.all(Array.from({ length: 10 }, (_, i) => s.app(`ten${i}`, { ...one, weekly: 1 }))); for (const x of [...ten, ...ten, old]) await x.round(); near(ten.reduce((n, x) => n + weight(x), 0), weight(old), 1e-9);
+});
+test("who pays a keeper for backups is served better by it, but backups do not pay for the app's room, and only their owner can name them", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a"] }), { vault, host, id, at } = s.hosts.a, one = { wanted: 1, speeds: { a: 1 } }, app = await s.app("app", { ...one, weekly: 10, backups: () => [id] }), plain = await s.app("plain", { ...one, weekly: 10 }), login = loginAt(app.patron.recoveryKey, id);
+  vault.state.change((v) => { v.accounts[login.user] = { hash: passwordHash(login.password), used: 2e9, price: 10, received: 100, spent: 0, dry: null }; }); for (const x of [app, plain, app, plain]) await x.round(); assert.equal(host.weight(app.made.root), 30); assert.equal(host.weight(plain.made.root), 10); assert.equal(host.given(app.made.root), 10);
+  vault.state.change((v) => { v.accounts[login.user].dry = 1; }); assert.equal(host.weight(app.made.root), 10, "backups no longer paid for");
+  const open = (client) => fetch(`${at}/open`, { method: "POST", body: JSON.stringify({ user: `p${"0".repeat(32)}`, hash: `${"A".repeat(27)}=`, root: app.made.root, bytes: 1e6, rate: 1, client }) }).then((r) => r.status); assert.equal(await open({ user: login.user, hash: "guess" }), 403); assert.equal(await open({ user: "constructor" }), 403); assert.equal(await open({}), 403);
+  const none = await s.app("none", { ...one, weekly: 0, coin: 0, backups: () => [id] }); none.patron.recoveryKey = app.patron.recoveryKey; vault.state.change((v) => { v.accounts[login.user].dry = null; }); await none.round(); await none.round(); assert.ok(!host.delivery.held.has(none.made.root));
 });

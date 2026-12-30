@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { LIMITS, readFile, readList, readRoot } from "./release.mjs";
 
 const PART = 1 << 16; // bytes sent in one turn
-const NAME = /^[a-z2-7]{20,100}$/, KIND = "application/vnd.lattice.volume";
+export const NAME = /^[a-z2-7]{20,100}$/;
+const KIND = "application/vnd.lattice.volume";
 export class Delivery {
   /** pin(cid, bytes) and unpin(cid): on this keeper's own node. pays(root): whether a release may be announced; turn(root, bytes, gone): waits until so many bytes of it may go out, or false. */
   constructor({ dir, sdk, pin, unpin, pays = () => true, turn = async () => true, log = () => {} }) { Object.assign(this, { dir, sdk, pin, unpin, pays, turn, log, held: new Map(), busy: new Set() }); }

@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { newKey } from "../src/backup.mjs";
 import { coinKey } from "../src/identity.mjs";
-import { Host } from "../src/host.mjs";
+import { Host, oath } from "../src/host.mjs";
 import { Keeper } from "../src/keeper.mjs";
 import { Network } from "../src/network.mjs";
 import { Patron } from "../src/patron.mjs";
@@ -37,7 +37,7 @@ await onChains(26540, async ({ root, node, sdk, as, send, until, say, ends }) =>
   { let late = 0; const { ledger, at } = keepers[12], host = new Host({ dir: join(root, "web"), sdk, money: ledger, settings: held({ offer: { price: 1, web: { on: true, bytes: 1e9, line: 1e9 } } }), now: () => Date.now() + late, state: held({ accounts: {} }), pin: async () => {}, unpin: async () => {} }); await host.start(); const s = host.listener().listen(0, "127.0.0.1"); await once(s, "listening"); ends.unshift(() => { s.closeAllConnections(); s.close(); });
     const web = `http://127.0.0.1:${s.address().port}`, app = await as(randomBytes(32)), files = release(sdk, [{ path: "a", type: "text/plain", bytes: new Uint8Array(randomBytes(9e5)) }]), patron = new Patron({ ledger: app, recoveryKey: newKey(), state: held({ members: {}, dropped: {} }), root: files.root, bytes: 1e6, wanted: 1, weekly: 70, ahead: 1, measure: async () => 1 });
     await ledger.publish({ at, price: 112, free: 25e6, ...keepers[12].k.promises(), web: { at: web } }); await send(market, [{ to: app.address, amount: 100n }]); await until("its entry and the app's coin", async () => await app.balance() === 100 && (await app.keepers()).some((e) => e.web?.at === web));
-    assert.equal((await patron.round()).length, 1); const [id] = Object.keys(host.accounts); await until("the payment", async () => { await host.tick(); return !host.accounts[id].dry; }); await host.hold(id, files.root, async (c) => files.volumes.get(c)); const get = async () => (await fetch(`${web}/releases/${files.root}/${files.volumes.keys().next().value}`)).status;
+    assert.equal((await patron.round()).length, 1); const [id] = Object.keys(host.accounts), word = ledger.vouch(oath("x", id)); assert.ok(app.vouched(ledger.address, oath("x", id), word)); assert.ok(!app.vouched(app.address, oath("x", id), word) && !app.vouched(ledger.address, oath("y", id), word) && !app.vouched(ledger.address, oath("x", id), app.vouch(oath("x", id)))); await until("the payment", async () => { await host.tick(); return !host.accounts[id].dry; }); await host.hold(id, async (c) => files.volumes.get(c)); const get = async () => (await fetch(`${web}/releases/${files.root}/${files.volumes.keys().next().value}`)).status;
     for (let i = 0; i < 20; i++) assert.equal(await get(), 200); assert.equal(host.view(id).credit > 9.99, true); assert.equal(await app.balance(), 89); late = 23 * 3600_000; assert.equal(await get(), 200); late = 24 * 3600_000 + 1000; assert.equal(await get(), 402); say("an app paid one of them 10 coin on the chain, a day of 70 a week: it served twenty readers for no more, and stopped when the day was over"); }
   // Only a keeper writes its own entry.
   await assert.rejects(async () => { const { nonce } = await mine.reader.account(market, keepers[0].ledger.address); const l = keepers[0].ledger; await l.tx.submit(sdk, node, l.tx.recordsBody({ signer: l.address, nonce, chainPath: market.split("/"), actions: [{ key: `storage/${mine.address}`, newValue: "{}" }], fee: 1n }), l.key); }, /invalidState/);

@@ -63,7 +63,7 @@ try {
   await assert.rejects(d.hold(root, async (c) => (c === last ? volumes.get(c).slice(1) : volumes.get(c)), Infinity)); assert.deepEqual(readdirSync(d.dir), [], "one wrong block, and nothing is held");
   await assert.rejects(d.hold(root, async (c) => volumes.get(c), size - 1), /larger/); assert.deepEqual(readdirSync(d.dir), [], "larger than agreed, and nothing is held");
   const purse = await net.open({ key: "app" }), patron = new Patron({ ledger: purse, recoveryKey: newKey(), state: held({ members: {}, dropped: {} }), root, bytes: size, measure: timing(sdk, root, [...volumes.keys()]) }); net.give(purse.address, 1000);
-  assert.equal((await patron.round()).length, 3); await Promise.all(keepers.map(async ({ host }) => { await host.tick(); await host.hold(Object.keys(host.accounts)[0], root, async (c) => volumes.get(c)); })); say("the app paid three keepers a third each of 30 coin a week"); say("each keeper took the release in, and its node announces it");
+  assert.equal((await patron.round()).length, 3); await Promise.all(keepers.map(async ({ host }) => { await host.tick(); await host.hold(Object.keys(host.accounts)[0], async (c) => volumes.get(c)); })); say("the app paid three keepers a third each of 30 coin a week"); say("each keeper took the release in, and its node announces it");
   const found = await until("all three in Kademlia", async () => { const { webAddresses } = await (await fetch(`${seed.read}/api/providers/${root}`)).json(); return webAddresses.length === 3 && webAddresses; }); say("the fourth node finds", found.join(" "));
 
   const page = readFileSync(here("test/web.html")), app = await serve(async (q, r) => {
@@ -79,7 +79,7 @@ try {
 
   const honest = keepers[2], [mine] = Object.keys(honest.host.accounts); assert.ok(honest.host.view(mine).credit > 4 - 0.01 && honest.host.view(mine).credit <= 5, "what was read changed nothing"); await patron.round();
   assert.match(patron.state.value.dropped[keepers[1].id].why, /something else/); assert.equal(patron.members[keepers[0].id].speed, 0); assert.ok(patron.members[honest.id].rate > 29); say(`the app looked for itself: the liar is let go, the dead one is paid nothing more, and the honest one gets ${patron.members[honest.id].rate.toFixed(2)} coin a week`);
-  await d.hold(other.root, async (x) => other.volumes.get(x), Infinity); await honest.host.drop(mine, root); const status = async (cid, of = other.root) => (await fetch(`${c}/releases/${of}/${cid}`)).status, shared = [...volumes.keys()].find((x) => other.volumes.has(x));
+  await d.hold(other.root, async (x) => other.volumes.get(x), Infinity); honest.host.state.change((s) => { s.accounts.other = { ...s.accounts[mine], root: other.root, held: other.root, address: "none", received: 0, spent: 0, opened: Date.now(), dry: Date.now() }; delete s.accounts[mine]; }); await honest.host.tick(); const status = async (cid, of = other.root) => (await fetch(`${c}/releases/${of}/${cid}`)).status, shared = [...volumes.keys()].find((x) => other.volumes.has(x));
   assert.equal(await status(root, root), 404); assert.equal(await status(shared), 402, "a block another release needs stays, for who pays for it"); assert.equal(readdirSync(d.dir).length, other.volumes.size + 1);
   assert.equal((await fetch(`${c}/releases/${other.root}/..%2f..%2fnode3%2flattice.json`)).status, 404); say("dropped: gone at once, and what another release shares is still there");
   const three = await visit(app, root, [seed.read]); assert.match(three.error, /No keeper gave/); say("with nobody honest left the page says so:", three.error);

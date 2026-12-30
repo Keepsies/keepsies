@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newKey } from "../src/backup.mjs";
-import { Host } from "../src/host.mjs";
+import { Host, oath } from "../src/host.mjs";
 import { parseEntry } from "../src/ledger.mjs";
 import { Line } from "../src/line.mjs";
 import { Patron, timing } from "../src/patron.mjs";
@@ -33,12 +33,12 @@ async function scene(t, { names = ["a", "b", "c"], price = 1, line = 1e9 } = {})
   };
   for (const n of names) await add(n);
   const node = (root) => serve((q, r) => r.end(JSON.stringify({ webAddresses: [...pins].filter((p) => p.endsWith(root)).map((p) => hosts[p.split(" ")[0]].at) })));
-  /** An app with a release of its own. speeds: what it measures of each keeper by name; without it, it really measures. */
-  const app = async (name, { speeds, ...wants } = {}) => {
-    const made = release(sdk, [{ path: "film", type: "video/mp4", bytes: new Uint8Array(randomBytes(3 * MIB)) }]), size = [...made.volumes.values()].reduce((n, b) => n + b.length, 0), purse = await net.open({ key: name }), big = [...made.volumes].filter(([, b]) => b.length > MIB).map(([c]) => c), real = timing(sdk, made.root, big); net.give(purse.address, 10_000);
-    const patron = new Patron({ ledger: purse, recoveryKey: newKey(), now, root: made.root, bytes: Math.ceil(size * 1.1), state: held({ members: {}, dropped: {} }), measure: async (at) => { const n = Object.values(hosts).find((h) => h.at === at).name; return speeds && n in speeds ? speeds[n] : real(at); }, ...wants }), lookup = await node(made.root);
+  /** An app with a release of its own, or, with `of`, a sponsor of another's. keeper: whose box it runs on. speeds: what it measures of each keeper by name; without it, it really measures. */
+  const app = async (name, { speeds, coin = 10_000, keeper, of, ...wants } = {}) => {
+    const made = of?.made ?? release(sdk, [{ path: "film", type: "video/mp4", bytes: new Uint8Array(randomBytes(3 * MIB)) }]), size = [...made.volumes.values()].reduce((n, b) => n + b.length, 0), purse = await net.open({ key: name }), big = [...made.volumes].filter(([, b]) => b.length > MIB).map(([c]) => c), real = timing(sdk, made.root, big); net.give(purse.address, coin);
+    const patron = new Patron({ ledger: purse, recoveryKey: newKey(), now, root: made.root, bytes: of ? 0 : Math.ceil(size * 1.1), host: hosts[keeper]?.host, state: held({ members: {}, dropped: {} }), measure: async (at) => { const n = Object.values(hosts).find((h) => h.at === at).name; return speeds && n in speeds ? speeds[n] : real(at); }, ...wants }), lookup = await node(made.root);
     /** A round of the app; then keepers see their coin, and take the release in. */
-    const round = async () => { const paid = await patron.round(); for (const { host, id } of Object.values(hosts)) { await host.tick(); for (const [a, x] of Object.entries(host.accounts)) if (!x.dry && patron.members[id]?.address === x.address) await host.hold(a, made.root, async (c) => made.volumes.get(c)); } return paid; };
+    const round = async () => { const paid = await patron.round(); for (const { host, id } of Object.values(hosts)) { await host.tick(); for (const [a, x] of Object.entries(host.accounts)) if (x.bytes && !x.held && patron.members[id]?.address === x.address) await host.hold(a, async (c) => made.volumes.get(c)).catch((e) => { if (!/Not paid/.test(e.message)) throw e; }); } return paid; };
     const read = async () => { const r = await new Release({ sdk, root: made.root, nodes: [lookup] }).open(); assert.equal((await r.get("film")).bytes.length, 3 * MIB); return r; }, member = (n) => patron.members[hosts[n].id], account = (n) => Object.entries(hosts[n].host.accounts).find(([, a]) => a.address === member(n)?.address);
     const block = (n) => `${hosts[n].at}/releases/${made.root}/${big[0]}`;
     return { made, patron, purse, round, read, member, account, block, big, rates: () => Object.fromEntries(Object.values(hosts).filter((h) => patron.members[h.id]).map((h) => [h.name, patron.members[h.id].rate])) };
@@ -106,12 +106,52 @@ test("a payment for public files is not one for backups, and what was earned is 
   const s = await scene(t, { names: ["a"] }), app = await s.app("app", { wanted: 1, weekly: 70, ahead: 14, speeds: { a: 1 } }), { host } = s.hosts.a; await app.round(); const [id] = app.account("a"), keeper = await s.net.open({ key: "a" }); assert.notEqual(await keeper.addressFor(id), app.account("a")[1].address);
   s.clock.now += 8 * DAY; await host.tick(); const { received, spent } = app.account("a")[1]; assert.equal(Math.floor(spent), 80); await host.collect("bank"); await host.collect("bank"); await host.tick(); await host.collect("bank"); assert.equal(s.net.has("m", "bank"), 79); assert.equal(app.account("a")[1].received, received, "what was fetched still counts as paid");
 });
-test("an account is its owner's alone, pays for its room, holds no more, and a full keeper takes nobody", { skip }, async (t) => {
-  const s = await scene(t), app = await s.app("app"); await app.round(); const { host, at } = s.hosts.a, [id] = app.account("a"), open = (o) => fetch(`${at}/open`, { method: "POST", body: JSON.stringify({ rate: 1, ...o }) }).then((r) => r.status), hash = `${"A".repeat(27)}=`, user = `p${"0".repeat(32)}`, { made } = app;
-  assert.equal((await fetch(`${at}/${id}/account`)).status, 401); assert.equal(await open({ user: id, hash, bytes: 5 }), 403); assert.equal(await open({ user, hash, bytes: 1e9 }), 507); for (const o of [{ bytes: -1 }, { bytes: 1e6, rate: 0 }, { bytes: 1e6, rate: "9" , user: 3 }, { bytes: 1e6, rate: null }]) assert.equal(await open({ user, hash, ...o }), 400); assert.equal(await open({ user, hash, bytes: 5e8, rate: 0.4 }), 402); assert.equal(await open({ user, hash, bytes: 1e6 }), 200);
-  await assert.rejects(host.hold(user, made.root, async () => assert.fail("nothing is fetched before a coin")), /credit/); s.net.give(host.accounts[user].address, 5); await host.tick(); await assert.rejects(host.hold(user, made.root, async (c) => made.volumes.get(c)), /larger/); assert.deepEqual(host.accounts[user].releases, []); assert.equal((await fetch(`${at}/releases/${made.root}/..%2f..%2fetc`)).status, 404);
+test("an account is its owner's alone, holds no more than its room, and a full keeper takes nobody", { skip }, async (t) => {
+  const s = await scene(t), app = await s.app("app"); await app.round(); const { host, at } = s.hosts.a, [id] = app.account("a"), { made } = app, root = release(sdk, [{ path: "x", type: "text/plain", bytes: new Uint8Array(9) }]).root, open = (o) => fetch(`${at}/open`, { method: "POST", body: JSON.stringify({ rate: 1, root, ...o }) }).then((r) => r.status), hash = `${"A".repeat(27)}=`, user = `p${"0".repeat(32)}`;
+  assert.equal(await open({ user: id, hash, bytes: 5 }), 403); assert.equal(await open({ user, hash, bytes: 1e9 }), 507); for (const o of [{ bytes: -1 }, { bytes: 1e6, rate: -1 }, { bytes: 1e6, rate: "x" }, { bytes: 1e6, root: "../x" }]) assert.equal(await open({ user, hash, ...o }), 400, JSON.stringify(o)); assert.equal(await open({ user, hash, bytes: 0 }), 404, "a sponsor of what is not here"); assert.equal(await open({ user, hash, bytes: 1e6 }), 200);
+  await assert.rejects(host.hold(user, async () => assert.fail("nothing is fetched before it is paid for")), /Not paid/); const other = release(sdk, [{ path: "y", type: "video/mp4", bytes: new Uint8Array(randomBytes(2 * MIB)) }]); assert.equal(await open({ user, hash, bytes: 1e6, root: other.root }), 200); s.net.give(host.accounts[user].address, 5); await host.tick(); await assert.rejects(host.hold(user, async (c) => other.volumes.get(c)), /larger/); assert.equal(host.accounts[user].held, null); assert.equal((await fetch(`${at}/releases/${made.root}/..%2f..%2fetc`)).status, 404);
+});
+test("a new release takes the place of the one before, which is served until then", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a"] }), app = await s.app("app", { wanted: 1, speeds: { a: 1 } }), { host } = s.hosts.a; await app.round(); const next = release(sdk, [{ path: "film", type: "video/mp4", bytes: new Uint8Array(randomBytes(3 * MIB)) }]), old = app.block("a"), status = async (u) => (await fetch(u)).status; app.patron.root = next.root; await app.patron.round(); assert.equal(await status(old), 200);
+  await host.hold(app.account("a")[0], async (c) => next.volumes.get(c)); assert.equal(await status(old), 404); assert.equal(await status(`${s.hosts.a.at}/releases/${next.root}/${next.root}`), 200); assert.deepEqual([...host.delivery.held.keys()], [next.root]);
 });
 test("an app that paid too late pays, and does not blame its keepers", { skip }, async (t) => {
   const s = await scene(t), app = await s.app("app"); await app.round(); await app.round(); s.clock.now += 10 * DAY; for (const { host } of Object.values(s.hosts)) await host.tick(); await app.round(); await app.round(); assert.deepEqual(app.patron.state.value.dropped, {}); assert.ok(Object.values(app.patron.members).every((m) => m.speed > 0)); await app.read();
 });
 test("rooms that cost more than the week's coin are not hired", { skip }, async (t) => { const s = await scene(t, { price: 1000 }), app = await s.app("app", { weekly: 8 }); await app.round(); assert.equal(Object.keys(app.patron.members).length, 2); });
+/** Two people who each keep for others and have an app: Ana with keeper a, Ben with keeper b. */
+async function pair(t, ana = {}, ben = {}, names = ["a", "b"]) {
+  const s = await scene(t, { names, line: 20e6 }), A = await s.app("ana", { keeper: "a", wanted: 1, weekly: 10, speeds: { b: 1 }, ...ana }), B = await s.app("ben", { keeper: "b", wanted: 1, weekly: 10, speeds: { a: 1 }, ...ben }); return { s, A, B, rounds: async (n = 3) => { for (let i = 0; i < n; i++) { await A.round(); await B.round(); } } };
+}
+test("bytes for bytes: two who serve each other need no coin at all", { skip }, async (t) => {
+  const { s, A, B, rounds } = await pair(t, { coin: 0 }, { coin: 0 }); await rounds(); for (const [x, n] of [[A, "b"], [B, "a"]]) { assert.ok(x.member(n).speed > 0); assert.equal(x.member(n).rate, 0); assert.equal(x.member(n).service, 10); await x.read(); assert.equal(await x.purse.balance(), 0); }
+  for (let d = 0; d < 20; d++) { s.clock.now += DAY; await rounds(1); } await A.read(); await B.read();
+});
+test("where one is worth more to the other, only the difference is paid in coin", { skip }, async (t) => {
+  const { s, A, B, rounds } = await pair(t, { weekly: 10 }, { weekly: 6 }); await rounds(); assert.equal(A.member("b").rate, 4); assert.equal(B.member("a").rate, 0); assert.equal(s.hosts.b.host.given(A.made.root), 10); assert.equal(s.hosts.a.host.given(B.made.root), 10);
+  const had = await Promise.all([A, B].map((x) => x.purse.balance())); for (let d = 0; d < 28; d++) { s.clock.now += DAY / 2; await rounds(1); } const now = await Promise.all([A, B].map((x) => x.purse.balance())); assert.equal(now[1], had[1]); near(had[0] - now[0], 8 + 10, 10); // two weeks of 4, and a fee for each payment
+});
+test("one that stops serving loses what it was given for it at the next look, and must pay coin", { skip }, async (t) => {
+  const { s, A, B, rounds } = await pair(t, { speeds: {} }, {}); await rounds(); assert.equal(B.member("a").rate, 0); const { b } = s.hosts, had = await B.purse.balance(); b.way = (q, r) => (q.url.startsWith("/releases/") ? r.destroy() : b.serve(q, r));
+  await A.patron.round(); assert.equal(s.hosts.a.host.given(B.made.root), 0); assert.equal((await fetch(B.block("a"))).status, 402, "nothing for nothing"); await B.round(); assert.equal(B.member("a").rate, 10); assert.ok(await B.purse.balance() < had, "Ben pays coin now"); await B.read();
+  b.way = b.serve; await rounds(2); assert.equal(B.member("a").rate, 0, "it serves again, and is served again"); assert.ok(A.member("b").speed > 0);
+});
+test("nobody can claim another keeper's service, and a keeper that lies of what it gives only loses by it", { skip }, async (t) => {
+  const { s, A, B, rounds } = await pair(t); await rounds(); const { a, b } = s.hosts, thief = await s.net.open({ key: "thief" }), ben = b.host.wallet, hash = `${"A".repeat(27)}=`, user = `p${"0".repeat(32)}`, open = (keeper) => fetch(`${a.at}/open`, { method: "POST", body: JSON.stringify({ user, hash, root: B.made.root, bytes: 1e6, rate: 0, keeper }) }).then((r) => r.status);
+  assert.equal(await open({ ...thief.vouch(oath(a.id, user)), id: b.id }), 403, "signed by another"); assert.equal(await open(ben.vouch(oath(a.id, B.account("a")[0]))), 403, "Ben's word for another account"); assert.equal(await open(ben.vouch(oath("other", user))), 403, "Ben's word at another keeper"); assert.equal(await open({ id: b.id }), 403); assert.equal(await open(a.host.wallet.vouch(oath(a.id, user))), 403, "itself"); assert.equal(await open(thief.vouch(oath(a.id, user))), 200); assert.equal(a.host.view(user).service, 0, "its own word, and it serves nobody");
+  const was = a.host.given(B.made.root), view = b.host.view; b.host.view = function (id) { return { ...view.call(this, id), service: 1e9 }; }; await rounds(1); assert.equal(A.member("b").rate, 0, "it is paid no coin"); assert.equal(a.host.given(B.made.root), was, "and is given no more");
+});
+test("those already served are hired first", { skip }, async (t) => { for (let i = 0; i < 4; i++) { const { A, B } = await pair(t, { wanted: 3, speeds: { b: 1, a: 1 } }, {}, ["a", "b", "c", "d", "e", "f"]); B.patron.wanted = 5; await B.round(); A.patron.wanted = 1; await A.round(); assert.ok(A.member("b")); } });
+test("a sponsor can pay for all of somebody else's release; when it stops, and nobody else pays, the release goes", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a"] }), app = await s.app("app", { coin: 0, weekly: 0, wanted: 1, speeds: { a: 1 } }), fan = await s.app("fan", { of: app, weekly: 7, wanted: 1, speeds: { a: 1 } }), both = async () => { await app.round(); await fan.round(); await app.round(); }; await fan.round(); assert.equal(fan.member("a"), undefined, "nothing to sponsor before there is an app");
+  await both(); await both(); assert.ok(app.member("a").speed > 0); assert.equal(await app.purse.balance(), 0); assert.equal(s.hosts.a.host.given(app.made.root), 7); await app.read(); for (let d = 0; d < 20; d++) { s.clock.now += DAY; await both(); } await app.read(); assert.ok(await fan.purse.balance() < 10_000 - 18);
+  s.clock.now += 4 * DAY; await s.hosts.a.host.tick(); assert.equal((await fetch(app.block("a"))).status, 402); assert.equal(s.pins.size, 0); s.clock.now += 4 * DAY; await s.hosts.a.host.tick(); assert.equal(s.hosts.a.host.delivery.held.size, 0);
+});
+test("coin, a sponsor and service add up, and the line goes by the sum", { skip }, async (t) => {
+  const { s, A, B, rounds } = await pair(t, { weekly: 15 }, { weekly: 5 }), fan = await s.app("fan", { of: A, weekly: 10, wanted: 1, speeds: { b: 1 } }), other = await s.app("other", { weekly: 25 / 3, wanted: 1, speeds: { b: 1 } }); fan.patron.not = other.patron.not = [s.hosts.a.id]; await rounds(); await fan.round(); await other.round(); await other.round(); await rounds(1); const { host } = s.hosts.b;
+  assert.equal(A.member("b").service, 5); assert.equal(A.member("b").rate, 10); near(host.given(A.made.root), 25, 1e-9); const [x, y] = await Promise.all([hammer(A.block("b"), 16, 1500), hammer(other.block("b"), 16, 1500)]); near(x.bytes / (x.bytes + y.bytes), 0.75, 0.1);
+});
+test("a sponsor that gives less than the room costs does not keep a release there", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a"], price: 1000 }), app = await s.app("app", { weekly: 10, wanted: 1, speeds: { a: 1 } }), fan = await s.app("fan", { of: app, weekly: 1, ahead: 70, wanted: 1, speeds: { a: 1 } }), { host } = s.hosts.a; await app.round(); await fan.round(); await app.round(); assert.equal(host.given(app.made.root), 11);
+  s.clock.now += 5 * DAY; await host.tick(); assert.equal(host.given(app.made.root), 1); assert.equal((await fetch(app.block("a"))).status, 402); s.clock.now += 4 * DAY; await host.tick(); assert.ok(host.given(app.made.root) === 1, "the sponsor still pays"); assert.equal(host.delivery.held.size, 0);
+});

@@ -165,6 +165,9 @@ export class Ledger {
   #on(height) { return Math.ceil(height / this.#hour) * this.#hour; }
   /** What the chain says became of an owner's demand of a keeper, the worst if it made several: null, asked, kept or late. */
   async outcome(keeper) { const all = []; for await (const [, v] of (await this.#entries()).list(`ask/${keeper}/${this.#side(keeper).address}/`)) all.push(v.split(" ")[0]); return ["asked", "late", "kept"].find((x) => all.includes(x)) ?? null; }
+  /** This key's word for a text, for another box to check: `vouched` there. No transaction begins as such a text does. */
+  vouch(text) { return { id: this.address, publicKey: this.sdk.accountFromPrivateKey(this.key).publicKey, signature: this.sdk.signPreimage(text, this.key) }; }
+  vouched(id, text, { publicKey, signature }) { try { return this.sdk.addressFromMultikey(publicKey) === id && this.sdk.verifyPreimage(text, signature, Buffer.from(publicKey, "hex").subarray(2)); } catch { return false; } }
   async balance(address = this.address, chain = this.market) {
     // An address that never had coin is not there.
     try { return Number((await this.reader.account(chain, address)).balance); } catch (e) { if (e.status === 404) return 0; throw e; }

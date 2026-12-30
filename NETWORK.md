@@ -90,39 +90,25 @@ billed apart. Coin for room buys no part of the line, and coin for the line no r
 Public files are not promised for any time, so without credit the bill stops with the service. An app may come
 before it has coin, as a sponsor can only pay for a release that somebody names: a keeper remembers a number of those of its own choice.
 
-## Signed payments instead of payments on the chain
+## Paying without a lock
 
-Proposed 2026-12-30, not built. Every network that does this well keeps the payments off the chain and signs a growing total instead:
+Asked 2026-12-30: could signed payments be passed around, off the chain, and must coin be locked for it? It need not be.
 
-| | What is passed around | What stands behind it |
-|---|---|---|
-| Swarm | A running count for each pair; past a limit, a cheque | The payer's chequebook |
-| Filecoin | Vouchers, each replacing the last | Coin set aside for one payee, with a delay before the rest goes back |
-| Sia | A new version of one contract, signed by both | Coin of both, set aside in it |
-| x402 (batch) | Vouchers with a growing ceiling | Coin set aside, that takes a notice to take out |
+A signed payment that is held back is worth only what its buyer leaves at the address: on a private chain, one held by a
+keeper was refused once the buyer had moved its coin. So without a lock it adds nothing to the count, and what a keeper
+may lose is its own limit either way. A lock (coin set aside for one keeper until a height) would mend that, at the cost of coin tied up,
+a keeper that must be there before the height, and one more rule in the chain, for a loss that is small already:
 
-The count above is Swarm's half of it. What is missing is the other half: a payment that costs no transaction.
+- **A buyer** loses at most what it paid ahead, to one keeper of many. Ten days ahead with one of 25 is less than half a day of the
+  whole bill. `ahead` and `payEvery` are its own to lower, and one transaction pays all its keepers.
+- **A keeper** loses at most the limit it chose, and that is none to begin with.
 
-A Lattice transaction can be signed now and sent later: a dispute's root already is. So a buyer could sign "pay this keeper 40", then
-"pay it 45" in its place, and the keeper would send only the last. Two things must hold:
+What costs transactions is keepers collecting, one for each customer each week. That coin is theirs already, at addresses
+of their own, so nothing is at risk while it waits. **Next, not built: one transaction that collects from many customers.** It is signed first by an address
+used for nothing else, so that its nonce says whether it was taken. The chain takes it today: 25 customers in one was accepted on a private
+chain, and the same one again refused; 100 was too large.
 
-1. **The buyer must not be able to void it.** A transaction is good at its first signer's next nonce, so whoever is first can void it by
-   sending another. The keeper must be first, with an address it has for that buyer alone. The buyer signs second.
-2. **The coin must still be there.** With today's chain the buyer can spend it elsewhere first. Then a signed payment
-   is only a promise, worth as much as the limit a keeper allows anyway: it would add nothing to the count.
-
-So it takes one more rule on the storage chain, a **lock**: coin a buyer sets aside for one keeper until a height. Before it, the coin moves
-only with both signatures; after it, what is left is the buyer's again. The keeper sends the last payment before then.
-
-| | Now | With a lock |
-|---|---|---|
-| Lost with a keeper that quits | What was paid ahead, ten days to begin with | Nothing |
-| Transactions a year, one owner and 25 keepers, each paid and collected weekly | About 1,350 | About 26, if locked for a year |
-| A stranger pays | Ahead | As it goes, with the keeper just as safe |
-| Costs | | Coin tied up until the height; a keeper must be there before it |
-
-The count, the deals and the proofs stay as they are: a lock changes only how what is short is paid. The rule cannot be added to a chain
-that runs, so the storage chain would begin again, and the coin mined on it would be gone.
+A lock is worth another look if keepers are to be paid by many strangers for moments, not for weeks.
 
 ## What this replaced
 

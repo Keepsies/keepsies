@@ -1,6 +1,6 @@
 # Delivery: public files for apps
 
-Design, 2026-12-29. Nothing here is built. Backup is in [DESIGN.md](DESIGN.md).
+Design, 2026-12-29. Step 1 is written and tested on one machine; nothing of it is in the app yet. Backup is in [DESIGN.md](DESIGN.md).
 
 **An app pays keepers to hold its public files and serve them. A visitor's browser finds
 those keepers through Lattice's Kademlia, takes each piece from the fastest, and checks it.**
@@ -68,10 +68,10 @@ Keepers of public files can see them, and may answer for them in law. So:
 | Kademlia, and announcing pins | In the node |
 | Pieces, hashes, fetching and checking over `https` | In the Lattice SDK, from nodes the page names |
 | Keeper list, prices, payment, burned coin | In Keepsies, for backup |
-| Looking up any release over `https` | **Missing**: one read route on the node |
-| Public files on a keeper: hold, serve without a password, count, drop | **Missing** |
-| Loader and service worker | **Missing** |
-| Publishing command | **Missing** |
+| Looking up any release over `https` | Written: `GET /api/providers/<cid>`, on a node branch, not released |
+| Public files on a keeper: hold, serve without a password, drop | Written: `src/delivery.mjs`, not yet in the app. Counting is missing |
+| Loader | Written: `src/web/loader.mjs`. The service worker is missing |
+| Making a release | Written: `src/release.mjs`. Sending it to keepers is missing |
 
 Two details for the build. A node's pins are lost when it is wiped, so the keeper keeps the files itself and pins the index
 again at each start. And Kademlia returns only nodes with a reachable address, with the web address the node
@@ -79,8 +79,10 @@ declares: the keeper's files must answer on that same host.
 
 ## Order of work
 
-1. **Prove the path.** Three keepers on a private chain and one page in a real browser: publish, find through Kademlia, fetch,
+1. **Prove the path.** Three keepers with nodes of their own and one page in a real browser: publish, find through Kademlia, fetch,
    check. Stop one keeper mid-download, and have one send wrong bytes: the page must still load.
+   **Done 2026-12-29**, `test/web.mjs`: in Chrome, over plain `http`, with four nodes that all know each other. Not
+   shown yet: a certificate, a search through a large network, and real distances.
 2. **Pay.** The price for traffic, the count, the stop at zero, and a keeper that lies about its count.
 3. **Video.** Seeking in a 1 GB file, in Chrome, Safari and Firefox.
 4. **Measure** from several places, next to an ordinary CDN. Only then call it a CDN.

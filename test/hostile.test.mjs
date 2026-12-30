@@ -69,7 +69,7 @@ test("an answer in the last block it is due is sent as in time, what can be in t
   const { k } = await keeper({}, [P]), all = await Promise.allSettled(Array.from({ length: 80 }, () => k.sign(P, { files: 1, owner: "A", nonce: 0, old: null }))); assert.equal(all.filter((x) => x.status === "fulfilled").length, 64); assert.match(all[70].reason.message, /Too many roots/);
 });
 test("an owner that looks every hour asks for four signatures a day, and lets no keeper go for it", async () => {
-  let height = 1000, signed = 0; const { rootValue } = await import("../src/shelf.mjs"), files = [["keys/a", "0".repeat(64), 1]], top = rootOf(files), net = new Network({ ledger: { day: 1440, terms: async () => ({ height, owner: "O", nonce: 0, old: null }), accepts: () => true, keepers: async () => [], pay: async () => {}, received: async () => 0 }, recoveryKey: newKey(), state: held({ members: { K: { price: 1, address: "a", room: 1, paid: 0, bytes: 1, seen: 0, cost: 0, held: null } }, dropped: {} }), bytes: 1, now: () => height * 60_000 });
+  let height = 1000, signed = 0; const { rootValue } = await import("../src/shelf.mjs"), files = [["keys/a", "0".repeat(64), 1]], top = rootOf(files), net = new Network({ ledger: { day: 1440, terms: async () => ({ height, owner: "O", nonce: 0, old: null }), accepts: () => true, keepers: async () => [], pay: async () => {}, received: async () => 0 }, recoveryKey: newKey(), state: held({ members: { K: { price: 1, address: "a", room: 1, paid: 0, bytes: 1, seen: 0, cost: 0, held: null, answer: 60 } }, dropped: {} }), bytes: 1, now: () => height * 60_000 });
   net.urls.set("K", "http://k"); net.spread = { check: async () => null, shelf: async () => ({ files, root: top, bytes: 1 }), sign: async () => { signed++; return { value: rootValue(top, 1, height + 14 * 1440, 1440, 10n) }; } };
   net.state.value.members.K.seen = net.now(); for (let h = 0; h < 20 * 24; h++) { await net.round(); height += 60; } assert.ok(net.members.K); assert.ok(signed >= 60 && signed <= 82, `${signed}`);
 });
@@ -110,7 +110,7 @@ test("a file still being written is not signed for until it is all there", async
   const f = tmp(), s = new Shelf(f, join(tmp(), "i")); s.coming.add("config"); writeFileSync(join(f, "config"), randomBytes(50)); assert.equal((await s.list()).length, 0); appendFileSync(join(f, "config"), randomBytes(50)); s.coming.delete("config"); await s.list(); const { answers } = await import("../src/shelf.mjs"); assert.ok(answers(rootOf(s.files), 1, 0, 0, await s.prove(1, 0, 0)));
 });
 test("a payment whose reply was lost is not made again, nor by a new box", async () => {
-  let got = 0; const chain = { received: async () => got, pay: async (x) => { got += x[0].amount; throw new Error("fetch failed"); } }, net = buyer(chain); net.members.K = member({ price: 100, bytes: 1e9 }); for (let i = 0; i < 5; i++) await net.pay().catch(() => {}); assert.equal(got, 143);
+  let got = 0; const chain = { received: async () => got, pay: async (x) => { got += x[0].amount; throw new Error("fetch failed"); } }, net = buyer(chain); net.members.K = member({ price: 100, bytes: 1e9, seen: Date.now() }); for (let i = 0; i < 5; i++) await net.pay().catch(() => {}); assert.equal(got, 143);
   const box = buyer({ ...chain, keepers: async () => [{ id: "K", at: "http://k", price: 100, free: 1, burned: 1 }] }, { maxPrice: 100 }); await answering(() => new Response(JSON.stringify({ address: "a", price: 100, bytes: 1e15, credit: 100 })), () => box.recover()); await box.pay(1e9).catch(() => {}); assert.equal(got, 143); assert.ok(box.room() < 1e6, "nor is its word taken for its room");
 });
 test("small questions about a large file do not take all the memory", async () => {
@@ -214,4 +214,36 @@ test("a keeper keeps what is there for as long as it promised each, whatever it 
 test("an owner may pay as little as a day ahead, and its keeper never runs dry", async () => {
   let now = 1e12, coin = 0; const net = buyer({ received: async () => coin, pay: async (x) => { coin += x[0].amount; }, terms: async () => ({ height: now / 60_000 }) }, { now: () => now, ahead: 1 }); net.members.K = member({ price: 1000, bytes: 1e9, seen: now }); net.urls.set("K", "http://k"); net.spread = { shelf: async () => ({ files: [], bytes: 1e9 }) };
   for (let h = 0; h < 500; h++) { await net.round(); assert.ok(coin > net.members.K.cost && coin - net.members.K.cost <= 1000 / 7 + 1); now += 36e5; }
+});
+/** An owner with keepers that promised so many blocks each, on a clock of a block a minute. `down`: those that do not answer. */
+function watched(promises, wants = {}, chain = {}) {
+  const files = [["keys/a", "0".repeat(64), 1]], top = rootOf(files), clock = { now: 1e12 }, down = new Set(), looks = {}, net = buyer({ terms: async () => ({ height: clock.now / MIN, owner: "O", nonce: 0, old: null }), press: async () => "ask", ...chain }, { now: () => clock.now, away: 5, ...wants });
+  for (const [id, answer] of Object.entries(promises)) { net.members[id] = member({ seen: clock.now, answer, hold: 40320 }); net.urls.set(id, `http://${id}`); looks[id] = 0; } const there = (k) => { looks[k.id]++; if (down.has(k.id)) throw new Error("cannot be reached"); };
+  net.spread = { given: new Set(), check: async (k) => { there(k); return null; }, shelf: async (k) => { there(k); return { files, root: top, bytes: 1 }; }, sign: async () => ({ value: "" }) }; return { net, clock, down, looks, hours: async (n) => { for (let i = 0; i < n; i++) { clock.now += 36e5; await net.round(); } } };
+}
+test("one that is silent for longer than it promised is asked on the chain then, not when its owner has had enough of it", async () => {
+  const { net, down, hours } = watched({ quick: 60, slow: 1440, there: 60 }), asked = () => Object.keys(net.state.value.disputes ?? {}); await hours(30); down.add("quick").add("slow"); let quick, slow; for (let h = 1; h < 72; h++) { await hours(1); if (asked().includes("quick")) quick ??= h; if (asked().includes("slow")) slow ??= h; }
+  assert.ok(quick <= 3, `an hour's promise: asked after ${quick}`); assert.ok(slow >= 24 && slow <= 50, `a day's promise: asked after ${slow}`); assert.ok(net.members.quick && net.members.slow, "both have some days yet"); assert.equal(Object.keys(net.state.value.disputes).length, 2, "once each");
+  down.clear(); net.state.change((s) => { s.disputes = {}; }); await hours(30); assert.equal(net.members.quick.silent, undefined); down.add("quick"); await hours(4); assert.deepEqual(asked(), ["quick"], "and again the next time");
+});
+test("when nobody can be reached the fault is at home, and nobody is asked on the chain for it", async () => {
+  const { net, down, hours } = watched({ a: 60, b: 60, c: 60 }); await hours(3); for (const k of "abc") down.add(k); await hours(12); assert.deepEqual(net.state.value.disputes ?? {}, {}); down.delete("a"); await hours(2); assert.deepEqual(Object.keys(net.state.value.disputes).sort(), ["b", "c"]);
+});
+test("a keeper is looked at no more often than it promised to be there, or its disks could not sleep; but soon after it was given something", async () => {
+  const { net, looks, hours } = watched({ quick: 60, slow: 1440 }); await hours(3); const was = { ...looks }; await hours(240); assert.ok((looks.slow - was.slow) / 2 <= 11 && (looks.slow - was.slow) / 2 >= 9, `${looks.slow}`); assert.ok(looks.quick - was.quick >= 400); const n = looks.slow; net.spread.given.add("slow"); await hours(1); assert.ok(looks.slow > n);
+});
+const listed = (id, answer, price, o = {}) => says({ id, at: `http://${id}`, answer, price, ...o }), hire = async (list, wants) => { const net = buyer({ keepers: async () => list }, { bytes: 1e8, ...wants }); await answering((u) => { const e = list.find((x) => x.id === u.hostname); return new Response(JSON.stringify({ ...e, address: `a${e.id}`, bytes: 1e9 })); }, () => net.fill()); return net; };
+test("an owner has as many quick keepers as it wants, and the rest for less; a slow one is not paid as a quick one", async () => {
+  const list = [...Array.from({ length: 30 }, (_, i) => listed(`q${i}`, 60, 10)), ...Array.from({ length: 30 }, (_, i) => listed(`s${i}`, 1440, 2)), listed("dear", 1440, 9, { burned: 1000 / 60 }), listed("late", 5000, 1)], of = (net, c) => Object.keys(net.members).filter((k) => k.startsWith(c)).length;
+  const net = await hire(list, { wanted: 25, fast: 10 }); assert.equal(of(net, "q"), 10); assert.equal(of(net, "s"), 15); assert.ok(!net.members.dear && !net.members.late); const cost = Object.values(net.members).reduce((n, m) => n + m.price, 0); assert.equal(cost, 130, "for 250 if all were quick");
+  assert.equal(of(await hire(list, { wanted: 25, fast: 25 }), "q"), 25); const few = await hire(list.filter((e) => !/^q[2-9]|^q\d\d/.test(e.id)), { wanted: 25, fast: 10 }); assert.equal(few.short(), 8); assert.equal(Object.keys(few.members).length, 25, "a backup does not wait for them");
+  few.ledger.keepers = async () => list; await answering((u) => new Response(JSON.stringify({ ...list.find((x) => x.id === u.hostname), address: `a${u.hostname}`, bytes: 1e9 })), () => few.fill()); assert.equal(few.short(), 0, "they are hired when they come");
+});
+test("each file's first parts go to quick keepers, and a restore asks those", async () => {
+  const net = buyer({}, { fast: 10 }), kept = new Map(), asked = []; for (let i = 0; i < 40; i++) { net.members[`k${i}`] = member({ answer: i < 12 ? 60 : 1440 }); net.urls.set(`k${i}`, `http://127.0.0.1:1/${i}`); } const { spread } = net, quick = (id) => Number(id.slice(1)) < 12;
+  for (let f = 0; f < 50; f++) { const o = spread.order(`data/${f}`).map((k) => k.id); assert.equal(o.length, 40); assert.equal(new Set(o).size, 40); assert.ok(o.slice(0, 10).every(quick)); for (const id of o.slice(0, 25)) kept.set(id, (kept.get(id) ?? 0) + 1); } assert.equal(kept.size, 40, "all of them get some"); net.fast = 0; assert.ok(!spread.order("data/1").slice(0, 10).every((k) => quick(k.id)));
+});
+test("one that broke its word more often than its owner takes makes room for another, if there is one", async () => {
+  const run = async (more) => { const { net, hours } = watched({ often: 60, good: 60 }, {}, { keepers: async () => [listed("often", 60, 1, { late: 3 }), listed("good", 60, 1), ...more] }); await answering((u) => new Response(JSON.stringify({ ...says(), answer: 60, price: 1, address: "b", bytes: 1e9 })), () => hours(1)); return net; };
+  let net = await run([listed("other", 60, 1)]); assert.equal(net.members.often, undefined); assert.ok(net.members.good && net.members.other); assert.deepEqual(net.state.value.disputes ?? {}, {}, "it did answer, late: there is nothing to ask"); net = await run([]); assert.ok(net.members.often, "a late one is better than none");
 });

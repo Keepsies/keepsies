@@ -108,6 +108,19 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   keeper would excuse itself; 10 of 25, as a poor choice loses a backup; and what is paid for a
   proof, as a keeper could make it too dear to ask. An owner hires none that can be asked for a
   shorter time than it may be away: it could go silent and never be asked.
+- **Waiting has a price, and a promise not to keep one waiting is enforced.** The blocks to answer are
+  how long a keeper may take. Fewer are worth more: such a box is always on, and risks its name on each restart. A day's
+  blocks let disks sleep, and cost less. An owner says how many quick keepers it wants, and how quick; the rest
+  are hired for what slow ones cost. 10 quick of 25 are enough to restore from. Each file's first parts go to those, and a
+  restore asks them first.
+  Nobody is quick for saying so. A keeper that is silent to its owner for longer than it promised is asked on the chain
+  then, with the same blocks to answer, and not days later when its owner has had enough of it. If it does not, every
+  owner sees it and none hires it; if it is late, that stays for 90 days, and one that is late too often loses those it has.
+  So a promise of an hour is held to in about three: an hour to be looked at, an hour of silence, an hour on the chain.
+  The chain cannot see seconds, nor whether a whole file came. A list entry has no place to claim either: for public
+  files an app measures them, and pays by that ([DELIVERY.md](DELIVERY.md)).
+- **No keeper is looked at more often than it promised to be there**, but after it was given something. Lost
+  data at one that promised a day is found within about a day, not an hour.
 - **Late by blocks, judged by the clock too.** The chain counts in blocks: an answer can only
   come in one, so by the clock alone a stop in mining would make keepers late with no way to
   answer, for good. But after two days with no miner 1,440 blocks go by in a minute or so. So

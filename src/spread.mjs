@@ -31,7 +31,7 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 
 export class Spread {
   /** keepers: () => [{ id, url, user, password }]; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map() }); }
+  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set() }); }
   async #ask(k, path, { method = "GET", body, timeout = this.timeout, headers = {} } = {}) {
     // A box that is gone does not say so: each request to it would wait in vain. One of them finds out if it is back.
     if (Date.now() < this.silent.get(k.id)) throw new KeeperError("unreachable", "is silent"); if (this.silent.has(k.id)) this.silent.set(k.id, Date.now() + AGAIN);
@@ -47,8 +47,11 @@ export class Spread {
       throw e instanceof KeeperError ? e : new KeeperError("unreachable", "cannot be reached");
     } finally { this.busy.set(k.id, this.busy.get(k.id) - 1); }
   }
-  /** Every keeper, those that should hold this file first. The same on any box, whatever order they are listed in. */
-  order(name) { return this.keepers().map((k) => [sha256(`${k.id} ${name}`), k]).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, k]) => k); }
+  /** Every keeper, those that should hold this file first. The same on any box, whatever order they are listed in. As many quick ones as the owner wants come before the rest, to be given a part and to be asked for it. */
+  order(name) {
+    const all = this.keepers().map((k) => [sha256(`${k.id} ${name}`), k]).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, k]) => k), first = all.filter((k) => k.quick).slice(0, this.fast ?? 0);
+    return [...first, ...all.filter((k) => !first.includes(k))];
+  }
 
   // A part as a keeper holds it: seal (32), its number, m, n, 0, the file's length (4), then the part.
   // The seal is over its name, which part it is and the root of it all, so a keeper's list shows what each is.
@@ -68,7 +71,7 @@ export class Spread {
   /** Gives these parts out, each to the next keeper in line when one fails. Returns how many were taken. */
   async #deal(path, wrapped, line) {
     const errors = []; let done = 0;
-    await Promise.all(wrapped.map(async (w) => { for (let k; (k = line.shift());) try { await this.#give(k, path, w); done++; return; } catch (e) { errors.push(e); this.log(`keeper ${k.id}: ${e.message}`); } }));
+    await Promise.all(wrapped.map(async (w) => { for (let k; (k = line.shift());) try { await this.#give(k, path, w); this.given.add(k.id); done++; return; } catch (e) { errors.push(e); this.log(`keeper ${k.id}: ${e.message}`); } }));
     return { done, errors };
   }
   /** Stores a file with enough keepers to lose several of them, or throws. */

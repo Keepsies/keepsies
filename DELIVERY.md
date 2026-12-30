@@ -79,6 +79,9 @@ the line at the next look, and its room takes coin once it was away for as long 
 Each has a value to begin with, and every one can be changed. What is left in the code is how the trade itself works (a part of the line for a part of
 what is given, the week's worth by speed) and bounds that keep one stranger from filling the memory.
 
+**No keeper claims a speed.** Its list entry has no place for one. The chain counts minutes, and a page needs an answer in less than a second, so a
+claim could not be enforced. What can be, in blocks, is how long a keeper may take to show that it has a file (DESIGN.md); here the app looks for itself, and its coin follows.
+
 There is no price for a GB, no allowance and no count of what was sent. Nobody can prove such a count: a keeper can pose as visitors. So pay by
 the GB rewards false readers, and a fixed price with an allowance rewards serving as little as
 one can. Here nothing is said that anyone has to believe:

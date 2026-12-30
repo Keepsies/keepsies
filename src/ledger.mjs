@@ -126,7 +126,7 @@ export class Ledger {
    * far it got, whatever a keeper has since removed: nothing is paid for twice.
    */
   async press(keeper, { terms, signed, file, block }) {
-    const side = this.#side(keeper), entries = await this.#entries(), key = `root/${keeper}/${side.address}`, there = await entries.get(key), r = readRoot(signed.value), nonce = Number(await this.#nonce(side.address)), by = this.#on(entries.height + r.time + SLACK);
+    const side = this.#side(keeper), entries = await this.#entries(), key = `root/${keeper}/${side.address}`, there = await entries.get(key), r = readRoot(signed.value), nonce = Number(await this.#nonce(side.address)), by = this.#on(entries.height + r.time + SLACK, Math.min(this.#hour, Math.ceil(r.time / 6)));
     const post = (body, more = {}) => this.tx.submit(this.sdk, this.node, body, side.key, (url, o) => { const s = this.sdk.signTransactionBody(body, side.key); return fetch(url, { ...o, body: JSON.stringify(this.sdk.transactionPayload({ [s.publicKey]: s.signature, ...more }, body)) }); });
     if (nonce > terms.nonce + (terms.old === signed.value ? 0 : 1) || by > r.until) return "done";
     if (!await this.#gave(entries.height - this.day, entries.height)) return "wait";
@@ -161,8 +161,9 @@ export class Ledger {
     const actions = ready.map(({ key, value, by, proof }) => ({ key, oldValue: value, newValue: next <= by ? `kept ${proof}` : `late ${this.#on(next + SLACK)} ${proof}` }));
     await this.#insist(more < most ? more : most, most, (fee) => this.#send({ fee, actions }));
   }
-  // The end of the hour a height is in: what is sent again within the hour is the same, not one more.
-  #on(height) { return Math.ceil(height / this.#hour) * this.#hour; }
+  // The end of the hour a height is in: what is sent again within the hour is the same, not one more. For one that
+  // promised less than some hours it is a shorter part, or its promise would be stretched.
+  #on(height, part = this.#hour) { return Math.ceil(height / part) * part; }
   /** What the chain says became of an owner's demand of a keeper, the worst if it made several: null, asked, kept or late. */
   async outcome(keeper) { const all = []; for await (const [, v] of (await this.#entries()).list(`ask/${keeper}/${this.#side(keeper).address}/`)) all.push(v.split(" ")[0]); return ["asked", "late", "kept"].find((x) => all.includes(x)) ?? null; }
   /** This key's word for a text, for another box to check: `vouched` there. No transaction begins as such a text does. */

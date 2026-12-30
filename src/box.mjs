@@ -146,8 +146,8 @@ export class Box {
     useNetwork: async ({ maxPrice, ...wants }) => {
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");
       if (maxPrice && !(maxPrice > 0)) throw new Error("Give the most to pay, or leave it empty.");
-      const { ahead = 1, away = 1, lateDays = 0, slowest = 1, kept = 0 } = wants;
-      if (!mayTake(slowest)) throw new Error("Give a whole number of blocks, at least 1."); if (![ahead, away].every((n) => mayKeep(n) && n >= 1) || !mayKeep(kept) || !mayKeep(lateDays)) throw new Error("Give whole numbers of days: at least 1 to pay ahead, and at least 1 that a keeper may be away.");
+      const { ahead = 1, away = 1, lateDays = 0, slowest = 1, fast = 0, quick = 1, kept = 0 } = wants;
+      if (!mayTake(slowest) || !mayTake(quick)) throw new Error("Give a whole number of blocks, at least 1."); if (![ahead, away].every((n) => mayKeep(n) && n >= 1) || !mayKeep(kept) || !mayKeep(lateDays) || !mayKeep(fast)) throw new Error("Give whole numbers of days: at least 1 to pay ahead, and at least 1 that a keeper may be away.");
       this.settings.change((s) => { s.maxPrice = maxPrice || null; for (const k of Object.keys(WANTS)) if (k !== "maxPrice" && wants[k] !== undefined) s[k] = wants[k]; if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); }); this.storage.wants();
       await this.storage.open(); this.#soon();
     },

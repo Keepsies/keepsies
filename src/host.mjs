@@ -17,7 +17,7 @@ import { collect, income } from "./till.mjs";
 export class Host {
   /**
    * As a Keeper: settings.offer.web is { on, bytes, waiting }: the room, and the accounts it remembers that give nothing yet. A release weighs on the node's line what is given for
-   * serving it, in coin a block. How fast the line is, and what everything nobody pays for weighs in that same coin, the node is told (servingBandwidth, servingRestWeight). offer.rate is that of its room.
+   * serving it, in coin a block, against the other releases; the node serves its own content first. How fast the line is, the node is told (servingBandwidth). offer.rate is that of its room.
    * node: a Pinned. read: the port of its public read listener. count: this box's with other keepers.
    */
   constructor({ settings, state, money, node, read, count, log = () => {} }) {

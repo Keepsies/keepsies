@@ -71,7 +71,7 @@ A keeper signs for accounts of its own, so nobody can claim what another gives. 
 |---|---|
 | Whether it keeps, whether it delivers | How many keepers |
 | Its price for a TB a block, and how much room | What it gives a block in all |
-| How fast a line it gives, and what everything nobody pays for weighs on it, in coin a block (both on its node) | The most it pays for a GB; none given is twice the usual |
+| How fast a line it gives (on its node) | The most it pays for a GB; none given is twice the usual |
 | How much another may owe, for all or for one; how many that never gave anything it remembers | How many blocks it pays ahead |
 | | How slow is slow, how long one may be away, and when it may come back |
 
@@ -102,8 +102,9 @@ one can. Here nothing is said that anyone has to believe:
 | An app wants more speed | It pays more, or hires more keepers |
 
 A keeper must tell its node how fast its line is (`servingBandwidth`), and a little less than it really is: past that the network shares by connections, not by coin.
-A release weighs what is given for serving it, in coin a block. The keeper sets, in the same coin, what all that nobody pays for weighs together (`servingRestWeight`) and what a GiB
-another node served it is worth (`servingWeightPerGiB`). No part of the line is set aside: what nobody uses, the others get.
+A release weighs what is given for serving it, in coin a block, against the other releases: only the ratio counts, so the keeper has nothing to match on its node.
+The node serves its own first (the chains it hosts, what its owner keeps there for itself) and releases divide the rest of the line. So paid delivery never holds up the chain,
+and an owner's own files come before any customer's. What nobody uses, the others get.
 A keeper that is billed by the GB sets the line it can afford.
 
 What this does not settle:

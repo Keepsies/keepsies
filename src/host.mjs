@@ -16,8 +16,8 @@ import { collect, income } from "./till.mjs";
 
 export class Host {
   /**
-   * As a Keeper: settings.offer.web is { on, bytes, waiting, rest }: the room, the accounts it remembers that give nothing yet, and the least part of a full line, in percent, that is left for what nobody
-   * pays for, such as reads of the chains. How fast the line is, the node is told (publicReadBandwidth). offer.rate is that of its room.
+   * As a Keeper: settings.offer.web is { on, bytes, waiting }: the room, and the accounts it remembers that give nothing yet. A release weighs on the node's line what is given for
+   * serving it, in coin a block. How fast the line is, and what everything nobody pays for weighs in that same coin, the node is told (servingBandwidth, servingRestWeight). offer.rate is that of its room.
    * node: a Pinned. read: the port of its public read listener. count: this box's with other keepers.
    */
   constructor({ settings, state, money, node, read, count, log = () => {} }) {
@@ -25,7 +25,7 @@ export class Host {
     const own = (id) => `web ${id}`; Object.assign(this, { settings, state, log, node, read, busy: null, count: count ?? new Count(money, (id) => this.limit(id)), keys: money, money: { addressFor: (id) => money.addressFor(own(id)), sent: (id) => money.sent(own(id)), collect: (till, o) => money.collect(own(till), { ...o, each: Object.fromEntries(Object.entries(o.each).map(([id, n]) => [own(id), n])) }), received: (a) => money.received(a) } });
     this.count.holders.push(this);
   }
-  get offer() { const { rate, web } = this.settings.value.offer; return { ...start("keeper"), waiting: 1000, rest: 10, ...this.settings.value.offer, on: false, bytes: 0, ...web, rate }; }
+  get offer() { const { rate, web } = this.settings.value.offer; return { ...start("keeper"), waiting: 1000, ...this.settings.value.offer, on: false, bytes: 0, ...web, rate }; }
   /** What the node holds for them: { root: { cids, bytes, had } }, had being blocks the node's owner pinned: they stay. */
   get releases() { return this.state.value.releases ?? {}; }
   get accounts() { return this.state.value.accounts; }
@@ -89,10 +89,9 @@ export class Host {
   async #tell() {
     const there = new Set(await this.node.pins());
     for (const [root, { cids }] of Object.entries(this.releases)) if (!this.#covered(root) || !Object.values(this.accounts).some((a) => a.held === root) || cids.some((c) => !there.has(c))) await this.#drop(root, there);
-    const roots = Object.keys(this.releases), all = roots.reduce((n, r) => n + this.serving(r), 0), { rest } = this.offer, set = await this.node.shares().catch((e) => { if (e.status === 404) return null; throw e; });
+    const roots = Object.keys(this.releases), set = await this.node.shares().catch((e) => { if (e.status === 404) return null; throw e; });
     if (!set) return; // an older node, that serves all alike
-    // What is in no share has a weight of 1: so all shares together have this much.
-    const want = Object.fromEntries(roots.filter((r) => this.serving(r) > 0).map((r) => [`keepsies-${r}`, { weight: Number(((this.serving(r) / all) * (100 - rest) / rest).toPrecision(6)), cids: this.releases[r].cids }]));
+    const want = Object.fromEntries(roots.filter((r) => this.serving(r) > 0).map((r) => [`keepsies-${r}`, { weight: this.serving(r), cids: this.releases[r].cids }]));
     for (const name of Object.keys(set)) if (name.startsWith("keepsies-") && !want[name]) await this.node.unshare(name);
     for (const [name, { weight, cids }] of Object.entries(want)) if (set[name]?.weight !== weight || set[name].volumes !== cids.length) await this.node.share(name, weight, cids);
   }

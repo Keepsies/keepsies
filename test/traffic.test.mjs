@@ -49,17 +49,17 @@ async function scene(t, { names = ["a", "b", "c"], price = 1 } = {}) {
   };
   return { net, hosts, add, app, clock, world };
 }
-/** What part of a full line a keeper's node was told to give each: { "rest": …, root: … }, of 1. */
-const parts = ({ node }) => { const all = Object.values(node.shares).reduce((n, x) => n + x.weight, 1); return Object.fromEntries([["rest", 1 / all], ...Object.entries(node.shares).map(([n, x]) => [n.slice(9), x.weight / all])]); };
+/** What a keeper's node was told each release weighs on a full line: { root: … }. */
+const parts = ({ node }) => Object.fromEntries(Object.entries(node.shares).map(([n, x]) => [n.slice(9), x.weight]));
 
 test("a list entry says where public files are served, and a wrong one spoils nothing else", () => {
   const e = { at: "https://k.example", rate: 5, free: 1e9 }, read = (web) => parseEntry("k", JSON.stringify({ ...e, web })); assert.deepEqual(read({ at: "https://w.example" }).web, { at: "https://w.example" });
   for (const web of [undefined, null, {}, 7, { at: "javascript:1" }, { at: 3 }]) { const x = read(web); assert.equal(x.rate, 5); assert.equal(x.web, undefined, JSON.stringify(web)); }
 });
-test("a node is told each app's part by what it pays for serving, with some left for everything else, and nothing it is told changes a bill", { skip }, async (t) => {
+test("a node is told each app's weight, which is what it pays for serving a block, and nothing it is told changes a bill", { skip }, async (t) => {
   const s = await scene(t, { names: ["a"] }), a = s.hosts.a, good = await s.app("good", { weekly: 30, wanted: 1, speeds: { a: 1 } }), hit = await s.app("hit", { weekly: 10, wanted: 1, speeds: { a: 1 } }); for (const x of [good, hit, good, hit]) await x.round(); let p = parts(a);
-  near(p.rest, 0.1, 1e-3); near(p[good.made.root] / p[hit.made.root], 3, 0.01); assert.deepEqual(new Set(a.node.shares[`keepsies-${good.made.root}`].volumes), new Set(good.made.volumes.keys()), "every block of it");
-  a.host.settings.change((x) => { x.offer.web.rest = 50; }); await a.look(); near(parts(a).rest, 0.5, 1e-3); hit.patron.budget *= 3; await hit.round(); await a.look(); p = parts(a); near(p[good.made.root], p[hit.made.root], 0.01);
+  near(p[good.made.root], a.host.serving(good.made.root), 1e-12); assert.ok(p[good.made.root] > 0); near(p[good.made.root] / p[hit.made.root], 3, 0.01); assert.deepEqual(new Set(a.node.shares[`keepsies-${good.made.root}`].volumes), new Set(good.made.volumes.keys()), "every block of it");
+  hit.patron.budget *= 3; await hit.round(); await a.look(); p = parts(a); near(p[good.made.root], p[hit.made.root], 0.01);
   for (const k in a.node.shares) delete a.node.shares[k]; await a.look(); assert.equal(Object.keys(a.node.shares).length, 2, "a node that started again is told again"); a.node.shares.other = { weight: 5, volumes: [] }; s.clock.now += 40 * DAY; await a.look(); assert.deepEqual(Object.keys(a.node.shares), ["other"], "and it lets go of its own alone");
 });
 test("with an older node, that knows no shares, files are held and served all the same", { skip }, async (t) => {

@@ -71,7 +71,7 @@ A keeper signs for accounts of its own, so nobody can claim what another gives. 
 |---|---|
 | Whether it keeps, whether it delivers | How many keepers |
 | Its price for a TB a block, and how much room | What it gives a block in all |
-| How fast a line it gives, and the least part of it left for what nobody pays for, such as reads of the chains | The most it pays for a GB; none given is twice the usual |
+| How fast a line it gives, and what everything nobody pays for weighs on it, in coin a block (both on its node) | The most it pays for a GB; none given is twice the usual |
 | How much another may owe, for all or for one; how many that never gave anything it remembers | How many blocks it pays ahead |
 | | How slow is slow, how long one may be away, and when it may come back |
 
@@ -101,7 +101,9 @@ one can. Here nothing is said that anyone has to believe:
 | Someone floods one app | That app gets slow there. Its bill stays, and the others keep their part |
 | An app wants more speed | It pays more, or hires more keepers |
 
-A keeper must tell its node how fast its line is (`publicReadBandwidth`), and a little less than it really is: past that the network shares by connections, not by coin.
+A keeper must tell its node how fast its line is (`servingBandwidth`), and a little less than it really is: past that the network shares by connections, not by coin.
+A release weighs what is given for serving it, in coin a block. The keeper sets, in the same coin, what all that nobody pays for weighs together (`servingRestWeight`) and what a GiB
+another node served it is worth (`servingWeightPerGiB`). No part of the line is set aside: what nobody uses, the others get.
 A keeper that is billed by the GB sets the line it can afford.
 
 What this does not settle:
@@ -130,7 +132,7 @@ Keepers of public files can see them, and may answer for them in law. So:
 | Part | State |
 |---|---|
 | Kademlia, announcing pins, holding and serving blocks, fetching them from other nodes | In the node |
-| Sharing a full line by weight | Written: `publicReadBandwidth` and `/serving-shares`, on a node branch, not released. With an older node all are served alike |
+| Sharing a full line by weight | Written: one queue in the node for peers and pages alike (`servingBandwidth`, `/serving-shares`), on a node branch and an Ivy branch, not released. With an older node all are served alike |
 | Pieces, hashes, fetching and checking over `https` | In the Lattice SDK, from nodes the page names |
 | Keeper list, prices, payment, burned coin | In Keepsies, for backup |
 | Looking up any release over `https` | Written: `GET /api/providers/<cid>`, on a node branch, with a fix in Ivy; neither is released |
@@ -142,7 +144,8 @@ Keepers of public files can see them, and may answer for them in law. So:
 
 **The node does the serving.** Until 2026-12-30 a keeper had a file server and a queue of its own, beside a node that already holds,
 announces, fetches and serves the same kind of block. Both are gone. What the node lacked was one thing, sharing a full line by weight, and it is
-useful to anyone who runs one. Between nodes, the one that downloads has the credit; for public files the app has, and its visitors have none: hence a weight for blocks, not for peers.
+useful to anyone who runs one. Between nodes, the one that downloads has the credit; for public files the app has, and its visitors have none: hence a weight for blocks as well as for peers,
+in one queue. Keepsies only names each release's blocks and what is paid for them (`PUT /serving-shares`). Any other app that serves data can do the same on the same node.
 
 Two details. A node's pins are lost when it is wiped, so at each look the keeper compares, and has the node fetch again what is
 missing. And Kademlia returns only nodes with a reachable address, with the web address the node declares: the keeper answers `POST /open` there, and passes everything else to the node.

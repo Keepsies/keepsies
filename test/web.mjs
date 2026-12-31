@@ -53,7 +53,7 @@ try {
     async (d, q, r) => { await sleep(120); d.answer(q, r); }];
   const seed = await node(0, []), keepers = [], net = town(dir), held = (value) => ({ value, change(f) { const next = structuredClone(this.value), x = f(next); this.value = next; return x; } });
   await Promise.all(ways.map(async (way, i) => {
-    let d; const web = await serve((q, r) => way(d, q, r)), n = await node(i + 1, [seed.peer], `ws://127.0.0.1:${web.port}/ivy`, i === 2 ? { publicReadBandwidth: LINE } : {});
+    let d; const web = await serve((q, r) => way(d, q, r)), n = await node(i + 1, [seed.peer], `ws://127.0.0.1:${web.port}/ivy`, i === 2 ? { servingBandwidth: LINE, servingRestWeight: 0.001 } : {});
     const money = await net.open({ key: `keeper ${i}` }), host = new Host({ money, node: n.files, read: n.port, log: (l) => say(`keeper ${i + 1}:`, l), settings: held({ offer: { rate: 0.1, web: { on: true, bytes: 1e9 } } }), state: held({ accounts: {} }) });
     await host.start(); const l = host.listener(); d = { n, answer: (q, r) => l.emit("request", q, r) }; keepers[i] = { n, host, look: async () => { await host.tick(); await host.busy; }, id: money.address, ...web };
     net.books.list.set(money.address, { at: web.url, rate: 0.1, free: 1e9, answer: 1440, hold: 20160, proof: 10, web: { at: web.url } }); net.give(`burned ${money.address}`, 100, net.KINDLING);

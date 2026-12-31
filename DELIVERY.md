@@ -56,8 +56,8 @@ worth. Backups and public files are both on it. To have one, a box shows which k
 **Service in return.** This is Bitswap's idea with one change. Bitswap counts the bytes a peer sent you; here they go to your visitors, and a keeper can pose as those, so
 you measure the speed instead. Each side names what the other's line is worth to its own apps, and that goes on the count.
 
-**A quiet line is anyone's.** Capacity nobody wants earns nothing either way. For the same reason files no longer paid for stay on the disk, not
-served, until someone who pays wants the room.
+**A quiet line is anyone's.** Capacity nobody wants earns nothing either way. Files whose room is no longer paid for go at the
+next look, and are fetched again if someone pays.
 
 **What was given before does not count.** The keeper has it already, and only what comes next is worth serving for.
 
@@ -71,7 +71,7 @@ A keeper signs for accounts of its own, so nobody can claim what another gives. 
 |---|---|
 | Whether it keeps, whether it delivers | How many keepers |
 | Its price for a TB a block, and how much room | What it gives a block in all |
-| How fast a line it gives | The most it pays for a GB; none given is twice the usual |
+| How fast a line it gives, and the least part of it left for what nobody pays for, such as reads of the chains | The most it pays for a GB; none given is twice the usual |
 | How much another may owe, for all or for one; how many that never gave anything it remembers | How many blocks it pays ahead |
 | | How slow is slow, how long one may be away, and when it may come back |
 
@@ -86,7 +86,7 @@ the GB rewards false readers, and a fixed price with an allowance rewards servin
 one can. Here nothing is said that anyone has to believe:
 
 - **The keeper sees the coin.** Each app or sponsor has an address of its own at each keeper. What it got runs down by the block at the pace
-  it named, whatever is served. When what is given for the room no longer covers it, the keeper answers 402 and stops announcing the release. Time without credit is not charged.
+  it named, whatever is served. When what is given for the room no longer covers it, the keeper's node lets the release go: it is served and announced no more. Time without credit is not charged.
 - **The app sees the speed.** It fetches a block now and then, with the same request as a page, and shares out its budget by how fast each
   keeper was, after each one's room. Everyone is paid three days ahead, and those that give nothing are paid nothing more.
 
@@ -101,7 +101,7 @@ one can. Here nothing is said that anyone has to believe:
 | Someone floods one app | That app gets slow there. Its bill stays, and the others keep their part |
 | An app wants more speed | It pays more, or hires more keepers |
 
-A keeper must say how fast its line is, and a little less than it really is: past that the network shares by connections, not by coin.
+A keeper must tell its node how fast its line is (`publicReadBandwidth`), and a little less than it really is: past that the network shares by connections, not by coin.
 A keeper that is billed by the GB sets the line it can afford.
 
 What this does not settle:
@@ -114,7 +114,7 @@ What this does not settle:
 - **An app with one request at a time** may get less than its part when a crowd asks for another. The loader has four at once.
 
 The chain's rules need no change: a keeper's entry is its own to write. It may have `web: { at }`, where it serves public files; boxes that do not know
-it pass it by. A request names its release, `/releases/<release>/<block>`, and so whose part of the line it takes.
+it pass it by. A block is asked for as from any Lattice node, `/volumes/<block>`. The keeper told its node which blocks are whose, and so whose part of the line it takes. One that two apps share takes from the one that had least for its coin.
 
 ## Taking things down
 
@@ -129,19 +129,23 @@ Keepers of public files can see them, and may answer for them in law. So:
 
 | Part | State |
 |---|---|
-| Kademlia, and announcing pins | In the node |
+| Kademlia, announcing pins, holding and serving blocks, fetching them from other nodes | In the node |
+| Sharing a full line by weight | Written: `publicReadBandwidth` and `/serving-shares`, on a node branch, not released. With an older node all are served alike |
 | Pieces, hashes, fetching and checking over `https` | In the Lattice SDK, from nodes the page names |
 | Keeper list, prices, payment, burned coin | In Keepsies, for backup |
 | Looking up any release over `https` | Written: `GET /api/providers/<cid>`, on a node branch, with a fix in Ivy; neither is released |
-| Public files on a keeper: hold, serve without a password, drop | Written: `src/delivery.mjs`, not yet in the app |
-| Coin, sponsors, the line shared by them, and what is given in return | Written: `src/host.mjs`, `src/line.mjs` and `src/swap.mjs`, not yet in the app |
+| Public files on a keeper: hold, drop, and say whose part is what | Written: `src/pinned.mjs`, which asks the node for all of it, not yet in the app |
+| Coin, sponsors, the line shared by them, and what is given in return | Written: `src/host.mjs` and `src/count.mjs`, not yet in the app |
 | Hiring, paying and checking keepers, for an app | Written: `src/patron.mjs`. There is no program around it yet |
 | Loader | Written: `src/web/loader.mjs`. The service worker is missing |
-| Making a release | Written: `src/release.mjs`. Sending it to keepers is missing |
+| Making a release | Written: `src/release.mjs`. The app pins it on a node of its own, and the keepers' nodes get it from there |
 
-Two details for the build. A node's pins are lost when it is wiped, so the keeper keeps the files itself and pins the index
-again at each start. And Kademlia returns only nodes with a reachable address, with the web address the node
-declares: the keeper's files must answer on that same host.
+**The node does the serving.** Until 2026-12-30 a keeper had a file server and a queue of its own, beside a node that already holds,
+announces, fetches and serves the same kind of block. Both are gone. What the node lacked was one thing, sharing a full line by weight, and it is
+useful to anyone who runs one. Between nodes, the one that downloads has the credit; for public files the app has, and its visitors have none: hence a weight for blocks, not for peers.
+
+Two details. A node's pins are lost when it is wiped, so at each look the keeper compares, and has the node fetch again what is
+missing. And Kademlia returns only nodes with a reachable address, with the web address the node declares: the keeper answers `POST /open` there, and passes everything else to the node.
 
 A node used to answer from memory once it knew one keeper, even one that was gone, and so missed those that announced
 later, until that record expired. Fixed in Ivy, on a branch: it always asks the network, and the node reuses what it found for 10 seconds.

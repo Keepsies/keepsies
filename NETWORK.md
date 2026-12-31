@@ -85,7 +85,7 @@ account is its own. That is a choice. One that stays unknown has a count with on
 ## Serving
 
 For public files a deal has a second line: so much coin a block for a part of a busy line. It is no term
-of the keeper's, as speed cannot be proven: the buyer names it, watches the speed, and moves it. The two lines are
+of the keeper's, as speed cannot be proven: the buyer names it, watches the speed, and moves it. The keeper's node serves the files, and is told each release's part. The two lines are
 billed apart. Coin for room buys no part of the line, and coin for the line no room. Only the total is one.
 Public files are not promised for any time, so without credit the bill stops with the service. An app may come
 before it has coin, as a sponsor can only pay for a release that somebody names: a keeper remembers a number of those of its own choice.

@@ -17,7 +17,7 @@ const ADDRESS = /^[a-z0-9]{1,200}$/;
  */
 export const WANTS = { over: 2, wanted: 3, budget: 0.003, ahead: 3 * 1440, slow: 1 / 4, away: 1440, back: 7 * 1440, maxRate: null };
 /** How fast a keeper gives one of a release's blocks, in bytes a second. Throws when it does not, with kind "bad" when it gives something else. */
-export const timing = (sdk, root, cids, longest = 30_000) => async (at) => { const t = performance.now(), { length } = await readBlock(sdk, at, root, cids[randomInt(cids.length)], AbortSignal.timeout(longest)); return length / Math.max(1e-3, (performance.now() - t) / 1000); };
+export const timing = (sdk, cids, longest = 30_000) => async (at) => { const t = performance.now(), { length } = await readBlock(sdk, at, cids[randomInt(cids.length)], AbortSignal.timeout(longest)); return length / Math.max(1e-3, (performance.now() - t) / 1000); };
 
 export class Patron {
   /** state: { members: { id: { url, rate, address, worth, store, serve, on, billed, at, paid, sent, speed, good } }, dropped: { id: { why, until } } }. root and bytes: the release and the room for it; for a sponsor, the room it pays for, or 0 for serving alone. measure(url): as `timing`. count: this box's with other keepers, when it keeps for others too. */

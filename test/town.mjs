@@ -1,6 +1,7 @@
 // A town for the tests: a ledger with no chain under it, and keepers with room.
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import http from "node:http";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { Keeper } from "../src/keeper.mjs";
@@ -30,4 +31,18 @@ export function town(root) {
     const it = { k, dir, id: money.address, stop }; keepers.push(it); return it;
   }
   return { books, open, keeper, keepers, give, has, KINDLING, stop: () => Promise.all(ends.map((f) => f())) };
+}
+/** As much of a Lattice node as a keeper of public files uses, over http: pins, blocks from other nodes (`world`), shares, and its public read port. `old`: one with no shares. */
+export async function standIn(sdk, world, ends, old = false) {
+  const pins = new Map(), shares = {}, it = { pins, shares, world, asked: 0 }, json = (r, o, status = 200) => r.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(o));
+  const listen = async (f) => { const s = http.createServer((q, r) => f(q, r).catch((e) => json(r, { error: e.message }, 500))).listen(0, "127.0.0.1"); await once(s, "listening"); ends.push(() => { s.closeAllConnections(); s.close(); }); return s.address().port; };
+  it.url = `http://127.0.0.1:${await listen(async (q, r) => {
+    if (q.headers.authorization !== "Bearer it") return json(r, {}, 401); let t = ""; for await (const c of q) t += c; const [, kind, name] = q.url.split("/"), body = t && JSON.parse(t);
+    if (kind === "pins") { if (q.method === "POST") { const b = body.entries?.[body.cid] ? new Uint8Array(Buffer.from(body.entries[body.cid], "base64")) : pins.get(body.cid); if (!b) return json(r, {}, 404); sdk.assertCID(body.cid, b); pins.set(body.cid, b); } else if (q.method === "DELETE") pins.delete(name); return json(r, { pins: [...pins.keys()] }); }
+    if (kind === "fetch") { it.asked++; const b = world.get(name); return b ? json(r, { cid: name, entries: { [name]: Buffer.from(b).toString("base64") } }) : json(r, {}, 404); }
+    if (kind === "serving-shares" && !old) { if (q.method === "PUT") shares[name] = body; else if (q.method === "DELETE") delete shares[name]; return json(r, { shares: Object.entries(shares).map(([name, x]) => ({ name, weight: x.weight, volumes: x.volumes.length })) }); }
+    json(r, {}, 404);
+  })}`;
+  it.read = await listen(async (q, r) => { const cid = /^\/volumes\/(\w+)$/.exec(q.url)?.[1], bytes = pins.get(cid); if (!bytes) return r.writeHead(404, { "access-control-allow-origin": "*" }).end(); r.writeHead(200, { "access-control-allow-origin": "*", "content-type": "application/vnd.lattice.volume" }).end(sdk.encodeVolumeArchive({ rootCID: cid, entries: [{ cid, bytes }] })); });
+  return it;
 }

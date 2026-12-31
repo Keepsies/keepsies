@@ -5,11 +5,11 @@ import { CHUNK, LIMITS, readFile, readList } from "../release.mjs";
 
 // What an app that says nothing gets.
 const PATIENCE = 4000, LONGEST = 30_000, FIRST = 4; // ms a keeper has for a block before another is asked too, and at most; keepers asked for the first one
-/** Where a keeper serves its files: on the host of the web address its node declares. */
+/** Where a keeper's node serves files: on the host of the web address it declares. */
 export function base(address) { const u = new URL(address); u.protocol = { "wss:": "https:", "ws:": "http:" }[u.protocol] ?? u.protocol; return u.origin; }
-/** A block of a release from one keeper, checked. An app that tests a keeper asks as its readers do. */
-export async function readBlock(sdk, keeper, root, cid, signal) {
-  const r = await fetch(`${keeper}/releases/${root}/${cid}`, { signal }); if (!r.ok) throw new Error(`status ${r.status}`); const body = new Uint8Array(await r.arrayBuffer());
+/** A block from one keeper's node, checked. An app that tests a keeper asks as its readers do. */
+export async function readBlock(sdk, keeper, cid, signal) {
+  const r = await fetch(`${keeper}/volumes/${cid}`, { signal }); if (!r.ok) throw new Error(`status ${r.status}`); const body = new Uint8Array(await r.arrayBuffer());
   try { return sdk.verifyVolume({ rootCID: cid, entries: sdk.decodeVolumeArchive(cid, body, LIMITS).entries }, cid, LIMITS).rootBytes(); } catch (e) { throw Object.assign(e, { kind: "bad" }); }
 }
 
@@ -34,7 +34,7 @@ export class Release {
       let timer; const more = () => {
         clearTimeout(timer); const keeper = line.shift(); if (!keeper) { if (!out) fail(new Error(`No keeper gave ${cid}.`)); return; }
         out++; timer = setTimeout(more, this.patience);
-        readBlock(this.sdk, keeper, this.root, cid, AbortSignal.any([stop.signal, AbortSignal.timeout(this.longest)])).then((bytes) => {
+        readBlock(this.sdk, keeper, cid, AbortSignal.any([stop.signal, AbortSignal.timeout(this.longest)])).then((bytes) => {
           if (stop.signal.aborted) return; stop.abort(); clearTimeout(timer); this.from.set(keeper, (this.from.get(keeper) ?? 0) + bytes.length);
           // The one that was quickest leads from now on.
           if (this.keepers[0] !== keeper) this.keepers = [keeper, ...this.keepers.filter((k) => k !== keeper)]; done(bytes);

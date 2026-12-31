@@ -18,7 +18,7 @@ FROM node:22-bookworm-slim AS dumbpipe
 COPY --from=dumbpipe-archive /dumbpipe.tar.gz /tmp/
 RUN mkdir /tmp/d && tar -xzf /tmp/dumbpipe.tar.gz -C /tmp/d && install -m 755 "$(find /tmp/d -type f -name dumbpipe)" /dumbpipe
 
-FROM ghcr.io/0xlattice/lattice-node:7.1.1 AS node
+FROM ghcr.io/0xlattice/lattice-node:7.2.0 AS node
 
 FROM scratch AS parts
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic

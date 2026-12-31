@@ -101,13 +101,39 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   good, a quarter of what the other chains allow: filling it costs next to nothing, and
   every home box has to hold it. That still takes 54 answers a block, 78,000 a day. The rules
   set no size of their own, for an entry or a piece shown: these limits do, and both sign the tree.
+- **What two boxes agree on is a layer of its own** ([NETWORK.md](NETWORK.md)), decided 2026-12-30: signed deals, one running count for each
+  pair, and proofs, all in blocks and all signed by keys. No passwords, weeks or days between boxes.
 - **Terms are the two sides' own.** A keeper lists its price, its blocks to answer, the blocks
-  each promise lasts, and the days it keeps things after the pay ends. An owner says how far
+  each promise lasts, and its price for a proof. An owner says how far
   ahead it pays, and the worst of each it will take. They are fixed for an owner when it comes.
-  The program's numbers are only what both start with. Left fixed: how lateness is judged, as a
-  keeper would excuse itself; 10 of 25, as a poor choice loses a backup; and what is paid for a
-  proof, as a keeper could make it too dear to ask. An owner hires none that can be asked for a
+  The program's numbers are only what both start with.
+- **Nothing that is somebody's to decide is fixed** (`src/choices.mjs`), decided 2026-12-30. Every number that is about
+  worth, time, risk or room is in one table: whose it is, what it starts with, its limits, its name on the page. The
+  defaults, the checks and the page are all made from it. So the owner says over how many boxes a file goes and
+  how many may be lost, how far back lateness counts and what counts as having had its time (it
+  judges for itself alone: a keeper has no say in it), and what fees it offers. A keeper names its price for a proof;
+  an owner says the most it takes, so one that makes itself too dear to ask is not hired.
+  What is not in the table is no choice. Two boxes must have it the same: the chain's rules, how files, trees
+  and messages are written, a block as the time a price is for, how old a signed request may be, 200 pieces asked for at once.
+  Or it is how machines work: time-outs, how often to look for news, what fits in memory. Shares worked out of a choice, such as looking twice within
+  the days a keeper may be away, follow it. And the
+  page's own safety is not for sale: 10 characters for a password, a second for a wrong one.
+  An owner hires none that can be asked for a
   shorter time than it may be away: it could go silent and never be asked.
+- **Waiting has a price, and a promise not to keep one waiting is enforced.** The blocks to answer are
+  how long a keeper may take. Fewer are worth more: such a box is always on, and risks its name on each restart. A day's
+  blocks let disks sleep, and cost less. An owner says how many quick keepers it wants, and how quick; the rest
+  are hired for what slow ones cost. 10 quick of 25 are enough to restore from. Each file's first parts go to those, and a
+  restore asks them first.
+  Nobody is quick for saying so. A keeper that is silent to its owner for longer than it promised is asked on the chain
+  then, with the same blocks to answer, and not days later when its owner has had enough of it. If it does not, every
+  owner sees it and none hires it; if it is late, that stands on the chain for good. How far back to count it, and how often is
+  too often, each owner says, and one that is late too often for its owner loses it.
+  So a promise of an hour is held to in about three: an hour to be looked at, an hour of silence, an hour on the chain.
+  The chain cannot see seconds, nor whether a whole file came. A list entry has no place to claim either: for public
+  files an app measures them, and pays by that ([DELIVERY.md](DELIVERY.md)).
+- **No keeper is looked at more often than it promised to be there**, but after it was given something. Lost
+  data at one that promised a day is found within about a day, not an hour.
 - **Late by blocks, judged by the clock too.** The chain counts in blocks: an answer can only
   come in one, so by the clock alone a stop in mining would make keepers late with no way to
   answer, for good. But after two days with no miner 1,440 blocks go by in a minute or so. So
@@ -118,7 +144,7 @@ for the chance to earn, and every backup goes to the network. The app shows it s
 
 - **Any 2 parts in 5 make it whole** (`src/code.mjs`, `src/spread.mjs`). restic talks to a
   small server inside the box, which cuts each encrypted file into parts with
-  Reed-Solomon coding, one to a keeper: up to 25 parts, any 10 of which are enough; with
+  Reed-Solomon coding, one to a keeper: up to 25 parts to begin with, any 10 of which are enough; with
   fewer keepers, the same share. It takes 2.5 times the room. Three whole copies take 3
   times, and are lost with three keepers; this is lost only when 16 of 25 are.
 - **No list to lose.** A file's name decides which keepers hold it. Each part carries a
@@ -126,19 +152,18 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   known, and nothing about it need be written down anywhere.
 - **Any amount.** More data is more keepers, each holding what it has room for. Nothing
   stored has to move when one joins.
-- **The paper is all a new box needs** (`src/identity.mjs`). The coin and the login at
+- **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list
-  whether it knows that login. Nothing public says who stores what, and two keepers
-  cannot tell that they serve the same owner by its logins. (Payments can show it: one
+  whether it knows that key. Nothing public says who stores what, and two keepers
+  cannot tell that they serve the same owner by its keys. (Payments can show it: one
   address pays them all.)
 - **The list** (`src/ledger.mjs`) is on that chain: `storage/<address>`, one entry a
   keeper, that only it can write, with where it is, its price and its room.
 - **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so
   what that address received is its credit, and storing uses it up. Nothing is taken
-  before the first coin. When the credit ends, what is there can be read for 30 days:
-  an owner whose box died must be able to come back. What that time costs is owed,
-  not forgiven. A payment holds its room for a week, stored in or not; an account that
-  paid nothing holds none, and no program is started for it.
+  before the first coin. The bill is for the room set aside, full or not, block by block. When the credit ends, what is there can be read
+  until the last promise is over, 14 days to begin with: an owner whose box died must be able to come back. What that time
+  costs is owed, not forgiven. One that paid nothing holds no room, is not remembered, and no program is started for it.
 - **Coin burned is a keeper's name, on a chain of its own, Kindling** (`draw` in `src/network.mjs`).
   A keeper burns that chain's coin at an address made from its own, a plain transfer
   nobody can undo; the chain needs no rules. The storage chain's policy cannot be
@@ -176,7 +201,7 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   answered: every owner's box then passes that keeper by, and the coin it burned is worth
   nothing. A late answer is taken and marked late, for good. The chain lets an owner ask
   as often as it pays to, so to be late once frees a keeper from nothing; this
-  program asks once, as it has hired another by then. Three such days in 90 and it is not hired. Both must sign, or an owner could post a root for data it never gave.
+  program asks once, as it has hired another by then. How many such days, and how far back, each owner says. Both must sign, or an owner could post a root for data it never gave.
   Only the owner may show a root unchanged, and only with its demand: a free
   one in every block could hold off the answer. The policy knows of roots, blocks and
   paths, nothing of how a file was cut or where its
@@ -197,7 +222,7 @@ What this does not solve:
 - **Proof of having is not proof of giving.** A keeper can answer the chain and refuse its
   owner. The other parts are for that.
 - **Nobody asks for a dead box.** Once its last root ends, 14 days on, nothing can be asked.
-- **The days after the pay ends, 30 unless a keeper says otherwise, are a promise.** Nothing on a chain makes a keeper wait, or stops it
+- **Giving is a promise.** While a signed root is good the chain can make a keeper show what it has, not hand it over, and nothing stops it
   asking for more on the day of a restore. Needing only 10 of 25 helps.
 - **No coin, no backup.** A new owner must first keep for others, mine or buy.
 - **A keeper cannot leave well.** It can take no one new, but those it keeps stay until they

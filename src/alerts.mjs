@@ -1,5 +1,6 @@
 // Tells the owner about trouble, away from the page: through ntfy, or as JSON
 // to a webhook such as Home Assistant's.
+import { start } from "./choices.mjs";
 const DAY = 24 * 3600_000;
 
 export async function send({ kind, url }, title, message, ok = false) {
@@ -15,14 +16,14 @@ const encodeHeader = (t) => /^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${Buffer.f
 /**
  * What to say now. `known` is what was seen before: { key: { since, told, text } }.
  * A patient issue, such as keepers being away, is told once it has lasted
- * a day; any other at once; and each again every week.
+ * `tellAfter` days; any other at once; and each again every `tellAgain`.
  * Returns { known, tell: [text], fixed }: `known` as it is once that is sent.
  */
-export function news(known, issues, now = Date.now()) {
+export function news(known, issues, now = Date.now(), { tellAfter, tellAgain } = start("alerts")) {
   const next = {}, tell = [];
   for (const { key, text, patient } of issues) {
     const was = known[key] ?? { since: now, told: 0 };
-    const due = was.told ? now - was.told >= 7 * DAY : !patient || now - was.since >= DAY;
+    const due = was.told ? now - was.told >= tellAgain * DAY : !patient || now - was.since >= tellAfter * DAY;
     if (due) tell.push(text);
     next[key] = { since: was.since, told: due ? now : was.told, text };
   }

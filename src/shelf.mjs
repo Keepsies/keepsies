@@ -4,19 +4,21 @@
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, readdirSync, statSync, truncateSync, writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { CHOICES, start } from "./choices.mjs";
 import { Tree, blocksOf, fileLeaf, fileTree, proofText, readProof } from "./merkle.mjs";
 
 /**
- * What a keeper promises, in numbers of its own choice; these are what it starts with. Blocks in which it can be asked
- * under a root, blocks it then has to answer, and days it keeps what is there after its pay has run out.
+ * What a keeper promises, in numbers of its own choice; these are what it starts with, and what one that does not say is held to. Blocks in which it can be asked
+ * under a root, blocks it then has to answer, and coin it is paid for an answer.
  */
-export const HOLD = 14 * 1440, ANSWER = 1440, GRACE = 30;
-export const mayKeep = (days) => Number.isSafeInteger(days) && days >= 0 && days <= 1e6;
+export const { hold: HOLD, answer: ANSWER, proof: PROOF } = start("keeper");
+/** A price: coin for a TB for a block, whole or not. */
+export const mayCost = (rate) => typeof rate === "number" && rate >= 0 && rate <= 1e12;
 /** Any number of blocks, short of what a computer cannot count. */
 export const mayTake = (blocks) => Number.isSafeInteger(blocks) && blocks >= 1 && blocks <= 1e12;
 export const SEAL = 32; // bytes before what a file's tree is of; HEAD more say which part of the file it is
 export const HEAD = 8;
-export const LARGEST = 256e6; // bytes of a file: one bigger is not taken, nor signed for
+const LARGEST = CHOICES.keeper.largest[3] * 1e6; // bytes of a file: one bigger cannot be read at once, nor signed for
 const FILE = /^(config|(data|index|keys|snapshots)\/[0-9a-f]{64})$/, name = (path) => path.replace(/^data\/(..)/, "data/$1/$1");
 const leafOf = (f) => fileLeaf(Buffer.from(f[1], "hex"), f[2]);
 /** The root of the first `n` files of a list. */

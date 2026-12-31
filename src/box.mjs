@@ -1,6 +1,5 @@
 // The box: its settings, its parts, and what each does by itself every minute.
-import { WANTS } from "./network.mjs";
-import { mayKeep, mayTake } from "./shelf.mjs";
+import { chosen, listed } from "./choices.mjs";
 import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
@@ -12,6 +11,7 @@ import { SETTINGS, STATE } from "./defaults.mjs";
 import { Door } from "./door.mjs";
 import { Backup, OWN, cleanKey, newKey } from "./backup.mjs";
 import { Node, PUBLIC_READ } from "./node.mjs";
+import { mayCost } from "./shelf.mjs";
 import { KINDLING, MARKET, Storage } from "./storage.mjs";
 import { news, send } from "./alerts.mjs";
 import { checkWindows, mayWork } from "./power.mjs";
@@ -57,7 +57,7 @@ export class Box {
   /** The owner's time zone, for the backup hour and the cheap hours: TZ, or the browser's at setup. */
   useZone() { if (this.settings.value.tz) process.env.TZ = this.settings.value.tz; }
   async tick() {
-    const { allowed } = mayWork(this.settings.value.power);
+    const { allowed } = mayWork(this.settings.value.power, new Date(), this.settings.value);
     if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.earner?.address }); }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
@@ -68,7 +68,7 @@ export class Box {
   /** Tells the owner what is new and wrong, or fixed. Kept as told only once it was sent; else tried again next minute. */
   async alert(now = Date.now()) {
     const { alerts, boxName } = this.settings.value, st = this.state.value; if (!alerts.url || this.alerting) return;
-    const { known, tell, fixed } = news(st.alerts, [...this.backup.issues(now), ...this.storage.issues()], now);
+    const { known, tell, fixed } = news(st.alerts, [...this.backup.issues(now), ...this.storage.issues()], now, this.settings.value);
     this.alerting = true;
     try {
       if (tell.length) await send(alerts, `${boxName}: needs your attention`, tell.join("\n"));
@@ -87,7 +87,7 @@ export class Box {
   async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); await Promise.all([this.storage.stop(), this.door.stop(), this.node.stop()]); }
 
   async #password(password) { const salt = randomBytes(16); return { salt: salt.toString("hex"), hash: (await hash(password, salt, 32)).toString("hex") }; }
-  #session() { const id = randomBytes(32).toString("base64url"); this.sessions.set(id, Date.now() + 30 * 24 * 3600_000); return { session: id }; }
+  #session() { const id = randomBytes(32).toString("base64url"); this.sessions.set(id, Date.now() + this.settings.value.signedIn * 24 * 3600_000); return { session: id }; }
   signedIn(id) { return id && this.sessions.get(id) > Date.now(); }
   /** One try at a time, and a wrong one costs a second. */
   async #guarded(ok) { const mine = (this.trying ?? Promise.resolve()).then(async () => { const good = await ok(); if (!good) await new Promise((r) => setTimeout(r, 1000)); return good; }); this.trying = mine.catch(() => {}); return mine; }
@@ -114,10 +114,10 @@ export class Box {
   /** What the page asks for once signed in. */
   api = {
     status: () => {
-      const s = this.settings.value, st = this.state.value, power = mayWork(s.power);
+      const s = this.settings.value, st = this.state.value, power = mayWork(s.power, new Date(), s);
       return {
         name: s.boxName, address: s.address, keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
-        safety: this.#safety(), backupHour: s.backupHour, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
+        safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
         apps: this.backup.apps().map((name) => ({ name, on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })),
         alerts: { ...s.alerts, error: st.alertError },
         places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, ...st.places[p.id] })),
@@ -143,12 +143,11 @@ export class Box {
     useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); },
     showKey: async ({ password }) => { await this.open.login({ password }); return { key: this.settings.value.recoveryKey }; },
     /** Uses the network. On a new box with an old key, it looks for what is there. */
-    useNetwork: async ({ maxPrice, ...wants }) => {
+    useNetwork: async ({ maxRate, ...wants }) => {
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");
-      if (maxPrice && !(maxPrice > 0)) throw new Error("Give the most to pay, or leave it empty.");
-      const { ahead = 1, away = 1, lateDays = 0, slowest = 1, kept = 0 } = wants;
-      if (!mayTake(slowest)) throw new Error("Give a whole number of blocks, at least 1."); if (![ahead, away].every((n) => mayKeep(n) && n >= 1) || !mayKeep(kept) || !mayKeep(lateDays)) throw new Error("Give whole numbers of days: at least 1 to pay ahead, and at least 1 that a keeper may be away.");
-      this.settings.change((s) => { s.maxPrice = maxPrice || null; for (const k of Object.keys(WANTS)) if (k !== "maxPrice" && wants[k] !== undefined) s[k] = wants[k]; if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); }); this.storage.wants();
+      if (maxRate && !(maxRate > 0)) throw new Error("Give the most to pay, or leave it empty.");
+      const now = chosen("network", wants);
+      this.settings.change((s) => { Object.assign(s, now, { maxRate: maxRate || null }); if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); }); this.storage.wants();
       await this.storage.open(); this.#soon();
     },
     find: () => { if (!this.storage.on) throw new Error("Use the network first."); this.job("find", null, () => this.storage.find()); },
@@ -156,17 +155,18 @@ export class Box {
       if (!(this.disk && existsSync(this.disk))) throw new Error("No disk is connected. Add a line for /disk in the Compose file.");
       this.settings.change((s) => { if (!s.places.some((p) => p.kind === "disk")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "disk", name: "Your own disk", path: join(this.disk, "backup") }); });
     },
-    /** Room for others' backups, in GB, and its price for a GB a week. */
-    offer: async ({ on, gigabytes, price, ...promises }) => {
-      const { answer, hold, grace } = { ...this.storage.keeper.promises(), ...promises };
-      if (on && !(mayTake(answer) && mayTake(hold))) throw new Error("Give a whole number of blocks, at least 1."); if (on && !mayKeep(grace)) throw new Error("Give a whole number of days.");
+    /** Room for others' backups, in GB, and its rate: coin for a TB for a block. */
+    offer: async ({ on, gigabytes, rate, ...given }) => {
+      const now = on && chosen("keeper", given);
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first: what you earn is behind it.");
       if (on) {
-        if (!(gigabytes >= 1) || !Number.isSafeInteger(price) || price < 1) throw new Error("Give at least 1 GB, and a price that is a whole number.");
+        if (!(gigabytes >= 1) || !(mayCost(rate) && rate > 0)) throw new Error("Give at least 1 GB, and a price above nothing.");
         const disk = await statfs(this.data), free = disk.bavail * disk.bsize + this.storage.view().keep.used; if (gigabytes * 1e9 > free) throw new Error(`This disk has ${Math.floor(free / 1e9)} GB to give at most.`);
       }
-      this.settings.change((s) => { s.offer = on ? { on: true, bytes: Math.round(gigabytes * 1e9), price, answer, hold, grace } : { ...s.offer, on: false }; }); await this.storage.open(); this.#soon();
+      this.settings.change((s) => { s.offer = on ? { ...s.offer, ...now, on: true, bytes: Math.round(gigabytes * 1e9), rate } : { ...s.offer, on: false }; }); await this.storage.open(); this.#soon();
     },
+    /** What one other server may owe, by its name on the list; null for what anyone may. */
+    trust: ({ id, coin }) => { if (!/^[a-z0-9]{1,200}$/.test(id)) throw new Error("Give its name on the list."); if (coin !== null && !(Number.isSafeInteger(coin) && coin >= 0)) throw new Error("Give a whole number of coin."); this.settings.change((s) => { const l = (s.offer.limits ??= {}); if (coin === null) delete l[id]; else l[id] = coin; }); },
     burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },
     removePlace: async ({ id }) => { this.#place(id); this.settings.change((s) => { s.places = s.places.filter((p) => p.id !== id); }); this.state.change((s) => { delete s.places[id]; }); },
     chooseApp: ({ name, on }) => { if (!this.backup.apps().includes(name)) throw new Error("No such app."); this.settings.change((s) => { s.skipApps = s.skipApps.filter((a) => a !== name); if (!on) s.skipApps.push(name); }); },
@@ -181,7 +181,8 @@ export class Box {
       }
       this.settings.change((s) => { s.alerts = to; }); this.state.change((s) => { s.alerts = {}; s.alertError = null; });
     },
-    backupHour: ({ hour }) => { if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error("Give an hour from 0 to 23."); this.settings.change((s) => { s.backupHour = hour; }); },
+    /** Any of a group of settings in choices.mjs. A keeper's and the network's have calls of their own. */
+    choose: ({ group, ...given }) => { if (["keeper", "network"].includes(group)) throw new Error("No such settings."); const now = chosen(group, given); this.settings.change((s) => { Object.assign(s, now); }); this.#soon(); },
     weigh: () => this.backup.weigh(),
     /** The first one is the owner's to start, once they have seen what it will send. From then on it is daily. */
     backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, (o) => this.backup.backUp(o)); },
@@ -209,8 +210,8 @@ export class Box {
     hosting: ({ on, price }) => { if (on && (!Number.isSafeInteger(price) || price < 1)) throw new Error("Give a price, a whole number."); return this.node.host(!!on, price); },
     node: async ({ what }) => { if (what === "stop") { await this.node.miner.stop(); await this.node.node.stop(); } else if (what === "start") this.node.node.start(); else if (what === "restart") await this.node.restart(); else throw new Error("start, stop or restart"); },
   };
-  /** For Home Assistant and the like: { on }, with the switch's token. Set again within the hour or the timetable rules. */
-  flip(on) { if (typeof on !== "boolean") throw new Error('send {"on": true} or {"on": false}'); this.settings.change((s) => { s.power.flip = { on, at: Date.now() }; }); this.#soon(); return mayWork(this.settings.value.power); }
+  /** For Home Assistant and the like: { on }, with the switch's token. Not set again in time, the timetable rules. */
+  flip(on) { if (typeof on !== "boolean") throw new Error('send {"on": true} or {"on": false}'); this.settings.change((s) => { s.power.flip = { on, at: Date.now() }; }); this.#soon(); return mayWork(this.settings.value.power, new Date(), this.settings.value); }
   #safety() { const safety = this.backup.safety(), more = this.storage.issues().map((x) => x.text); return more.length && safety.level !== "none" ? { level: "trouble", reasons: [...safety.reasons, ...more] } : safety; }
   #soon() { this.tick().catch((e) => this.log(`tick: ${e.message}`)); }
   #place(id) { const p = this.settings.value.places.find((x) => x.id === id); if (!p) throw new Error("No such place."); return p; }

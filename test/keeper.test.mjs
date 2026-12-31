@@ -6,44 +6,62 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { newKey } from "../src/backup.mjs";
-import { coinKey, loginAt, passwordHash } from "../src/identity.mjs";
+import { asker, bill, dealText, mark, settle, signed } from "../src/deal.mjs";
+import { coinKey, keeperKey } from "../src/identity.mjs";
 import { Keeper } from "../src/keeper.mjs";
 import { Spread } from "../src/spread.mjs";
+import { who, word } from "./town.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "keeper-")), DAY = 24 * 3600_000, ends = []; after(async () => { for (const f of ends) await f(); rmSync(root, { recursive: true, force: true }); });
+const root = mkdtempSync(join(tmpdir(), "keeper-")), ends = []; after(async () => { for (const f of ends) await f(); rmSync(root, { recursive: true, force: true }); });
 const held = (value) => ({ value, change(f) { f(this.value); } });
-async function keeper(price = 7) {
-  const paid = new Map(), clock = { now: Date.now() }, dir = mkdtempSync(join(root, "k-"));
-  const k = new Keeper({ dir, now: () => clock.now, settings: held({ offer: { on: true, bytes: 5e9, price } }), state: held({ accounts: {} }), money: { addressFor: async (id) => `coin-${id}`, received: async (a) => paid.get(a) ?? 0 } });
+/** A keeper of 5 GB at 1,000 coin a TB a block, so a coin a block for a GB, with a height only the test moves. */
+async function keeper(offer = {}) {
+  const paid = new Map(), chain = { height: 1000 }, dir = mkdtempSync(join(root, "k-")), at = async () => chain.height;
+  const k = new Keeper({ dir, settings: held({ offer: { on: true, bytes: 5e9, rate: 1000, ...offer } }), state: held({ accounts: {} }), money: { ...word("HOST"), day: 1440, recent: at, height: at, addressFor: async (id) => `coin${id}`, received: async (a) => paid.get(a) ?? 0 } });
   await k.start(); const server = k.listener().listen(0, "127.0.0.1"); await once(server, "listening"); ends.push(async () => { server.closeAllConnections(); server.close(); await k.stop(); });
-  const url = `http://127.0.0.1:${server.address().port}`;
-  const open = async (login, bytes = 2e9) => { const r = await fetch(`${url}/open`, { method: "POST", body: JSON.stringify({ user: login.user, hash: passwordHash(login.password), bytes }) }); return { status: r.status, ...(await r.json()) }; };
-  return { k, paid, clock, url, open, client: (login) => new Spread({ seal: Buffer.alloc(32, 7), keepers: () => [{ id: "k", url: `${url}/${login.user}/`, ...login }] }) };
+  const url = `http://127.0.0.1:${server.address().port}`, ask = async (w, path, q, how = {}) => { const method = q ? "POST" : "GET", body = q && JSON.stringify(q), r = await fetch(url + path, { method, body: how.body ?? body, headers: { authorization: signed(w, how.keeper ?? "HOST", { method, path: how.path ?? path, body, height: how.height ?? chain.height }) } }), t = await r.text(); return { status: r.status, ...(t && JSON.parse(t)) }; };
+  /** Room, paid with so much coin. */
+  const buy = async (w, room, coin) => { const { deal } = await ask(w, "/open", { room }); paid.set(deal.address, coin); return ask(w, "/open", { deal }); };
+  return { k, paid, chain, url, ask, buy, client: (w) => new Spread({ seal: Buffer.alloc(32, 7), keepers: () => [{ id: "HOST", url: `${url}/${w.id}/`, who: w, height: at }] }) };
 }
 const piece = (n = 1e6) => { const b = randomBytes(n); return [createHash("sha256").update(b).digest("hex"), b]; };
 /** The rest-server of a new account takes a moment. */
 const ready = async (c) => { for (let i = 0; ; i++) try { await c.create(); return; } catch (e) { if (i > 100) throw e; await new Promise((r) => setTimeout(r, 50)); } };
 
-test("the recovery key alone gives the coin and every login, and keepers cannot link them", () => {
-  const key = newKey(); assert.deepEqual(loginAt(key, "a"), loginAt(key.replaceAll("-", ""), "a")); assert.equal(coinKey(key).length, 32);
-  assert.notEqual(loginAt(key, "a").user, loginAt(key, "b").user); assert.notDeepEqual(coinKey(key), coinKey(newKey()));
+test("the recovery key alone gives the coin, and a keeper's name that does not show whose it is", () => {
+  const key = newKey(); assert.deepEqual(coinKey(key), coinKey(key.replaceAll("-", ""))); assert.equal(coinKey(key).length, 32); assert.notDeepEqual(coinKey(key), keeperKey(key)); assert.notDeepEqual(coinKey(key), coinKey(newKey()));
 });
-test("nothing is stored before it is paid for; storing uses the credit up; what is there can be read for the grace, then goes", async () => {
-  const { k, paid, clock, open, client } = await keeper(), login = loginAt(newKey(), "k"), c = client(login), account = await open(login), [name, body] = piece();
-  await ready(c); await assert.rejects(c.put("data", name, body));
-  paid.set(account.address, 10); await k.tick(); await c.put("data", name, body); await k.tick();
-  clock.now += 7 * DAY; await k.tick(); // 1 MB for a week at 7 coin a GB
-  assert.ok(Math.abs(k.view(login.user).credit - (10 - 0.007)) < 0.001); assert.ok(k.earned() > 0.006);
-  clock.now += 10000 * DAY; await k.tick(); const { credit } = k.view(login.user); assert.ok(credit < 0 && credit > -0.1, "what is owed is not forgiven"); assert.equal(k.earned(), 10);
-  const [n2, b2] = piece(); await assert.rejects(c.put("data", n2, b2)); clock.now += 29 * DAY; await k.tick();
-  assert.deepEqual(await client(login).get("data", name), body);
-  paid.set(account.address, 20); await k.tick(); await c.put("data", n2, b2); // paying again carries on
-  clock.now += 20000 * DAY; await k.tick(); clock.now += 31 * DAY; await k.tick(); assert.equal(k.accounts[login.user], undefined);
+test("an offer is signed and nothing is remembered of it; paid and shown again it is a deal, and its bill begins then", async () => {
+  const { k, chain, ask, paid } = await keeper(), a = who("a"), { deal, held } = await ask(a, "/open", { room: 2e9 }); assert.equal(held, false); assert.deepEqual([deal.room, deal.rate, deal.at], [2e9, 1000, 1000]); assert.ok(word().vouched("HOST", dealText("HOST", deal), deal.sig)); assert.deepEqual(k.accounts, {}); assert.equal(k.free(), 5e9);
+  assert.equal((await ask(a, "/open", { deal })).held, false, "not before its coin"); assert.deepEqual(k.accounts, {}); chain.height += 500; paid.set(deal.address, 100);
+  for (const wrong of [{ room: 5e9 }, { rate: 1 }, { hold: 1e9 }, { address: "coinb" }, { at: 1400 }]) assert.equal((await ask(a, "/open", { deal: { ...deal, ...wrong } })).status, 400, JSON.stringify(wrong)); assert.equal((await ask(who("b"), "/open", { deal })).status, 400, "another's");
+  const v = await ask(a, "/open", { deal }); assert.ok(v.held && v.good); assert.deepEqual([v.deal.at, v.credit], [1500, 100]); assert.equal(k.free(), 3e9); chain.height += 10; assert.equal((await ask(a, "/a/account")).credit, 80, "2 GB for 10 blocks, though nothing is in it");
 });
-test("an account is its owner's alone, and no more is promised than there is", async () => {
-  const { k, open, url, clock, paid } = await keeper(), login = loginAt(newKey(), "k");
-  const { address } = await open(login, 4e9); assert.equal(k.free(), 5e9, "nothing is held for one that paid nothing"); assert.equal(k.servers.size, 0); paid.set(address, 28); await k.tick(); assert.equal(k.free(), 1e9); assert.equal((await open(login)).bytes, 4e9);
-  assert.equal((await open({ ...login, password: "x" })).status, 403); assert.equal((await fetch(`${url}/${login.user}/account`)).status, 401);
-  assert.equal((await open(loginAt(newKey(), "k"), 2e9)).status, 507);
-  clock.now += 8 * DAY; await k.tick(); assert.equal(k.free(), 5e9); // it stored nothing for a week: its place is free again
+test("an offer is good for as long as a promise is, and while there is room", async () => {
+  const { chain, ask, paid } = await keeper(), a = who("a"), b = who("b"), one = (await ask(a, "/open", { room: 4e9 })).deal, two = (await ask(b, "/open", { room: 4e9 })).deal; paid.set(one.address, 9); paid.set(two.address, 9);
+  assert.ok((await ask(a, "/open", { deal: one })).held); assert.equal((await ask(b, "/open", { deal: two })).status, 507); assert.equal((await ask(b, "/open", { room: 2e9 })).status, 507); const three = (await ask(b, "/open", { room: 1e9 })).deal; chain.height += three.hold; assert.ok((await ask(b, "/open", { deal: three })).held);
+  const c = who("c"), late = await keeper(), { deal } = await late.ask(c, "/open", { room: 1e9 }); late.paid.set(deal.address, 9); late.chain.height += deal.hold + 1; assert.equal((await late.ask(c, "/open", { deal })).status, 400);
+});
+test("more room is billed from the block both signed, less is not given back", async () => {
+  const { k, chain, ask, buy } = await keeper(), a = who("a"); await buy(a, 1e9, 1000); chain.height += 100; const v = await ask(a, "/open", { room: 3e9 }); assert.deepEqual([v.deal.room, v.deal.at, v.credit], [3e9, 1100, 900]); assert.ok(word().vouched("HOST", dealText("HOST", v.deal), v.deal.sig)); chain.height += 100; assert.equal((await ask(a, "/open", { room: 1e9 })).credit, 600); assert.equal(k.accounts.a.room, 3e9); assert.equal((await ask(a, "/open", { room: 9e9 })).deal.room, 3e9, "nor is there more than there is");
+});
+test("both sides get the same bill, whenever each looks", () => {
+  const d = () => ({ room: 5e8, rate: 0.7, at: 10, billed: 0 }), x = d(), y = d(); for (const h of [11, 12, 500, 501, 9000]) settle(x, h); assert.ok(Math.abs(bill(x, 10_000) - bill(y, 10_000)) < 1e-9); assert.ok(Math.abs(bill(y, 10_000) - 0.0005 * 0.7 * 9990) < 1e-9); assert.equal(bill(y, 3), 0, "nor does time go back");
+});
+test("nothing is stored before it is paid for; without credit no more is, and all can be read until the last promise is over, then it goes", async () => {
+  const { k, paid, chain, ask, buy, client } = await keeper({ hold: 2000 }), a = who("a"), c = client(a), [name, body] = piece(); await ready(c); await assert.rejects(c.put("data", name, body)); await buy(a, 1e9, 1000); await ready(c); await c.put("data", name, body); await k.tick();
+  chain.height += 999; await k.tick(); assert.equal(k.view("a").credit, 1); assert.equal(k.earned(), 999); chain.height += 101; await k.tick(); assert.equal(k.view("a").credit, -100, "what is owed is not forgiven"); assert.equal(k.earned(), 1000);
+  const [n2, b2] = piece(); await assert.rejects(c.put("data", n2, b2), /few/i); assert.equal((await ask(a, "/a/sign", { owner: "a", files: 1 })).status, 402, "and no new promise"); chain.height += 1900; await k.tick(); assert.deepEqual(await client(a).get("data", name), body);
+  paid.set("coina", 2000); await k.tick(); assert.equal(k.view("a").good, false, "a part of what is owed does not do"); paid.set("coina", 3010); await k.tick(); await c.put("data", n2, b2); // who pays it all carries on
+  chain.height += 2100; await k.tick(); k.edit("a", (x) => { x.until = chain.height + 3000; }); chain.height += 2500; await k.tick(); assert.ok(k.accounts.a, "a promise is still good"); chain.height += 501; await k.tick(); assert.equal(k.accounts.a, undefined); assert.equal(k.free(), 5e9);
+});
+test("only the key that has the deal is heard, for what it signed, at this keeper, and now", async () => {
+  const { chain, ask, buy, url } = await keeper(), a = who("a"), b = who("b"); await buy(a, 1e9, 1000); await buy(b, 1e9, 1000); assert.equal((await ask(a, "/a/account")).status, 200); assert.equal((await ask(b, "/a/account")).status, 401); assert.equal((await fetch(`${url}/a/account`)).status, 401);
+  assert.equal((await ask(a, "/a/account", undefined, { path: "/a/shelf" })).status, 401, "for something else"); assert.equal((await ask(a, "/a/account", undefined, { keeper: "OTHER" })).status, 401, "for another keeper"); assert.equal((await ask(a, "/open", { room: 1e9 }, { body: JSON.stringify({ room: 5e9 }) })).status, 401, "with another body");
+  for (const [by, status] of [[-60, 200], [60, 200], [-61, 401], [61, 401]]) assert.equal((await ask(a, "/a/account", undefined, { height: chain.height + by })).status, status, `${by}`);
+  const body = Buffer.alloc(100), path = `/a/keys/${"0".repeat(64)}`, put = (n, w = a) => fetch(url + path, { method: "POST", body: Buffer.alloc(n), headers: { authorization: signed(w, "HOST", { method: "POST", path, body, file: true, height: chain.height }) } }).then((r) => r.status); assert.equal(await put(101), 401, "a file of another length"); assert.equal(await put(100, b), 401); assert.equal(await put(100), 200);
+  for (const bad of ["", "Basic YTpi", "Keepsies a - 1000", `Keepsies a - x ${"0".repeat(64)}`]) assert.equal(asker(word("HOST"), bad, { method: "GET", path: "/", mark: mark(), height: 1000 }), null);
+});
+test("how much anyone may owe is the keeper's to say, for all or for one", async () => {
+  const { k, chain, ask } = await keeper({ owed: 50, limits: { b: 500, c: 0 } }), left = {}; for (const id of ["a", "b", "c"]) { const w = who(id), { deal } = await ask(w, "/open", { room: 1e9 }); left[id] = (await ask(w, "/open", { deal })).held; } assert.deepEqual(left, { a: true, b: true, c: false }); chain.height += 49; await k.tick(); assert.ok(k.view("a").good); chain.height += 1; await k.tick(); assert.ok(!k.view("a").good && k.view("b").good); chain.height += 450; await k.tick(); assert.ok(!k.view("b").good);
 });

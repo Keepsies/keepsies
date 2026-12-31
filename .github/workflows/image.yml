@@ -18,8 +18,9 @@ jobs:
           id=$(docker create keepsies:test)
           docker cp "$id:/usr/local/bin/restic" /usr/local/bin/restic
           docker cp "$id:/usr/local/bin/rest-server" /usr/local/bin/rest-server
+          docker cp "$id:/usr/local/lib/node_modules/@hearthnet/hearth" /tmp/hearth
           docker rm "$id"
-      - run: npm test
+      - run: HEARTH=/tmp/hearth npm test
       - run: node test/container.mjs keepsies:test
       - run: |
           for d in . everyday/files everyday/passwords; do

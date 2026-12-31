@@ -66,7 +66,7 @@ test("a server database without a fresh dump is said, and with one is not", asyn
   const other = join(root, "pg-apps"); mkdirSync(join(other, "files/db"), { recursive: true }); writeFileSync(join(other, "files/db/PG_VERSION"), "16");
   const box = owner("Pg", other); const other_ = disk("k", "pg-disk"); mkdirSync(join(root, "pg-disk"));
   box.settings.change((s) => { s.recoveryKey = newKey(); s.keyConfirmed = true; s.places = [other_]; });
-  await box.backup.backUp(); assert.match(box.backup.safety().reasons.join(), /needs a daily dump/);
+  await box.backup.backUp(); assert.match(box.backup.safety().reasons.join(), /needs a fresh dump/);
   writeFileSync(join(other, "files/files.dump"), "x"); await box.backup.backUp();
   assert.deepEqual(box.backup.safety(), { level: "started", reasons: [] });
 });

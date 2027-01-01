@@ -73,6 +73,8 @@ export class Patron {
   /** Measures each keeper, replaces those that are no use, shares a block's coin out again, and pays. To be called every few minutes, at no fixed times. */
   async round() {
     const now = this.count.height = await this.ledger.recent();
+    // A keeper behind a tunnel has a new address at each start: its list entry says where it is now.
+    for (const e of await this.ledger.keepers()) { const m = this.members[e.id]; if (!m || !e.web) continue; const url = base(e.web.at); if (url !== m.url && !Object.values(this.members).some((x) => x.url === url)) this.#edit(e.id, (x) => { x.url = url; }); }
     // One at a time: together they would share the app's own line, and seem slower than they are.
     for (const [id, m] of Object.entries(this.members)) try {
       const { held, served } = await this.#tell(id, m.serve);

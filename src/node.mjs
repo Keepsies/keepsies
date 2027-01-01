@@ -43,6 +43,8 @@ export class Node {
     const { hosting, nodeToken, offer: { web } } = this.settings.value, at = (web?.on && web.at) || (hosting.state !== "off" && hosting.url);
     const dir = join(this.root, "config.d"); mkdirSync(dir, { recursive: true }); this.#own(dir);
     this.#write("config.d/00-box.json", {
+      // Ports of its own, where another node already has the usual ones.
+      ...(process.env.NODE_LISTEN && { listen: Number(process.env.NODE_LISTEN) }), ...(process.env.NODE_RPC && { rpc: Number(process.env.NODE_RPC) }),
       operatorListen: `127.0.0.1:${NODE_PORT}`, operatorTokens: "operator-tokens.json", state: "recent",
       publicRead: PUBLIC_READ, publicSubmit: true, // Where its public files are found: Kademlia gives this address to those that look for one.
       ...(at ? { publicReadURL: at } : {}),

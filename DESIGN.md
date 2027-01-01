@@ -55,12 +55,13 @@ backup format and no cryptography.
   in, since one may have what another never had, and one that does not answer is named. The box's own settings hold the key and are not in any of this. No previews, no
   putting back over the original, no search inside files.
 - **Locks of the dead.** A machine that is switched off while it clears old backups leaves a
-  lock, and every later backup would fail. A backup that finds only locks older than half an
-  hour takes them away and tries once more: a restic that runs renews its own every five
+  lock, and every later backup would fail. A backup that is kept out takes away the locks
+  older than half an hour, each by its name, and tries once more: a restic that runs renews its own every five
   minutes. Younger ones are left, though restic would take some for dead: it judges by this
   machine's name and processes, and two machines of one name on one disk would lose a backup.
 - **A silent place.** Once one place has answered, the others get ten seconds more and are
-  then named as slow. With nothing found yet they are waited for.
+  then named as slow, and *Keep looking* waits for them. With nothing found yet they are
+  waited for anyway.
 - **Practise restoring.** Each month it restores a few files and compares them.
 - **The fire drill.** The owner starts it, with the key typed from paper. It uses no
   cache and nothing else kept here: it finds the keepers on the list with that key, as a

@@ -146,17 +146,22 @@ export class Backup {
     throw new BackupError("failed", said || `restic ended with ${r.code}`);
   }
   /**
-   * A machine that was switched off while it cleared old backups leaves its lock, and no backup would ever work again. Takes the locks
-   * away when all are old: a restic that runs renews its own every five minutes. Never younger ones, though restic would: it takes a
-   * lock of this machine's name for dead when it sees no such process, and with another machine of that name on the same disk, or in
-   * another container, that is a live one, whose backup would be lost. It also sends a signal to the process, by then perhaps another program.
+   * A machine that was switched off while it cleared old backups leaves its lock, and no backup would ever work again. Takes away the
+   * locks that are surely dead, each by its name: a restic that runs renews its own every five minutes. Not with restic's own `unlock`:
+   * it takes a lock of this machine's name for dead when it sees no such process, and with another machine of that name on the same
+   * disk, or in another container, that is a live one, whose backup would be lost. It also sends a signal to the process, by then
+   * perhaps another program. Says whether it took one.
    */
   async #unlocked(place, signal) {
-    const ask = async (...args) => { const r = await run(this.program, [...args, "--no-lock"], { env: this.#env(place), signal }); if (r.code) throw new Error(r.err); return r.out; };
-    try {
-      for (const id of (await ask("list", "locks")).split("\n").filter(Boolean)) if (!(Date.now() - Date.parse(JSON.parse(await ask("cat", "lock", id)).time) > DEAD)) return false;
-      return !(await run(this.program, ["unlock"], { env: this.#env(place), signal })).code;
-    } catch (e) { if (signal?.aborted) throw e; return false; }
+    const ask = async (...args) => { const r = await run(this.program, [...args, "--no-lock"], { env: this.#env(place), signal }); return r.code ? "" : r.out; }; let took = false;
+    for (const id of (await ask("list", "locks")).split("\n").filter((x) => /^[0-9a-f]{64}$/.test(x))) {
+      let time; try { time = Date.parse(JSON.parse(await ask("cat", "lock", id)).time); } catch (e) { if (signal?.aborted) throw e; continue; }
+      if (!(Date.now() - time > DEAD)) continue;
+      if (place.kind === "disk") rmSync(join(place.path, "locks", id), { force: true });
+      else await fetch(`${this.url(place).replace(/\/*$/, "")}/locks/${id}`, { method: "DELETE", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) }).catch(() => signal?.throwIfAborted());
+      took = true;
+    }
+    return took;
   }
   /** Asks whether a place answers, before restic does: restic keeps trying a silent one for a quarter of an hour. */
   async reach(place, signal) {

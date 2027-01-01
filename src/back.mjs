@@ -42,19 +42,19 @@ export class Back {
     try { return (await this.backup.snapshots(place, signal)).filter((x) => x.app !== "_box").map((x) => ({ ...x, place })); }
     catch (e) { if (e.kind === "gone" && !this.backup.state.value.places[place.id]?.made) return []; throw e; }
   }
-  /** What all places say together. What is wrong with one goes to `missed`. Once one has said something, a silent one is not waited for much longer. */
-  async #each(places, missed, ask) {
+  /** What all places say together. What is wrong with one goes to `missed`. Once one has said something, a silent one is not waited for much longer, unless its owner is patient. */
+  async #each(places, missed, ask, patient) {
     const late = new AbortController(); let timer;
     try {
       return (await Promise.all(places.map(async (p) => {
-        try { const said = await ask(p, late.signal); if (said.length) timer ??= setTimeout(() => late.abort(), PATIENCE); return said; }
+        try { const said = await ask(p, late.signal); if (said.length && !patient) timer ??= setTimeout(() => late.abort(), PATIENCE); return said; }
         catch (e) { if (e.kind === "much") throw e; missed.push(late.signal.aborted ? `${p.name} is slow to answer.` : e.message); return []; }
       }))).flat();
     } finally { clearTimeout(timer); late.abort(); }
   }
   /** Every backup in every place that answers, newest first, for one place may have what another never had; and what is wrong with the others. */
-  async #backups() {
-    const missed = [], all = (await this.#each(this.#places, missed, (p, signal) => this.#in(p, signal))).sort((a, b) => b.time.localeCompare(a.time));
+  async #backups(patient) {
+    const missed = [], all = (await this.#each(this.#places, missed, (p, signal) => this.#in(p, signal), patient)).sort((a, b) => b.time.localeCompare(a.time));
     if (!all.length) throw new Error(missed[0] ?? "Nothing is backed up yet."); return { all, missed };
   }
   /** One backup, from a disk if one has it: what is at hand waits for no network. */
@@ -71,15 +71,15 @@ export class Back {
    * Files and folders whose name holds these words, in every backup: [{ app, path, folder, gone, versions: [{ id, time, changed, bytes, place }] }].
    * A version is a file as it was until it changed; `gone`: the newest backup has it no more. `missed`: what kept a place from being looked in.
    */
-  async seek(name) {
+  async seek(name, patient) {
     const words = String(name ?? "").trim(); if (!words || words.length > 200) throw new Error("Type a part of its name.");
-    const { all, missed } = await this.#backups(), found = await this.#find(all, missed, ["NFC", "NFD"].map((form) => `*${plain(words.normalize(form))}*`), ["-i"]);
+    const { all, missed } = await this.#backups(patient), found = await this.#find(all, missed, ["NFC", "NFD"].map((form) => `*${plain(words.normalize(form))}*`), ["-i"], patient);
     return { ...this.#grouped(all, found, (p) => same(basename(p)).includes(same(words))), missed };
   }
-  async #find(all, missed, patterns, how = []) {
+  async #find(all, missed, patterns, how = [], patient) {
     try {
       return await this.#each([...new Set(all.map((x) => x.place))], missed, async (place, signal) =>
-        JSON.parse((await this.backup.restic(place, ["find", ...READ, "--json", ...how, ...new Set(patterns)], { most: READS, signal })).out || "[]") ?? []);
+        JSON.parse((await this.backup.restic(place, ["find", ...READ, "--json", ...how, ...new Set(patterns)], { most: READS, signal })).out || "[]") ?? [], patient);
     } catch (e) { throw e.kind === "much" ? new Error("Too many things are called that. Type more of the name.") : e; }
   }
   /** Where a backup is, said only when there is more than one place. */
@@ -106,7 +106,7 @@ export class Back {
   async versions({ app, path }) {
     const at = this.#inside(path), { all: every, missed } = await this.#backups(), all = every.filter((x) => x.app === app); if (!at || !all.length) throw new Error("That is in no backup.");
     const roots = new Set(all.flatMap((x) => x.paths)), { found } = this.#grouped(all, await this.#find(all, missed, [...roots].map((r) => plain(`${r}/${at}`))), (p) => p === at);
-    if (!found.length) throw new Error(missed[0] ?? "That is in no backup."); return found[0];
+    if (!found.length) throw new Error(missed[0] ?? "That is in no backup."); return { ...found[0], missed };
   }
   /** What a backup holds, to look through: the protected folders with no app, else what is in one. { backup, backups: [{ id, time, place }], missed, things: [{ app, path, folder, bytes, changed }] }. */
   async look({ app, path, id } = {}) {

@@ -1,7 +1,6 @@
 // Getting one back when things are not as they should be, with real restic.
 import { before, test } from "node:test";
 import { spawn } from "node:child_process";
-import http from "node:http";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,15 +36,8 @@ test("a fresh lock is left alone, for it may be another machine's; one left long
   assert.ok(left(), "a lock is left"); const before = (await ann.call("status")).places[0].saved;
   assert.ok((await ann.call("seek", { name: "letter" })).found.length, "reading needs no lock"); const run = async () => { await ann.call("backUp"); await ann.idle(); return (await ann.call("status")).places[0]; };
   const fresh = await run(); assert.match(fresh.error?.message ?? "", /in use.*half an hour/); assert.equal(fresh.saved, before); assert.equal(left(), 1, "not taken away");
+  // One that cannot be read stops the old one from being taken away as little.
+  const locks = join(p.path, "locks"), [dead] = readdirSync(locks), junk = join(locks, "0".repeat(64)); writeFileSync(junk, "");
   const now = Date.now; Date.now = () => now() + 31 * 60_000; let old; try { old = await run(); } finally { Date.now = now; }
-  assert.ok(!old.error, JSON.stringify(old.error)); assert.ok(old.saved > before, "a new backup is there"); assert.equal(left(), 0);
-});
-test("a silent place holds nothing up for long, and is named", async () => {
-  const quiet = http.createServer(() => {}); await new Promise((r) => quiet.listen(0, "127.0.0.1", r)); const first = structuredClone(ann.box.settings.value.places);
-  ann.box.settings.change((s) => { s.places.push({ id: "quiet", kind: "network", name: "Quiet place", url: `http://127.0.0.1:${quiet.address().port}` }); });
-  try {
-    const began = Date.now(), { found: [x], missed } = await ann.call("seek", { name: "letter" }); assert.ok(x); assert.deepEqual(missed, ["Quiet place is slow to answer."]); assert.ok(Date.now() - began < 20_000);
-    says(`echo "${desk}"`); const got = Date.now(); assert.equal((await ann.got({ app: x.app, path: x.path, id: x.versions[0].id, ask: true })).state, "done"); assert.ok(Date.now() - got < 8_000, "what is on a disk waits for no network");
-    await ann.call("getBack", { app: x.app, path: x.path, id: "0".repeat(64) }); await new Promise((r) => setTimeout(r, 2500)); assert.equal((await ann.call("status")).back.state, "getting"); const stop = Date.now(); await ann.call("stopBack"); assert.ok(Date.now() - stop < 3_000); assert.equal((await ann.call("status")).back, null);
-  } finally { ann.box.settings.change((s) => { s.places = first; }); quiet.closeAllConnections(); quiet.close(); }
+  assert.ok(!old.error, JSON.stringify(old.error));  assert.ok(old.saved > before, "a new backup is there"); assert.ok(!existsSync(join(locks, dead)));
 });

@@ -293,7 +293,7 @@ export class Box {
     stopDrill: () => { if (this.busy?.what === "drill") this.stopper.abort(); },
     tidy: ({ id }) => { const p = this.#place(id); this.job("tidy", p, () => this.backup.tidy(p)); },
     /** Getting one thing back: finding it by name, looking through a backup, the dates there are of it, and getting it. None of these waits for a backup that runs. */
-    seek: ({ name }) => this.back.seek(name),
+    seek: ({ name, patient }) => this.back.seek(name, patient === true),
     look: (what) => this.back.look(what),
     versions: (what) => this.back.versions(what),
     getBack: ({ ask, ...what }) => {

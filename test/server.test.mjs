@@ -37,6 +37,15 @@ test("nothing but the setup answers a stranger, and it needs the code in the log
   for (const b of [ann, bob]) assert.equal((await b.call("setup", { code: b.box.code, password: "a long password", name: b === ann ? "Ann" : "Bob" })).status, 200);
   assert.match((await ann.call("setup", { code: ann.box.code, password: "another password" })).error, /already/);
 });
+test("a page only its own machine can reach asks for no code and no password, and still answers to no other name or site", async () => {
+  const dee = await make("dee", { local: true }), ask = (name, headers = {}) => fetch(`${dee.url}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
+  assert.deepEqual(await (await ask("hello")).json(), { name: "My box", setUp: false, local: true }); assert.equal((await ask("status")).status, 401, "nothing is open before the page enters");
+  const named = await new Promise((done) => http.request(`${dee.url}/api/enter`, { method: "POST", headers: { host: "evil.example", "content-type": "application/json" } }, (r) => { r.resume(); done(r.statusCode); }).end("{}"));
+  assert.equal(named, 403, "another name pointed at this machine"); assert.equal((await ask("enter", { origin: "https://evil.example" })).status, 403);
+  assert.equal((await dee.call("enter")).status, 200); assert.equal((await dee.call("status")).status, 200); assert.equal((await dee.call("hello")).setUp, true);
+  await dee.call("makeKey"); assert.ok(dee.box.settings.value.recoveryKey); assert.equal((await dee.call("showKey", {})).key, dee.box.settings.value.recoveryKey); assert.equal((await dee.call("login", { password: "" })).status, 401);
+  assert.equal((await ann.call("enter")).status, 401, "a box the network can reach keeps its password");
+});
 test("another site's page cannot act, a wrong password is refused, and no file outside the page is served", async () => {
   assert.equal((await ann.call("backUp", {}, { origin: "http://evil.example" })).status, 403);
   assert.equal((await ann.call("login", { password: "wrong" })).status, 401);

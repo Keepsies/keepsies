@@ -95,7 +95,5 @@ PAGE="http://127.0.0.1:$PORT"
 i=0; until curl -fs -X POST -H 'content-type: application/json' -d '{}' "$PAGE/api/hello" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 60 ] || { echo "Keepsies did not start. Its log is $HOME_DIR/keepsies.log"; exit 1; }; sleep 1; done
 echo
 echo "Keepsies runs, and starts again whenever you log in."
-CODE="$(sed -n 's/.*Setup code: \([0-9]*\).*/\1/p' "$HOME_DIR/keepsies.log" | tail -1)"
-[ -z "$CODE" ] || echo "  Setup code: $CODE"
 echo "  Its page:   $PAGE"
 open "$PAGE" 2>/dev/null || true

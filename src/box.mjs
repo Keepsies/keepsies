@@ -25,10 +25,10 @@ const zone = (tz) => { try { return typeof tz === "string" && !!new Intl.DateTim
 export const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 
 export class Box {
-  constructor({ data, apps, volumes, disk, folders = [], keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger }) {
+  constructor({ data, apps, volumes, disk, folders = [], local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger }) {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, OWN), "");
-    Object.assign(this, { data, disk, keepPort, webPort, log, withNode, busy: null, sessions: new Map(), code: String(randomInt(1e8)).padStart(8, "0") });
+    Object.assign(this, { data, disk, local, keepPort, webPort, log, withNode, busy: null, sessions: new Map(), code: String(randomInt(1e8)).padStart(8, "0") });
     this.settings = new Store(join(data, "box/settings.json"), SETTINGS);
     this.state = new Store(join(data, "state.json"), STATE);
     const as = runAs(), root = join(data, "node");
@@ -60,7 +60,7 @@ export class Box {
       if (this.settings.value.hosting.state !== "off") this.node.seller.start();
     }
     this.#tunnel();
-    if (!this.settings.value.login) this.log(`\n  Setup code: ${this.code}\n  Open this machine's port 8088 in a browser and enter it.\n`);
+    if (!this.settings.value.login && !this.local) this.log(`\n  Setup code: ${this.code}\n  Open this machine's port 8088 in a browser and enter it.\n`);
     this.timer = setInterval(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 60_000);
     this.soon = setTimeout(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 5_000);
   }
@@ -106,7 +106,16 @@ export class Box {
 
   /** What needs no sign-in. */
   open = {
-    hello: () => ({ name: this.settings.value.boxName, setUp: !!this.settings.value.login }),
+    hello: () => ({ name: this.settings.value.boxName, setUp: !!this.settings.value.login, local: this.local }),
+    /**
+     * A page only its own machine can reach asks for no password and no code: whoever is signed in to the machine is its owner.
+     * The password only ever opened this page; the recovery key, not it, is what opens the backups.
+     */
+    enter: async ({ tz } = {}) => {
+      if (!this.local) throw Object.assign(new Error("Sign in."), { status: 401 });
+      if (!this.settings.value.login) { this.settings.change((s) => { s.login ??= { local: true }; if (!process.env.TZ && zone(tz)) s.tz = tz; }); this.useZone(); }
+      return this.#session();
+    },
     setup: async ({ code, password, name, tz }) => {
       if (this.settings.value.login) throw new Error("This box is already set up.");
       if (!(await this.#guarded(() => same(code, this.code)))) throw new Error("That is not the setup code. It is in the container's log.");
@@ -118,7 +127,7 @@ export class Box {
     },
     login: async ({ password }) => {
       const { login } = this.settings.value;
-      const good = await this.#guarded(async () => login && same((await hash(String(password ?? ""), Buffer.from(login.salt, "hex"), 32)).toString("hex"), login.hash));
+      const good = await this.#guarded(async () => login?.hash && same((await hash(String(password ?? ""), Buffer.from(login.salt, "hex"), 32)).toString("hex"), login.hash));
       if (!good) throw Object.assign(new Error("That is not the password."), { status: 401 });
       return this.#session();
     },
@@ -153,7 +162,7 @@ export class Box {
       this.settings.change((s) => { s.keyConfirmed = true; });
     },
     useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); },
-    showKey: async ({ password }) => { await this.open.login({ password }); return { key: this.settings.value.recoveryKey }; },
+    showKey: async ({ password }) => { if (!this.local) await this.open.login({ password }); return { key: this.settings.value.recoveryKey }; },
     /** Uses the network. On a new box with an old key, it looks for what is there. */
     useNetwork: async ({ maxRate, ...wants }) => {
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");

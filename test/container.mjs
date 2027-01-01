@@ -15,8 +15,8 @@ try {
     docker("run", "--rm", "-v", `${dir}:/w`, "--entrypoint", "sh", image, "-c", "mkdir -p /w/apps/notes /w/data /w/disk && echo remember > /w/apps/notes/a.txt && chown 33:33 /w/apps/notes/a.txt && chmod 600 /w/apps/notes/a.txt");
     docker("run", "-d", "--name", `boxtest-${name}`, "-p", `127.0.0.1:${port}:8088`, "-v", `${dir}/data:/data`, "-v", `${dir}/apps:/apps:ro`, "-v", `${dir}/disk:/disk`, image);
     let cookie = ""; const call = async (path, args = {}) => { const r = await fetch(`http://127.0.0.1:${port}/api/${path}`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(args) }); cookie = r.headers.get("set-cookie")?.split(";")[0] ?? cookie; const v = await r.json(); if (!r.ok) throw new Error(`${path}: ${v.error}`); return v; };
-    const code = await until("setup code", () => /Setup code: (\d+)/.exec(docker("logs", `boxtest-${name}`))?.[1]);
-    await until("the page", () => call("hello")); await call("setup", { code, password: "container test", name, tz: "America/Chicago" }); ann = call;
+    const code = await until("pairing code", () => /Pairing code: (\d+)/.exec(docker("logs", `boxtest-${name}`))?.[1]);
+    await until("the page", () => call("hello")); await call("pair", { code, name, tz: "America/Chicago" }); ann = call;
   }
   const settled = () => until("the job", async () => { const s = await ann("status"); return !s.busy && s; }, 180);
   await until("the node's chains", async () => (await ann("status")).node.chains.length);

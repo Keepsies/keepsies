@@ -75,7 +75,6 @@ export const CHOICES = {
     tellAgain: [7, "Days until it says the same again", 1, DAYS],
   },
   power: { switchHours: [1, "Hours the switch rules after other software set it", 0.1, MANY, "any"] },
-  box: { signedIn: [30, "Days you stay signed in", 1, DAYS] },
 };
 /** What each of a group starts with. */
 export const start = (group) => Object.fromEntries(Object.entries(CHOICES[group]).map(([k, [v]]) => [k, v]));

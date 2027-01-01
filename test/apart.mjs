@@ -27,8 +27,8 @@ await onChains(26740, async ({ root, node, HEARTH, send, until, say, ends }) => 
     const port = 18181 + i, c = `boxtest-${name}`; let cookie = "";
     await there("docker", "run", "-d", "--name", c, ...small, "--network", `container:${all[0]}`, "-e", `PORT=${port}`, "-e", `KEEP_PORT=${18191 + i}`, "-e", "NODE=off", "-e", `MARKET=${market}`, "-e", `KINDLING=${kindling}`, IMAGE);
     const call = async (path, args = {}) => { const r = await fetch(`http://127.0.0.1:${port}/api/${path}`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(args) }); cookie = r.headers.get("set-cookie")?.split(";")[0] ?? cookie; const v = await r.json(); if (!r.ok) throw new Error(`${path}: ${v.error}`); return v; };
-    const code = await until("the setup code", async () => /Setup code: (\d+)/.exec(await there("docker", "logs", c))?.[1]); await until("its page", () => call("hello"));
-    await call("setup", { code, password: "two machines", name, tz: "America/Chicago" }); const { key } = await call("makeKey"); await call("confirmKey", { end: key.slice(-9) });
+    const code = await until("the pairing code", async () => /Pairing code: (\d+)/.exec(await there("docker", "logs", c))?.[1]); await until("its page", () => call("hello"));
+    await call("pair", { code, name, tz: "America/Chicago" }); const { key } = await call("makeKey"); await call("confirmKey", { end: key.slice(-9) });
     return { name, c, key, call };
   }
   /** A box here, with a door of its own. */

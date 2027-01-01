@@ -1,11 +1,10 @@
 // The box: its settings, its parts, and what each does by itself every minute.
 import { chosen, listed, start } from "./choices.mjs";
-import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { Store } from "./files.mjs";
 import { SETTINGS, STATE } from "./defaults.mjs";
 import { Door } from "./door.mjs";
@@ -19,7 +18,7 @@ import { news, send } from "./alerts.mjs";
 import { checkWindows, mayWork } from "./power.mjs";
 import { Kept, runAs } from "./process.mjs";
 
-const hash = promisify(scrypt);
+const sha = (x) => createHash("sha256").update(String(x)).digest("hex");
 const text = (v, what, max = 200) => { const t = String(v ?? "").trim(); if (!t || t.length > max) throw new Error(`Give ${what}.`); return t; };
 const zone = (tz) => { try { return typeof tz === "string" && !!new Intl.DateTimeFormat("en", { timeZone: tz }); } catch { return false; } };
 export const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
@@ -28,7 +27,7 @@ export class Box {
   constructor({ data, apps, volumes, disk, folders = [], local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger }) {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, OWN), "");
-    Object.assign(this, { data, disk, local, keepPort, webPort, log, withNode, busy: null, sessions: new Map(), code: String(randomInt(1e8)).padStart(8, "0") });
+    Object.assign(this, { data, disk, local, keepPort, webPort, log, withNode, busy: null, });
     this.settings = new Store(join(data, "box/settings.json"), SETTINGS);
     this.state = new Store(join(data, "state.json"), STATE);
     const as = runAs(), root = join(data, "node");
@@ -60,7 +59,7 @@ export class Box {
       if (this.settings.value.hosting.state !== "off") this.node.seller.start();
     }
     this.#tunnel();
-    if (!this.settings.value.login && !this.local) this.log(`\n  Setup code: ${this.code}\n  Open this machine's port 8088 in a browser and enter it.\n`);
+    this.#code();
     this.timer = setInterval(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 60_000);
     this.soon = setTimeout(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 5_000);
   }
@@ -98,38 +97,31 @@ export class Box {
   }
   async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); await Promise.all([this.storage.stop(), this.door.stop(), this.node.stop(), this.tunnel.stop()]); }
 
-  async #password(password) { const salt = randomBytes(16); return { salt: salt.toString("hex"), hash: (await hash(password, salt, 32)).toString("hex") }; }
-  #session() { const id = randomBytes(32).toString("base64url"); this.sessions.set(id, Date.now() + this.settings.value.signedIn * 24 * 3600_000); return { session: id }; }
-  signedIn(id) { return id && this.sessions.get(id) > Date.now(); }
+  /**
+   * A device is paired once, with the code this box shows, and is then known by a secret only it holds. Nobody chooses or types a password.
+   * The page of a box only its own machine can reach is open to that machine: whoever is signed in to it is its owner.
+   */
+  #code() { this.code = String(randomInt(1e8)).padStart(8, "0"); if (!this.local) this.log(`\n  Pairing code: ${this.code}\n  Open this machine's port 8088 in a browser and enter it.\n`); }
+  #device(token) { const t = String(token ?? ""), d = (this.settings.value.devices ?? []).find((x) => x.id === t.slice(0, 16)); return d && same(sha(t.slice(16)), d.hash) ? d : null; }
+  signedIn(token) { return this.local || !!this.#device(token); }
   /** One try at a time, and a wrong one costs a second. */
   async #guarded(ok) { const mine = (this.trying ?? Promise.resolve()).then(async () => { const good = await ok(); if (!good) await new Promise((r) => setTimeout(r, 1000)); return good; }); this.trying = mine.catch(() => {}); return mine; }
 
   /** What needs no sign-in. */
   open = {
     hello: () => ({ name: this.settings.value.boxName, setUp: !!this.settings.value.login, local: this.local }),
-    /**
-     * A page only its own machine can reach asks for no password and no code: whoever is signed in to the machine is its owner.
-     * The password only ever opened this page; the recovery key, not it, is what opens the backups.
-     */
-    enter: async ({ tz } = {}) => {
-      if (!this.local) throw Object.assign(new Error("Sign in."), { status: 401 });
+    /** The page of a box only its own machine can reach: nothing to enter, it only brings the time zone the first time. */
+    enter: ({ tz } = {}) => {
+      if (!this.local) throw Object.assign(new Error("Pair this device."), { status: 401 });
       if (!this.settings.value.login) { this.settings.change((s) => { s.login ??= { local: true }; if (!process.env.TZ && zone(tz)) s.tz = tz; }); this.useZone(); }
-      return this.#session();
     },
-    setup: async ({ code, password, name, tz }) => {
-      if (this.settings.value.login) throw new Error("This box is already set up.");
-      if (!(await this.#guarded(() => same(code, this.code)))) throw new Error("That is not the setup code. It is in the container's log.");
-      if (String(password ?? "").length < 10) throw new Error("Choose a password of at least 10 characters.");
-      const login = await this.#password(password);
-      this.settings.change((s) => { if (s.login) throw new Error("This box is already set up."); s.login = login; if (name) s.boxName = text(name, "a name", 60); if (!process.env.TZ && zone(tz)) s.tz = tz; });
-      this.useZone();
-      return this.#session();
-    },
-    login: async ({ password }) => {
-      const { login } = this.settings.value;
-      const good = await this.#guarded(async () => login?.hash && same((await hash(String(password ?? ""), Buffer.from(login.salt, "hex"), 32)).toString("hex"), login.hash));
-      if (!good) throw Object.assign(new Error("That is not the password."), { status: 401 });
-      return this.#session();
+    /** One device, once: the code is used up by it, and the next device needs the next code. */
+    pair: async ({ code, device, name, tz }) => {
+      if (!(await this.#guarded(() => same(String(code ?? ""), this.code)))) throw Object.assign(new Error("That is not the code this box shows now. It is in its log, and on the page of a device already paired."), { status: 401 });
+      const id = randomBytes(8).toString("hex"), secret = randomBytes(32).toString("base64url"), first = !this.settings.value.login;
+      this.settings.change((s) => { (s.devices ??= []).push({ id, name: text(device || "A device", "a name", 60), at: Date.now(), hash: sha(secret) }); s.login ??= { paired: true }; if (first && name) s.boxName = text(name, "a name", 60); if (first && !process.env.TZ && zone(tz)) s.tz = tz; });
+      this.useZone(); this.#code();
+      return { session: id + secret };
     },
   };
   /** What the page asks for once signed in. */
@@ -137,7 +129,7 @@ export class Box {
     status: () => {
       const s = this.settings.value, st = this.state.value, power = mayWork(s.power, new Date(), s);
       return {
-        name: s.boxName, address: s.address, keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
+        name: s.boxName, address: s.address, devices: (s.devices ?? []).map(({ id, name, at }) => ({ id, name, at })), keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
         safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
         apps: this.backup.apps().map((name) => ({ name, on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })),
         alerts: { ...s.alerts, error: st.alertError },
@@ -162,7 +154,10 @@ export class Box {
       this.settings.change((s) => { s.keyConfirmed = true; });
     },
     useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); },
-    showKey: async ({ password }) => { if (!this.local) await this.open.login({ password }); return { key: this.settings.value.recoveryKey }; },
+    showKey: () => ({ key: this.settings.value.recoveryKey }),
+    /** The code the next device is paired with, for a device already paired to read out. */
+    pairCode: () => ({ code: this.code }),
+    unpair: ({ id }) => { this.settings.change((s) => { s.devices = (s.devices ?? []).filter((d) => d.id !== id); }); },
     /** Uses the network. On a new box with an old key, it looks for what is there. */
     useNetwork: async ({ maxRate, ...wants }) => {
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");

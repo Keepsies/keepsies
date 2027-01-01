@@ -30,25 +30,34 @@ let ann, bob;
 before(async () => { [ann, bob] = await Promise.all([make("ann"), make("bob"), ...["x", "y", "z"].map((n) => net.keeper(n))]); });
 after(async () => { for (const f of ends) f(); await net.stop(); for (const b of boxes) { await b.box.stop(); for (const s of [b.page, b.keep]) { s.closeAllConnections(); s.close(); } } rmSync(root, { recursive: true, force: true }); });
 
-test("nothing but the setup answers a stranger, and it needs the code in the log", async () => {
+test("nothing but pairing answers a stranger, and it needs the code the box shows", async () => {
   assert.equal((await ann.call("status")).status, 401);
   assert.equal((await fetch(`${ann.url}/node/status`)).status, 401);
-  assert.match((await ann.call("setup", { code: "0", password: "a long password" })).error, /not the setup code/);
-  for (const b of [ann, bob]) assert.equal((await b.call("setup", { code: b.box.code, password: "a long password", name: b === ann ? "Ann" : "Bob" })).status, 200);
-  assert.match((await ann.call("setup", { code: ann.box.code, password: "another password" })).error, /already/);
+  assert.equal((await ann.call("pair", { code: "0" })).status, 401); assert.equal((await ann.call("pair", {})).status, 401);
+  assert.match(ann.said.join("\n"), new RegExp(`Pairing code: ${ann.box.code}`), "the code is in the box's log");
+  for (const b of [ann, bob]) assert.equal((await b.call("pair", { code: b.box.code, device: "a laptop", name: b === ann ? "Ann" : "Bob" })).status, 200);
+  assert.equal((await ann.call("status")).name, "Ann");
 });
-test("a page only its own machine can reach asks for no code and no password, and still answers to no other name or site", async () => {
+test("each device is paired once with a code that works once, is remembered across a restart of the page, and can be removed", async () => {
+  const phone = async (name, args = {}, cookie = "") => { const r = await fetch(`${ann.url}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(args) }); return { status: r.status, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? cookie, ...(await r.json()) }; };
+  const { code } = await ann.call("pairCode"); assert.equal(code, ann.box.code, "a paired device reads out the code for the next");
+  const p = await phone("pair", { code, device: "a phone", name: "Mallory's" }); assert.equal(p.status, 200); assert.equal((await phone("status", {}, p.cookie)).name, "Ann", "only the first device names the box");
+  assert.equal((await phone("pair", { code, device: "another" })).status, 401, "the code was used up"); assert.notEqual(ann.box.code, code);
+  assert.deepEqual((await ann.call("status")).devices.map((d) => d.name), ["a laptop", "a phone"]); assert.ok(!JSON.stringify(await ann.call("status")).includes(p.cookie.slice(-20)), "and no secret is shown");
+  assert.ok(ann.box.signedIn(p.cookie.slice(4)) && !ann.box.signedIn(p.cookie.slice(4, -1) + "x") && !ann.box.signedIn(""));
+  await ann.call("unpair", { id: (await ann.call("status")).devices[1].id }); assert.equal((await phone("status", {}, p.cookie)).status, 401); assert.equal((await ann.call("status")).status, 200);
+});
+test("a page only its own machine can reach is open to that machine with no code, and still answers to no other name or site", async () => {
   const dee = await make("dee", { local: true }), ask = (name, headers = {}) => fetch(`${dee.url}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
-  assert.deepEqual(await (await ask("hello")).json(), { name: "My box", setUp: false, local: true }); assert.equal((await ask("status")).status, 401, "nothing is open before the page enters");
-  const named = await new Promise((done) => http.request(`${dee.url}/api/enter`, { method: "POST", headers: { host: "evil.example", "content-type": "application/json" } }, (r) => { r.resume(); done(r.statusCode); }).end("{}"));
-  assert.equal(named, 403, "another name pointed at this machine"); assert.equal((await ask("enter", { origin: "https://evil.example" })).status, 403);
+  assert.deepEqual(await (await ask("hello")).json(), { name: "My box", setUp: false, local: true });
+  const named = await new Promise((done) => http.request(`${dee.url}/api/status`, { method: "POST", headers: { host: "evil.example", "content-type": "application/json" } }, (r) => { r.resume(); done(r.statusCode); }).end("{}"));
+  assert.equal(named, 403, "another name pointed at this machine"); assert.equal((await ask("status", { origin: "https://evil.example" })).status, 403); assert.equal((await ask("status")).status, 200);
   assert.equal((await dee.call("enter")).status, 200); assert.equal((await dee.call("status")).status, 200); assert.equal((await dee.call("hello")).setUp, true);
-  await dee.call("makeKey"); assert.ok(dee.box.settings.value.recoveryKey); assert.equal((await dee.call("showKey", {})).key, dee.box.settings.value.recoveryKey); assert.equal((await dee.call("login", { password: "" })).status, 401);
-  assert.equal((await ann.call("enter")).status, 401, "a box the network can reach keeps its password");
+  await dee.call("makeKey"); assert.ok(dee.box.settings.value.recoveryKey); assert.equal((await dee.call("showKey", {})).key, dee.box.settings.value.recoveryKey);
+  assert.equal((await ann.call("enter", {}, { cookie: "" })).status, 401, "a box the network can reach asks each device to pair");
 });
-test("another site's page cannot act, a wrong password is refused, and no file outside the page is served", async () => {
+test("another site's page cannot act, and no file outside the page is served", async () => {
   assert.equal((await ann.call("backUp", {}, { origin: "http://evil.example" })).status, 403);
-  assert.equal((await ann.call("login", { password: "wrong" })).status, 401);
   assert.equal((await fetch(`${ann.url}/..%2fbox.mjs`)).status, 404);
   assert.equal((await ann.call("constructor")).status, 404);
 });
@@ -70,7 +79,7 @@ test("a backup to the network, a restore and a fire drill, all from the page", a
   assert.deepEqual([s.places[0].drill.apps.sort(), s.places[0].drill.failed, s.places[0].drill.gaps], [["This box's settings", "notes"], [], []]);
 });
 test("a lost box comes back from the network with only the key on paper", async () => {
-  const key = ann.box.settings.value.recoveryKey, fresh = await make("ann2"); await fresh.call("setup", { code: fresh.box.code, password: "a long password" });
+  const key = ann.box.settings.value.recoveryKey, fresh = await make("ann2"); await fresh.call("pair", { code: fresh.box.code });
   await fresh.call("useKey", { key: key.toLowerCase().replaceAll("-", " ") }); await fresh.call("useNetwork"); await fresh.call("find"); let s = await settled(fresh); assert.equal(s.last.result, 3, s.last.error);
   const id = s.places[0].id, { snapshots } = await fresh.call("snapshots", { id }); await fresh.call("restore", { id, snapshot: snapshots.find((x) => x.app === "notes").id }); s = await settled(fresh); assert.equal(readFileSync(join(s.last.result.path, "a.txt"), "utf8"), "remember");
 });
@@ -106,7 +115,7 @@ test("a box publishes a folder, another box's node holds and serves it for coin,
 });
 test("folders named one by one are backed up as apps are, and one that is not there is passed by", async () => {
   mkdirSync(join(root, "Papers")); writeFileSync(join(root, "Papers/will.txt"), "mine"); const cal = await make("cal", { folders: [join(root, "Papers"), join(root, "nowhere")] });
-  await cal.call("setup", { code: cal.box.code, password: "a long password" }); assert.deepEqual((await cal.call("status")).apps.map((a) => a.name).sort(), ["Papers", "notes"]);
+  await cal.call("pair", { code: cal.box.code }); assert.deepEqual((await cal.call("status")).apps.map((a) => a.name).sort(), ["Papers", "notes"]);
 });
 test("a box with no address of its own gets one for its public files from a tunnel, and gives it up with them", { skip: !sdk && "no Lattice SDK here" }, async () => {
   const st = bob.box.storage, look = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); };

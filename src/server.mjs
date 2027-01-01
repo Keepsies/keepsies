@@ -26,7 +26,9 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard" } = {})
   };
   return http.createServer(async (req, res) => {
     try {
-      const path = decodeURIComponent(new URL(req.url, "http://x").pathname), own = !req.headers.origin || URL.parse(req.headers.origin)?.host === req.headers.host;
+      const path = decodeURIComponent(new URL(req.url, "http://x").pathname), own = (!req.headers.origin || URL.parse(req.headers.origin)?.host === req.headers.host)
+        // A box open to its own machine answers only to that machine's own name: another site's name pointed here is not it.
+        && (!box.local || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? ""));
       if (path === "/api/power/switch" && req.method === "POST") {
         if (!same(req.headers.authorization ?? "", `Bearer ${box.settings.value.power.switchToken}`)) return send(res, 401, { error: "give the switch's token" });
         return send(res, 200, box.flip((await body(req)).on));
@@ -35,13 +37,11 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard" } = {})
       if (path.startsWith("/api/")) {
         if (req.method !== "POST") return send(res, 405, { error: "POST" });
         if (!own) return send(res, 403, { error: "another site's page asked" });
-        // With no password, the name the page was asked for must be this machine's own: another site's name pointed here is not.
-        if (box.local && !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "")) return send(res, 403, { error: "asked for by another name" });
         const name = path.slice(5), open = Object.hasOwn(box.open, name) && box.open[name], call = open || (Object.hasOwn(box.api, name) && box.api[name]);
         if (!call) return send(res, 404, { error: "no such call" });
         if (!open && !signedIn) return send(res, 401, { error: "sign in" });
         const { session: made, ...answer } = (await call(await body(req))) ?? {};
-        return send(res, 200, answer, made ? { "set-cookie": `box=${made}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000` } : {});
+        return send(res, 200, answer, made ? { "set-cookie": `box=${made}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000` } : {});
       }
       if (path.startsWith("/node/")) {
         if (!signedIn || !own) return send(res, 401, { error: "sign in" });

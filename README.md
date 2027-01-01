@@ -31,8 +31,11 @@ You need Docker on a Linux machine: a mini PC, a NAS or a Raspberry Pi will do.
    container's log:
 
    ```bash
-   docker compose up -d && sleep 5 && docker compose logs | grep "Setup code"
+   docker compose up -d && sleep 5 && docker compose logs | grep "Pairing code"
    ```
+
+   That pairs the phone or computer you are on, which is then remembered: there is no
+   password. Another device is added from the Settings page.
 
 No domain, no VPN, no forwarded port.
 
@@ -46,7 +49,7 @@ curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/instal
 
 It brings everything it runs, each part checked against a known hash, keeps it all in
 `~/Library/Application Support/Keepsies`, starts when you log in, and opens its page, which only
-this Mac can reach and so asks for no code and no password. It backs up Documents, Desktop and Pictures unless you leave one out; macOS asks
+this Mac can reach and so asks for no code. It backs up Documents, Desktop and Pictures unless you leave one out; macOS asks
 once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
 
 A Mac that sleeps cannot keep its promises to others: offer room only on one that stays awake.

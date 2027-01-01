@@ -23,7 +23,7 @@ export const MARKET = process.env.MARKET ?? "Nexus/keepsies", KINDLING = process
 export class Storage {
   /** node: the public read address of this box's node, and read its port; files(sdk): a Pinned on that node, for public files, when there is one; open: makes a Ledger. */
   constructor({ data, settings, state, door, node, read, files = null, hearth = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", program, as, log = () => {}, open = Ledger.open, day, blockMs, every = 5000 }) {
-    Object.assign(this, { data, settings, state, door, log, every, read, files, sdk: join(hearth, "vendor/lattice-sdk.js"), make: (key) => open({ hearth, node, market: MARKET, kindling: KINDLING, key, day, blockMs }), seen: {}, at: {}, need: 0, mines: false, alone: new Count() });
+    Object.assign(this, { data, settings, state, door, log, every, read, files, sdk: join(hearth, "vendor/lattice-sdk.js"), make: (key) => open({ hearth, node, market: MARKET, kindling: KINDLING, key, day, blockMs }), seen: {}, at: {}, need: 0, mines: false, why: () => "", alone: new Count() });
     this.members = new Store(join(data, "box/network.json"), { members: {}, disputes: {}, dropped: {} });
     this.keeper = new Keeper({ dir: join(data, "keep"), settings, state: new Store(join(data, "keeper.json"), { accounts: {} }), program, as, log });
   }
@@ -62,6 +62,8 @@ export class Storage {
     const part = async (name, f) => { try { await f(); delete this.seen[name]; } catch (e) { if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
     try {
       await part("coin", () => this.#count(now));
+      // Kept over a restart, and not begun again by a retry: how long it has been short is what its owner is told by.
+      const short = this.short() > 0; if (short !== !!this.state.value.shortSince) this.state.change((s) => { s.shortSince = short ? now : null; });
       if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now));
       // At no fixed times: a keeper that knew when it is looked at could be fast just then.
       if (Object.keys(this.publisher?.releases ?? {}).length && now >= (this.at.look ?? 0)) await part("publishing", async () => { this.at.look = now + this.settings.value.lookEvery * MINUTE * (0.5 + Math.random()); await this.publisher.round(); });
@@ -74,9 +76,9 @@ export class Storage {
   }
   async #count(now) {
     const c = { coin: await this.purse.balance(), earned: await this.earner.balance(), kindling: await this.earner.balance(this.earner.address, this.earner.kindling) };
+    const was = this.counted; this.counted = c; // whether or not the list can be read
     // Its own burn or a new entry shows at once.
-    if (now - (this.at.list ?? 0) >= 10 * MINUTE || c.kindling !== this.counted?.kindling) { this.list = await this.purse.keepers([this.earner.address], this.settings.value); this.at.list = now; }
-    this.counted = c;
+    if (now - (this.at.list ?? 0) >= 10 * MINUTE || c.kindling !== was?.kindling) { this.list = await this.purse.keepers([this.earner.address], this.settings.value); this.at.list = now; }
   }
   async #keep(now) {
     const { keeper, earner } = this;
@@ -109,6 +111,8 @@ export class Storage {
     const { cost = 0, credit = 0 } = this.network?.left() ?? {}, { usual, times } = this.cost(), { ahead, low } = this.settings.value, each = cost || costOf((this.state.value.weight ?? 0) * times, usual);
     return Math.max(0, this.need - this.counted.coin, Math.ceil(each * Math.max(ahead, low) - credit - this.counted.coin));
   }
+  /** It has been short for longer than its owner lets a trouble that may pass go untold. */
+  late(now = Date.now()) { const { shortSince } = this.state.value; return this.earns && !!shortSince && now - shortSince >= this.settings.value.tellAfter * 24 * HOUR; }
   /** Before a backup: enough keepers, each paid, and each having seen it. */
   async ready(bytes, step = () => {}, { wait = this.settings.value.payWait * MINUTE, every = this.every } = {}) {
     await this.open(); const { network } = this;
@@ -145,7 +149,7 @@ export class Storage {
     const h = this.host, web = { on: false, bytes: 0, at: "", tunnel: false, ...this.settings.value.offer.web, able: !!h, releases: Object.keys(h?.releases ?? {}).length, used: Object.values(h?.releases ?? {}).reduce((n, r) => n + r.bytes, 0), accounts: Object.keys(h?.accounts ?? {}).length };
     const me = this.earner?.address, mine = this.list?.find((e) => e.id === me), k = this.keeper, burned = this.list?.reduce((n, e) => n + e.burned, 0), held = this.network ? Object.entries(this.network.members) : [];
     return {
-      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
+      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, late: this.late(), short: this.short(), address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
       listed: this.list?.length, hireable: this.network && this.list?.filter((e) => this.network.suits(e)).length,
       keepers: held.map(([id, m]) => ({ id, rate: m.deal.rate, room: m.deal.room, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
       keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine,
@@ -155,13 +159,12 @@ export class Storage {
   }
   /** What is wrong, as Backup.issues says it. */
   issues() {
-    const list = [], { credit = 0, cost = 0 } = this.network?.left() ?? {}, { ahead, low } = this.settings.value, coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);
+    const list = [], { credit = 0, cost = 0 } = this.network?.left() ?? {}, { low } = this.settings.value, coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);
     if (this.on && this.settings.value.started) {
       if (this.seen.network) list.push({ key: "network", text: `The network: ${this.seen.network}`, patient: true });
-      // One that earns its own keeps `low` blocks, so less than it pays ahead says that the earning does not keep up.
-      const few = this.earns ? Math.min(ahead, low) : low;
-      const waits = this.settings.value.places.some(({ id }) => this.state.value.places[id]?.error?.kind === "earning"); // and says so itself
-      if (!waits && cost && coin !== undefined && coin + credit < few * cost) list.push({ key: "coin", text: `Your coin pays for less than ${few.toLocaleString("en")} more blocks of backups, about ${Math.round(few / 1440)} days: ${coin} left, and 1,440 blocks cost ${Math.ceil(cost * 1440)}.` });
+      // One that earns its own says so only when that does not help.
+      if (this.late()) list.push({ key: "coin", text: `This machine has not earned enough for its backups since ${new Date(this.state.value.shortSince).toLocaleDateString("en", { day: "numeric", month: "long" })}${coin === undefined ? ". " : `: it has ${coin} coin and needs ${this.short()} more. `}${this.why()} Sharing spare space earns coin too, or send some to this machine's address.` });
+      else if (!this.earns && cost && coin !== undefined && coin + credit < low * cost) list.push({ key: "coin", text: `Your coin pays for less than ${low.toLocaleString("en")} more blocks of backups, about ${Math.round(low / 1440)} days: ${coin} left, and 1,440 blocks cost ${Math.ceil(cost * 1440)}.` });
     }
     if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: `Keeping for others: ${this.seen.keeping}`, patient: true });
     if (mine?.broken) list.push({ key: "broken", text: "This box did not show a piece it was asked for in time. Nobody hires it until it does." });

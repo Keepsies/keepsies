@@ -47,15 +47,15 @@ const HEAD = {
 };
 const pages = {
   backup() {
-    const home = s.safety.level === "started" && !s.places.some((p) => p.kind === "network" && p.saved), first = s.safety.level === "none" && s.busy?.what === "backup", earning = !s.busy && s.places.find((p) => p.error?.kind === "earning")?.error.message, [head, tone] = first ? ["Your first backup is running", ""] : earning && !s.places.some((p) => p.saved) ? ["Your first backup starts soon", ""] : home ? ["Saved on your own disk only", "warn"] : HEAD[s.safety.level], out = [];
+    const home = s.safety.level === "started" && !s.places.some((p) => p.kind === "network" && p.saved), first = s.safety.level === "none" && s.busy?.what === "backup", earning = !s.busy && !s.storage.late && s.places.find((p) => p.error?.kind === "earning")?.error.message, [head, tone] = first ? ["Your first backup is running", ""] : earning && !s.places.some((p) => p.saved) ? ["Your first backup starts soon", ""] : home ? ["Saved on your own disk only", "warn"] : HEAD[s.safety.level], out = [];
     out.push(el("section", {}, el("h2", { class: tone }, head),
-      ...s.safety.reasons.map((r) => el("p", { class: r === earning ? "" : "bad" }, r)),
+      ...s.safety.reasons.map((r) => el("p", { class: "bad" }, r)), earning && el("p", {}, earning),
       s.safety.level === "safe" && el("p", {}, `Held by ${s.storage.keepers.length} keepers, each asked every hour to show pieces of it.`),
       home ? el("p", {}, "A fire or a thief would take the disk with this machine. ", s.storage.on ? "A copy away from home is on its way." : button("Keep a copy away from home too", () => call("useNetwork"), { kind: "go" })) : s.safety.level === "started" && el("p", {}, "It counts once the network has it and it was checked. The first check runs within a day of the first backup, or press Check."),
       first ? el("p", {}, s.busy.step ? `Now ${s.busy.step}.` : "Getting ready…") : s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && !earning && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this box's data folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
       s.busy?.sent && progress(s.busy.sent),
       (first || earning) && el("p", { class: "soft" }, "You can close this page. It goes on for as long as this machine is on and awake."),
-      !s.busy && !earning && s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every ${s.backupEvery > 1 ? `${s.backupEvery} days` : "day"} at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
+      !s.busy && !(earning && !s.places.some((p) => p.saved)) && s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every ${s.backupEvery > 1 ? `${s.backupEvery} days` : "day"} at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
     if (!s.keyConfirmed) { out.push(keyCard()); return out; }
     out.push(protectCard());
     if (s.places.length) out.push(backCard());
@@ -114,7 +114,7 @@ const pages = {
         el("div", { class: "row short" }, el("span"), field("From", { type: "time", value: w.from, onchange: (e) => { w.from = e.target.value; } }), field("To", { type: "time", value: w.to, onchange: (e) => { w.to = e.target.value; } }), button("Remove", async () => { list.splice(i, 1); })))),
       el("div", { class: "row" }, el("span"), button("Add hours", async () => { list.push({ days: [0, 1, 2, 3, 4, 5, 6], from: "20:00", to: "06:00" }); }),
         button("Save", async () => { await call("timetable", { windows: list, always: shown.always ?? s.power.always }); shown.windows = shown.always = undefined; }, { kind: "go", done: "Saved." }))),
-    card("Mining", el("p", {}, m.running ? "Mining now." : m.on ? "Waiting for cheap hours, or for the node to catch up." : "Off."),
+    card("Mining", el("p", {}, m.running ? s.storage.short > 0 ? "Mining now, for what your backup costs, whatever the hours. To stop that, set the threads for it to 0 on the Backup page, under Where it is kept." : "Mining now." : m.on ? "Waiting for cheap hours, or for the node to catch up." : "Off."),
       el("p", { class: "soft" }, "Uses spare power to look for Nexus blocks. A find is luck: at a processor's speed it can take weeks or never come, and it gets rarer as others join. It costs electricity every hour."),
       form([check("Mine", "on", m.on), field("Address to pay (empty: this box makes one and backs up its key)", { name: "address", value: m.address, spellcheck: false }), field(`Processor threads, of ${m.cores}`, { name: "threads", type: "number", min: 1, max: m.cores, value: m.threads }), m.gpuImage && check("Use the graphics card instead", "gpu", m.gpu)], "Save", (v) => call("mining", v), "Saved."),
       m.running && el("pre", {}, m.lines.join("\n"))),

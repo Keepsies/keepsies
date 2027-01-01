@@ -28,7 +28,7 @@ export const CHOICES = {
     askFee: [10, "Fee to offer at first for asking on the chain, times the usual", 1, MANY],
     askMost: [640, "Fee to offer at most for it, times the usual", 1, MANY],
     payWait: [15, "Minutes a backup waits for its payment to arrive", 1, MANY],
-    low: [21 * DAY, "Say so when the coin lasts fewer blocks than", 0, BLOCKS],
+    low: [21 * DAY, "Blocks the coin in hand should last: with less this machine mines some, and says so when it may not or that does not help", 0, BLOCKS],
     workThreads: [1, "Processor threads that mine coin for your backup while there is too little (0: never)", 0, 255],
   },
   /** What a keeper promises, and how it runs its business. The first three are on its public entry. */

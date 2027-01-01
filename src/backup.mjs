@@ -216,8 +216,6 @@ export class Backup {
     const { bytes, apps: weights } = await this.weigh(); this.state.change((st) => { st.weight = bytes; });
     for (const [i, place] of s.places.entries()) {
       let before = i * bytes; // what is through already, of everything to every place: a place that failed is passed by
-      // What it waited for is there, or is said again.
-      if (this.state.value.places[place.id]?.error?.kind === "earning") this.#note(place, (p) => { delete p.error; });
       try {
         await this.ready(place, bytes, step); await this.#open(place);
         for (const job of jobs) {
@@ -363,7 +361,8 @@ export class Backup {
       const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "wrongKey", "coin", "few"].includes(p.error.kind);
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
       if (p.damage) list.push({ key: `${id} damage`, text: `The copy at ${name} is damaged: ${p.damage.message}` });
-      else if (p.error && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
+      // A copy that waits for coin this machine is earning is no trouble yet: Storage.issues says when it takes too long.
+      else if (p.error && p.error.kind !== "earning" && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
       if (p.saved && !p.damage && now - p.saved > this.#stale()) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });
     }
     for (const [app, texts] of Object.entries(st.problems ?? {})) for (const x of texts) list.push({ key: `${app} ${x}`, text: `${app}: ${x}` });

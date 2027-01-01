@@ -49,8 +49,8 @@ curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/instal
 
 It brings everything it runs, each part checked against a known hash, keeps it all in
 `~/Library/Application Support/Keepsies`, starts when you log in, and opens its page, which only
-this Mac can reach and so asks for no code. It backs up Documents, Desktop and Pictures unless you leave one out; macOS asks
-once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
+this Mac can reach and so asks for no code. Its first screen shows Documents, Desktop and Pictures with what each comes to, all on: switch one off, add any
+other folder with "Add a folder", and press "Protect these". macOS asks once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
 
 ### More than one machine
 

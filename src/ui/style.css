@@ -25,3 +25,9 @@ button:disabled { opacity: .5; cursor: default; } :focus-visible { outline: 2px 
 code, pre { font: 14px/1.5 ui-monospace, monospace; } pre { background: var(--bg); padding: 10px; border-radius: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
 .key { font-size: 20px; letter-spacing: 1px; } progress { width: 100%; accent-color: var(--go); }
 #say { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: 90vw; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; } #say:empty { display: none; }
+input[role=switch] { appearance: none; flex: none; width: 40px; height: 24px; border-radius: 12px; background: var(--line); position: relative; cursor: pointer; transition: background .15s; }
+input[role=switch]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--card); transition: left .15s; }
+input[role=switch]:checked { background: var(--go); } input[role=switch]:checked::after { left: 18px; }
+.path { margin: 0 0 0 48px; overflow-wrap: anywhere; } li > .row + .row { margin-top: 2px; } li > .row button { padding: 4px 10px; font-size: 14px; } .total { font-size: 18px; font-weight: 600; margin-top: 14px; } .total a { color: var(--go); }
+.pick { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; } .pick ul { max-height: 320px; overflow: auto; } .pick .path { margin: 0; }
+button.link { border: 0; padding: 4px 0; text-align: left; color: var(--go); }

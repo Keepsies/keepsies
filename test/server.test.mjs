@@ -1,7 +1,7 @@
 // The box as a browser sees it, without a node.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -141,6 +141,25 @@ test("machines that hold the same key are one person's: each has its own number 
 test("folders named one by one are backed up as apps are, and one that is not there is passed by", async () => {
   mkdirSync(join(root, "Papers")); writeFileSync(join(root, "Papers/will.txt"), "mine"); const cal = await make("cal", { folders: [join(root, "Papers"), join(root, "nowhere")] });
   await cal.call("pair", { code: cal.box.code }); assert.deepEqual((await cal.call("status")).apps.map((a) => a.name).sort(), ["Papers", "notes"]);
+});
+test("what is found is on from the start and weighed, a folder is added by choosing it, and only what is on is backed up", async () => {
+  const home = join(root, "home"); for (const [d, text] of [["Papers/old", "mine"], ["Films", "x".repeat(300000)], ["Work/Photos", "one"], ["Other/Photos", "two"], [".hidden", ""]]) { mkdirSync(join(home, d), { recursive: true }); writeFileSync(join(home, d, "file"), text); }
+  const fay = await make("fay", { local: true, browse: home, folders: [join(home, "Papers"), join(home, "Films")] }), real = realpathSync(home); await fay.call("enter");
+  let s = await fay.call("status"); assert.deepEqual(s.apps.map((a) => [a.name, a.on]).sort(), [["Films", true], ["Papers", true], ["notes", true]]); assert.equal(s.home, home); assert.equal(s.apps.find((a) => a.name === "Papers").path, join(home, "Papers"));
+  let w = await fay.call("weigh"); assert.ok(w.apps.Films >= 300000 && w.apps.Papers > 0 && w.apps.Papers < w.apps.Films, JSON.stringify(w)); assert.equal(w.bytes, w.apps.Films + w.apps.Papers + w.apps.notes); assert.deepEqual(w.closed, []);
+  await fay.call("chooseApp", { name: "Films", on: false }); const less = await fay.call("weigh"); assert.equal(less.apps.Films, w.apps.Films, "what is off still shows what it would come to"); assert.equal(less.bytes, w.bytes - w.apps.Films);
+  await fay.call("chooseFolder", { app: "Papers", path: "old", on: false }); assert.ok((await fay.call("weigh")).apps.Papers < w.apps.Papers, "less a folder left out of it"); await fay.call("chooseFolder", { app: "Papers", path: "old", on: true });
+  const top = await fay.call("browse"); assert.deepEqual([top.path, top.parent, top.folders], [home, root, ["Films", "Other", "Papers", "Work"]], "it begins where the owner's folders are, and shows no hidden ones");
+  assert.deepEqual((await fay.call("browse", { path: join(home, "Work") })).folders, ["Photos"]); assert.match((await fay.call("browse", { path: join(home, "nowhere") })).error, /No such folder/);
+  assert.equal((await fay.call("addFolder", { path: join(home, "Work/Photos") })).name, "Photos"); assert.equal((await fay.call("addFolder", { path: join(home, "Other/Photos") })).name, "Photos 2", "two of one name are told apart");
+  assert.match((await fay.call("addFolder", { path: join(home, "Work/Photos") })).error, /on the list already/); assert.match((await fay.call("addFolder", { path: join(home, "Papers/old") })).error, /in Papers/);
+  for (const path of [fay.box.data, join(fay.box.data, "cache"), root]) assert.match((await fay.call("addFolder", { path })).error, /its own files/, path);
+  for (const path of ["Work", join(home, "nowhere"), join(home, "Films/file"), ""]) assert.match((await fay.call("addFolder", { path })).error, /No such folder/);
+  s = await fay.call("status"); assert.deepEqual(s.apps.find((a) => a.name === "Photos 2"), { name: "Photos 2", path: join(real, "Other/Photos"), added: true, on: true, problems: [], skipped: [] });
+  assert.match((await ann.call("browse")).error, /Compose file/, "a box in a container sees only what it was given"); assert.match((await ann.call("addFolder", { path: home })).error, /Compose file/); assert.equal((await ann.call("status")).home, null);
+  const { key } = await fay.call("makeKey"); await fay.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await fay.call("useDisk"); await fay.call("backUp"); s = await settled(fay); assert.equal(s.last.ok, true, s.last.error);
+  assert.deepEqual([...new Set((await fay.call("snapshots", { id: s.places[0].id })).snapshots.map((x) => x.app))].sort(), ["Papers", "Photos", "Photos 2", "_box", "notes"], "what was added is backed up, and what was switched off is not");
+  assert.match((await fay.call("removeFolder", { name: "Papers" })).error, /No such folder/, "only what its owner added is taken off"); assert.equal((await fay.call("removeFolder", { name: "Photos 2" })).status, 200); assert.ok(!(await fay.call("status")).apps.some((a) => a.name === "Photos 2"));
 });
 test("a box with no address of its own gets one for its public files from a tunnel, and gives it up with them", { skip: !sdk && "no Lattice SDK here" }, async () => {
   const st = bob.box.storage, look = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); };

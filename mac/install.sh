@@ -69,7 +69,7 @@ cat > "$HOME_DIR/keepsies" <<RUN
 . "$PORTS"
 export PORT KEEP_PORT WEB_PORT NODE_PORT PUBLIC_READ NODE_RPC NODE_LISTEN
 export PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin" PAGE_HOST=127.0.0.1
-export DATA="$DATA" APPS="$HOME_DIR/none" VOLUMES="$HOME_DIR/none" DISK="$HOME_DIR/none/disk" FOLDERS="$FOLDERS"
+export DATA="$DATA" APPS="$HOME_DIR/none" VOLUMES="$HOME_DIR/none" DISK="$HOME_DIR/none/disk" FOLDERS="$FOLDERS" BROWSE="$HOME"
 export HEARTH="$LIB/hearth" DASHBOARD="$LIB/dashboard"
 exec "$BIN/node" --no-warnings "$LIB/keepsies/main.mjs"
 RUN

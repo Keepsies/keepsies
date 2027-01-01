@@ -1,12 +1,13 @@
 # Keepsies
 
 A public network that keeps data in pieces on many independent machines, for homes that need
-a backup and apps that need storage. Backup is built. Storing and delivering files for an app
-is next, and is not built yet. Today Keepsies is one box at home that:
+a backup and apps that need their files held and delivered. Keepsies is one box that:
 
 - **backs up your apps to a storage network**, encrypted and cut into pieces: up to 25
   boxes hold one each, and any 10 of them bring everything back;
 - **earns coin with your spare disk**, by keeping pieces for others;
+- **serves public files for apps**, if you turn that on and give it an `https` address, and
+  **publishes a folder** of your own to keepers that serve it ([DELIVERY.md](DELIVERY.md));
 - runs a [Lattice](https://lattice.build) node;
 - if you turn them on, mines with spare power when it is cheap, and hosts other
   people's apps for coin through [Hearth](https://hearthnet.io).

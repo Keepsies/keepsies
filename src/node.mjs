@@ -40,11 +40,12 @@ export class Node {
   }
   /** This box's own settings layer. The dashboard and `lattice config set` write a later one, which wins. */
   #configure() {
-    const { hosting, nodeToken } = this.settings.value;
+    const { hosting, nodeToken, offer: { web } } = this.settings.value, at = (web?.on && web.at) || (hosting.state !== "off" && hosting.url);
     const dir = join(this.root, "config.d"); mkdirSync(dir, { recursive: true }); this.#own(dir);
     this.#write("config.d/00-box.json", {
       operatorListen: `127.0.0.1:${NODE_PORT}`, operatorTokens: "operator-tokens.json", state: "recent",
-      publicRead: PUBLIC_READ, publicSubmit: true, ...(hosting.state !== "off" && hosting.url ? { publicReadURL: hosting.url } : {}),
+      publicRead: PUBLIC_READ, publicSubmit: true, // Where its public files are found: Kademlia gives this address to those that look for one.
+      ...(at ? { publicReadURL: at } : {}),
     });
     writeFile(join(this.root, "box.token"), nodeToken); this.#own(join(this.root, "box.token"));
     const tokens = readJSON(join(this.root, "operator-tokens.json"), []), sha256 = createHash("sha256").update(nodeToken).digest("hex");

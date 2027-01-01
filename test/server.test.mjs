@@ -7,20 +7,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Box } from "../src/box.mjs";
 import { serve } from "../src/server.mjs";
-import { town } from "./town.mjs";
+import { existsSync } from "node:fs";
+import { Pinned } from "../src/pinned.mjs";
+import { Release } from "../src/web/loader.mjs";
+import { standIn, town } from "./town.mjs";
+const HEARTH = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", SDK = join(HEARTH, "vendor/lattice-sdk.js"), sdk = existsSync(SDK) ? await import(SDK) : null, world = new Map(), ends = [];
 const root = mkdtempSync(join(tmpdir(), "box-")), boxes = [], net = town(root);
 async function make(name) {
   const apps = join(root, name, "apps"), disk = join(root, name, "disk"); mkdirSync(join(apps, "notes"), { recursive: true }); mkdirSync(disk); writeFileSync(join(apps, "notes/a.txt"), "remember");
-  const box = new Box({ data: join(root, name, "data"), apps, disk, withNode: false, log: () => {}, ledger: { open: net.open, every: 200 } }); await box.start(); clearTimeout(box.soon);
-  const page = serve(box), keep = box.storage.keeper.listener(); await Promise.all([page, keep].map((x) => new Promise((r) => x.listen(0, "127.0.0.1", r))));
+  // In place of its node: one that holds and serves what it is told, as a node's operator API does.
+  const node = sdk && await standIn(sdk, world, ends), said = [];
+  const box = new Box({ data: join(root, name, "data"), apps, disk, withNode: false, log: (l) => said.push(l), ledger: { open: net.open, every: 200, ...(node && { hearth: HEARTH, read: node.read, files: (sdk) => new Pinned({ url: node.url, authorization: "Bearer it", sdk }) }) } }); await box.start(); clearTimeout(box.soon);
+  const page = serve(box), keep = box.storage.keeper.listener(), web = box.storage.web(); ends.push(() => { web.closeAllConnections(); web.close(); }); await Promise.all([page, keep, web].map((x) => new Promise((r) => x.listen(0, "127.0.0.1", r))));
   const url = `http://127.0.0.1:${page.address().port}`; let cookie = "";
   const call = async (path, args = {}, headers = {}) => { const r = await fetch(`${url}/api/${path}`, { method: "POST", headers: { "content-type": "application/json", cookie, ...headers }, body: JSON.stringify(args) }); if (r.headers.get("set-cookie")) cookie = r.headers.get("set-cookie").split(";")[0]; return { status: r.status, ...(await r.json()) }; };
-  boxes.push({ box, page, keep }); return { box, call, url, keepURL: `http://127.0.0.1:${keep.address().port}` };
+  boxes.push({ box, page, keep }); return { box, call, url, node, said, webURL: `http://127.0.0.1:${web.address().port}`, keepURL: `http://127.0.0.1:${keep.address().port}` };
 }
 const settled = async (b) => { for (let i = 0; i < 400 && (await b.call("status")).busy; i++) await new Promise((r) => setTimeout(r, 50)); return b.call("status"); };
 let ann, bob;
 before(async () => { [ann, bob] = await Promise.all([make("ann"), make("bob"), ...["x", "y", "z"].map((n) => net.keeper(n))]); });
-after(async () => { await net.stop(); for (const b of boxes) { await b.box.stop(); for (const s of [b.page, b.keep]) { s.closeAllConnections(); s.close(); } } rmSync(root, { recursive: true, force: true }); });
+after(async () => { for (const f of ends) f(); await net.stop(); for (const b of boxes) { await b.box.stop(); for (const s of [b.page, b.keep]) { s.closeAllConnections(); s.close(); } } rmSync(root, { recursive: true, force: true }); });
 
 test("nothing but the setup answers a stranger, and it needs the code in the log", async () => {
   assert.equal((await ann.call("status")).status, 401);
@@ -68,6 +74,24 @@ test("a box offers room, burns kindling for its name, is hired, and what it earn
   assert.ok(s.storage.keepers.some((k) => k.id === st.earner.address), JSON.stringify(s.storage)); await tick(); ann.box.storage.mend = true; await ann.box.tick(); s = await settled(ann); assert.equal(s.last.what, "mend"); assert.ok(s.last.result.made > 0); assert.equal(s.last.result.short, 0);
   const [id] = Object.keys(st.keeper.accounts), was = net.has("m", st.purse.address); st.keeper.state.change((x) => { x.accounts[id].billed = 40; x.accounts[id].since -= 8 * 1440; }); net.give(st.keeper.accounts[id].address, 50); net.give(st.earner.address, 200);
   await tick(); await st.tick(); await tick(); assert.equal(net.has("m", st.purse.address), was + 39); await tick(); assert.equal(st.keeper.accounts[id].taken, 40); assert.ok(st.keeper.view(id).credit >= 10, "what was not used up is still the owner's"); assert.equal(net.has("m", st.purse.address), was + 39, "nothing is fetched twice");
+});
+test("a box publishes a folder, another box's node holds and serves it for coin, and a withdrawn one goes when its coin runs out", { skip: !sdk && "no Lattice SDK here" }, async () => {
+  const st = bob.box.storage, pub = ann.box.storage, look = async (b) => { const x = b.box.storage; while (x.ticking) await new Promise((r) => setTimeout(r, 10)); x.at = {}; await x.tick(); await x.host.busy; };
+  assert.match((await ann.call("deliver", { on: true, gigabytes: 1, address: "https://a.example" })).error, /Offer room first/); assert.match((await bob.call("deliver", { on: true, gigabytes: 1, address: "files.example" })).error, /https/); assert.match((await bob.call("deliver", { on: true, gigabytes: 1e9, address: bob.webURL })).error, /at most/);
+  assert.equal((await fetch(`${bob.webURL}/volumes/x`)).status, 503, "nothing of the node is reached before its owner says so");
+  assert.equal((await bob.call("deliver", { on: true, gigabytes: 1, address: bob.webURL })).status, 200); await look(bob); assert.deepEqual(net.books.list.get(st.earner.address).web, { at: bob.webURL }, "its list entry says where");
+  mkdirSync(join(root, "ann/apps/notes/site")); writeFileSync(join(root, "ann/apps/notes/site/index.html"), "<p>hello</p>"); writeFileSync(join(root, "ann/apps/notes/site/big.bin"), Buffer.alloc(1_500_000, 7));
+  assert.match((await ann.call("publish", { app: "notes", path: "../notes", budget: 1 })).error, /No such folder/); assert.match((await ann.call("publish", { app: "notes", path: "site", budget: 0 })).error, /above nothing/); assert.match((await ann.call("publish", { app: "notes", path: "site", budget: 1, mirrors: 0 })).error, /at least 1/);
+  assert.equal((await ann.call("publish", { app: "notes", path: "site", budget: 0.01, mirrors: 1 })).status, 200); let s = await settled(ann); assert.equal(s.last.ok, true, s.last.error); const rel = s.last.result.root;
+  assert.ok(ann.node.pins.has(rel), "it is on the publisher's own node"); for (const [c, b] of ann.node.pins) world.set(c, b); // what the network would find there
+  net.give(pub.purse.address, 1000); await look(ann); await look(bob); await look(bob); await look(ann); s = await ann.call("status");
+  assert.equal(s.storage.published[0].name, "notes/site"); assert.equal(s.storage.published[0].keepers[0].at, bob.webURL); assert.ok(s.storage.published[0].keepers[0].speed > 0, JSON.stringify([s.storage.published, ann.said.slice(-3), bob.said.slice(-3)]));
+  assert.ok(bob.node.pins.has(rel)); assert.ok(bob.node.shares[`keepsies-${rel}`].weight > 0, "and has a part of the line for what is given for serving");
+  const r = await new Release({ sdk, root: rel, nodes: [`http://127.0.0.1:${(await new Promise((done) => { const x = http.createServer((q, a) => a.end(JSON.stringify({ webAddresses: [bob.webURL] }))).listen(0, "127.0.0.1", () => done(x)); ends.push(() => x.close()); })).address().port}`] }).open();
+  assert.equal(new TextDecoder().decode((await r.get("index.html")).bytes), "<p>hello</p>"); assert.equal((await r.get("big.bin")).bytes.length, 1_500_000); assert.equal((await bob.call("status")).storage.keep.web.releases, 1);
+  assert.equal((await ann.call("withdraw", { root: rel })).status, 200); assert.ok(!ann.node.pins.has(rel)); assert.deepEqual((await ann.call("status")).storage.published, []);
+  net.books.height += 30 * 1440; await look(bob); assert.ok(!bob.node.pins.has(rel), "what is no longer paid for is let go"); assert.equal(Object.keys(bob.node.shares).length, 0);
+  assert.equal((await bob.call("deliver", { on: false })).status, 200); await look(bob); assert.equal(net.books.list.get(st.earner.address).web, undefined);
 });
 test("Docker volumes are apps too, and a box never backs itself up", async () => {
   const volumes = join(root, "volumes"), own = join(root, "ann/apps/keepsies/data");

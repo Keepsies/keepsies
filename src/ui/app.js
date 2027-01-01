@@ -66,6 +66,16 @@ const pages = {
       shown.key ? el("pre", { class: "key" }, shown.key) : form([field("Your password, to show it", { name: "password", type: "password", autocomplete: "current-password" })], "Show", async (v) => { shown.key = (await call("showKey", v)).key; setTimeout(() => { shown.key = null; draw(); }, 60000); })));
     return out;
   },
+  publish() {
+    const n = s.storage;
+    if (!n.canPublish) return [card("Publish", el("p", {}, s.keyConfirmed ? "This needs the box's Lattice node." : "Make your recovery key first, on the Backup page. What you pay with is behind it."))];
+    return [card("Publish a folder", el("p", {}, "A folder of one of your apps becomes a release: public files that keepers on the network hold and send to anyone who asks, such as a website. Each keeper is paid for the room at its price, and the rest of what you give goes to the fastest ones."),
+      form([el("label", {}, "App", el("select", { name: "app" }, s.apps.map((a) => el("option", { value: a.name }, a.name)))), field("Folder inside it (empty: all of it)", { name: "path", spellcheck: false }), field("Coin for a block, for all keepers together", { name: "budget", type: "number", min: 0, step: "any", value: 0.003, required: true }),
+        more("keepers", choices("publish"))], "Publish", (v) => call("publish", v), "Reading the files."), el("p", { class: "soft" }, `Paid from this box's coin: ${number(n.coin ?? 0)}. Everything in the folder becomes public, and copies others make cannot be taken back.`)),
+    n.published.map((r) => card(r.name, el("pre", {}, r.root), el("p", {}, `${size(r.bytes)}, ${r.budget} coin a block. ${r.keepers.length} ${r.keepers.length === 1 ? "keeper" : "keepers"}.`),
+      r.keepers.map((m) => el("div", { class: "row" }, el("span", { class: "id" }, `${m.at}: ${m.speed === null ? "not measured yet" : m.speed ? `${size(m.speed)} a second` : "does not answer"}`))),
+      el("p", {}, button("Withdraw", () => call("withdraw", { root: r.root }), { kind: "danger", ask: "This box stops paying for it and lets it go. Keepers drop it when what they were paid runs out. Go on?" }))))];
+  },
   earn() {
     const k = s.storage.keep, e = s.storage.errors;
     if (!s.keyConfirmed) return [card("Earn with your spare room", el("p", {}, "Make your recovery key first, on the Backup page. What you earn is behind it."))];
@@ -76,6 +86,11 @@ const pages = {
       k.on && el("p", {}, button("Take no one new", () => call("offer", { on: false }), { ask: "You go off the list. Those you keep for now stay, and go on paying." })),
       el("p", { class: "soft" }, "It is a promise: keep the box on. Whoever stores here can ask for proof at any time. A box that cannot show a piece in the time it promised is marked for all to see, and is not hired again.")),
     (k.accounts > 0 || k.earned > 0) && card("So far", el("p", {}, `${number(k.earned)} coin earned. ${k.accounts} ${k.accounts === 1 ? "owner" : "owners"}, ${size(k.room)} of ${size(k.bytes)} taken, ${size(k.used)} filled.`), el("progress", { max: k.bytes, value: k.room, "aria-label": "room taken" }), k.late > 0 && el("p", { class: "warn" }, `Late with a proof on ${k.late} of the last ${Math.round(s.storage.remember / DAY)} days.`)),
+    k.on && card("Serve public files for apps", el("p", {}, "Apps pay to have their public files, such as a website, held here and sent to their visitors. The room costs what you ask above. For sending, each app names what it gives, and gets that part of your line while it is busy. Anyone can read these files, and so can you."),
+      !k.web.able && el("p", { class: "warn" }, "This needs the box's Lattice node."), k.web.on && el("p", {}, `${k.web.releases} ${k.web.releases === 1 ? "release" : "releases"} held, ${size(k.web.used)} of ${size(k.web.bytes)}.`),
+      form([field("Room for them, in GB", { name: "gigabytes", type: "number", min: 1, value: Math.round(k.web.bytes / 1e9) || "", required: true }), field("The address this box's port 8087 is reached at", { name: "address", type: "url", placeholder: "https://files.example.org", value: k.web.at, required: true, spellcheck: false }),
+        el("p", { class: "soft" }, "A page can only fetch from an address with a certificate: a domain of yours, or a tunnel, that passes everything to port 8087. Tell the node how fast your line is (servingBandwidth, on the Node page), a little under what it really is.")], k.web.on ? "Change" : "Serve them", (v) => call("deliver", { on: true, ...v }), "Saved. The node starts again to announce the address."),
+      k.web.on && el("p", {}, button("Take no new ones", () => call("deliver", { on: false }), { ask: "Releases held now go when what was paid for them runs out. Go on?" }))),
     k.on && card("Servers you trust", el("p", {}, "With a server that you keep for and that keeps for you there is one count of who owes whom. Past what you let it owe, you take nothing more from it until it pays."),
       Object.entries(k.limits).map(([id, coin]) => el("div", { class: "row" }, el("span", { class: "id" }, `${id.slice(0, 10)}…${id.slice(-6)} may owe ${number(coin)} coin`), button("Remove", () => call("trust", { id, coin: null })))),
       form([field("Its name on the list", { name: "id", required: true, spellcheck: false }), field("Coin it may owe", { name: "coin", type: "number", min: 0, required: true })], "Let it owe that", (v) => call("trust", v), "Saved.")),
@@ -192,7 +207,7 @@ function placeRow(p) {
 }
 async function draw() {
   s = await call("status"); const page = pages[location.hash.slice(1)] ? location.hash.slice(1) : "backup";
-  top_.replaceChildren(el("h1", {}, s.name), el("nav", {}, Object.entries({ backup: "Backup", earn: "Earn", power: "Power and mining", hosting: "Hosting", node: "Node", settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === page && "page" }, v))));
+  top_.replaceChildren(el("h1", {}, s.name), el("nav", {}, Object.entries({ backup: "Backup", earn: "Earn", publish: "Publish", power: "Power and mining", hosting: "Hosting", node: "Node", settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === page && "page" }, v))));
   main.replaceChildren(...pages[page]().flat().filter(Boolean));
 }
 async function start() {

@@ -18,7 +18,7 @@ FROM node:22-bookworm-slim AS dumbpipe
 COPY --from=dumbpipe-archive /dumbpipe.tar.gz /tmp/
 RUN mkdir /tmp/d && tar -xzf /tmp/dumbpipe.tar.gz -C /tmp/d && install -m 755 "$(find /tmp/d -type f -name dumbpipe)" /dumbpipe
 
-FROM ghcr.io/0xlattice/lattice-node:7.1.1 AS node
+FROM ghcr.io/0xlattice/lattice-node:7.2.1 AS node
 
 FROM scratch AS parts
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic
@@ -38,7 +38,7 @@ RUN ln -sf ../lib/node_modules/@hearthnet/hearth/bin/hearth.mjs /usr/local/bin/h
 # the storage kept for others run as this user instead.
 ENV RUN_AS=1000:1000 MALLOC_ARENA_MAX=2 BOX_MINER=lattice-miner
 VOLUME /data
-EXPOSE 8088 8089 4001 4002 4002/udp
+EXPOSE 8087 8088 8089 4001 4002 4002/udp
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fsS -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8088/api/hello >/dev/null || exit 1
 ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/keepsies/main.mjs"]
 CMD []
@@ -52,7 +52,7 @@ RUN ln -sf ../lib/node_modules/@hearthnet/hearth/bin/hearth.mjs /usr/local/bin/h
 WORKDIR /data
 ENV RUN_AS=1000:1000 MALLOC_ARENA_MAX=2
 VOLUME /data
-EXPOSE 8088 8089 4001 4002 4002/udp
+EXPOSE 8087 8088 8089 4001 4002 4002/udp
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fsS -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8088/api/hello >/dev/null || exit 1
 ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/keepsies/main.mjs"]
 CMD []

@@ -6,6 +6,7 @@ services:
     stop_grace_period: 2m
     ports:
       - "8088:8088"   # the page: keep it on your own network
+      # - "8087:8087" # public files for apps, if you serve them: put an https address in front of it
       - "4001:4001"   # the Lattice network
       - "4002:4002"
       - "4002:4002/udp"

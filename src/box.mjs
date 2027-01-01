@@ -109,7 +109,7 @@ export class Box {
     if (this.busy) throw new Error("It is busy with something else. Try again when that is done.");
     this.busy = { what, place: place?.name, since: Date.now() };
     const busy = this.busy, stopper = this.stopper = new AbortController();
-    work({ signal: stopper.signal, step: (text) => { busy.step = text; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
+    work({ signal: stopper.signal, step: (text) => { busy.step = text; }, sent: ({ done, total }) => { busy.sent = { done, total, since: busy.sent?.since ?? Date.now() }; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
   }
   async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); this.homeServer?.closeAllConnections(); this.homeServer?.close(); await Promise.all([this.storage.stop(), this.door.stop(), this.homeDoor.stop(), this.node.stop(), this.tunnel.stop()]); }
 

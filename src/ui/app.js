@@ -47,17 +47,19 @@ const HEAD = {
 };
 const pages = {
   backup() {
-    const [head, tone] = HEAD[s.safety.level], out = [];
+    const first = s.safety.level === "none" && s.busy?.what === "backup", [head, tone] = first ? ["Your first backup is running", ""] : HEAD[s.safety.level], out = [];
     out.push(el("section", {}, el("h2", { class: tone }, head),
       ...s.safety.reasons.map((r) => el("p", { class: "bad" }, r)),
       s.safety.level === "safe" && el("p", {}, `Held by ${s.storage.keepers.length} keepers, each asked every hour to show pieces of it.`),
       s.safety.level === "started" && el("p", {}, "It counts once the network has it and it was checked. The first check runs within a day of the first backup, or press Check."),
-      s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this box's data folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
-      s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every ${s.backupEvery > 1 ? `${s.backupEvery} days` : "day"} at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
+      first ? el("p", {}, s.busy.step ? `Now ${s.busy.step}.` : "Getting ready…") : s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this box's data folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
+      s.busy?.sent && progress(s.busy.sent),
+      first && el("p", { class: "soft" }, "You can close this page. It goes on for as long as this machine is on and awake."),
+      !s.busy && s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every ${s.backupEvery > 1 ? `${s.backupEvery} days` : "day"} at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
     if (!s.keyConfirmed) { out.push(keyCard()); return out; }
     out.push(protectCard());
     if (s.started || s.places.length) out.push(networkCard());
-    if (s.places.length || s.disk) out.push(card("Your copies", el("ul", {}, s.places.map(placeRow)),
+    if (s.places.some((p) => p.saved) || s.disk || (s.places.length && !s.started)) out.push(card("Your copies", el("ul", {}, s.places.map(placeRow)),
       s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("useDisk")))));
     if (s.places.some((p) => p.saved)) out.push(drillCard());
     out.push(card("Recovery key", el("p", {}, "The only way to open your backups if this box is lost. Nobody can make it again."),
@@ -179,7 +181,7 @@ function protectCard() {
         if (!s.dialog || at) { shown.pick = await call("browse"); return; }
         say("Choose the folder in the window that opened. It may be behind this one."); const { name } = await call("pickFolder"); if (name) { say(`${name} is protected.`); weigh(); }
       }))),
-    el("p", { class: "total" }, w ? `${size(total)} to protect.` : "Adding up what there is…", needs !== null && total > 0 && (n.coin + (n.credit ?? 0) >= needs ? " This machine has what that takes." : [" This machine has not earned what that takes yet. ", el("a", { href: "#earn" }, "Share its spare space"), " and it does."])),
+    el("p", { class: "total" }, w ? `${size(total)} to protect.` : "Adding up what there is…", needs !== null && total > 0 && (n.coin + (n.credit ?? 0) >= needs ? " This machine has what that takes." : [" This machine has not earned what that takes yet. ", el("a", { href: "#earn" }, "Share its spare space"), " to earn it."])),
     !s.started && el("p", {}, button("Protect these", async () => { if (!s.places.length) await call("useNetwork"); await call("backUp"); }, { kind: "go", done: "Started. After this first time, only what changed is sent." })),
     el("p", { class: "soft" }, "Leave out what you could get again, such as films. This machine's own settings and keys are always backed up."));
 }
@@ -213,22 +215,32 @@ function folderList(app, path) {
   return el("ul", { class: "in" }, list.map((f) => { const key = `in ${app}/${f.path}`; return el("li", {}, el("div", { class: "row" }, check(`${f.path.split("/").pop()} (${size(f.bytes)}${f.partly ? ", in part" : ""})`, "", f.on, (e) => again(() => call("chooseFolder", { app, path: f.path, on: e.target.checked }))),
     f.on && button(shown[key] ? "Close" : "Open", async () => { if (shown[key]) shown[key] = null; else await openFolder(app, f.path); })), f.on && shown[key] && folderList(app, f.path)); }));
 }
+/** How far a backup is, and about how long it still takes at the speed it had so far. */
+function progress({ done, total, since }) {
+  const took = Date.now() - since, left = done > 0 && took > 10_000 ? took * (total - done) / done : null;
+  return [el("progress", { max: total, value: done, "aria-label": "how much is done" }), el("p", {}, `${size(done)} of ${size(total)}${left ? `, about ${lasted(left)} left` : ""}`)];
+}
 const DAY = 1440, MONTH = 30 * DAY; // blocks
 const days = (blocks) => { const n = Math.floor(blocks / DAY); return n > 730 ? `about ${number(n / 365)} years` : n === 1 ? "about a day" : n ? `about ${number(n)} days` : "less than a day"; };
 const number = (n) => n === undefined ? "…" : Math.floor(n).toLocaleString();
-/** The network, what it costs, and the coin there is for it. */
+/** Where the backup is kept: one line in plain words, and what it costs and who keeps it folded away. */
 function networkCard() {
-  const n = s.storage;
-  return card("The storage network", el("p", {}, `Your backup is encrypted, cut into pieces, and spread over up to ${n.wanted} other people's boxes. Any ${Math.max(1, Math.floor(n.wanted / n.stretch))} of ${n.wanted} pieces bring it back. You pay in coin for the room it takes, block by block.`),
-    !n.on ? button("Use the network", () => call("useNetwork"), { kind: "go" }) : [
-      !n.open && el("p", { class: "warn" }, "Waiting for the node to catch up. The Node page shows how far it is."), Object.entries(n.errors).filter(([k]) => k !== "keeping").map(([, x]) => el("p", { class: "bad" }, x)),
+  const n = s.storage, held = n.keepers.length, kept = s.places.some((p) => p.kind === "network" && p.saved), look = !held && n.open && el("p", {}, button("Look for my backup", () => call("find"), { done: "Looking for it." }), el("span", { class: "soft" }, " For a new machine with an old key."));
+  if (!n.on) return card("Where it is kept", el("p", {}, "Encrypted, in pieces, on many other people's machines. None of them can read it, and it comes back even when many of them are gone."), button("Keep it on the network", () => call("useNetwork"), { kind: "go" }));
+  const wrong = Object.entries(n.errors).filter(([k]) => k !== "keeping").map(([, x]) => x);
+  // Hired and paid comes before the first piece is sent: only a backup that went through whole is kept there.
+  const many = `${held} other people's ${held === 1 ? "machine" : "machines"}`, line = held && !kept ? (s.busy?.what === "backup" ? `On its way to ${many}. Not safe there yet.` : `${many} ${held === 1 ? "is" : "are"} ready to keep it. Nothing is safe there yet.`) : held ? `On ${many}, encrypted.${n.blocks > 0 ? ` Safe there for ${days(n.blocks)}, even if this machine is gone.` : ""}` : !n.open ? "Connecting to the network. The first time this can take a while." : wrong.length ? "The network does not answer. This machine keeps trying." : "Connected. Nothing is kept there yet.";
+  return card("Where it is kept", el("p", { class: held && wrong.length ? "warn" : "" }, held && wrong.length ? `${line} The network does not answer right now. This machine keeps trying.` : line), !s.started && look,
+    el("details", { open: !!shown.network, ontoggle: (e) => { shown.network = e.target.open; } }, el("summary", {}, "Details and cost"),
+      el("p", {}, `Your backup is cut into up to ${n.wanted} pieces. Any ${Math.max(1, Math.floor(n.wanted / n.stretch))} of ${n.wanted} bring it back. You pay in coin for the room it takes, block by block.`),
+      wrong.map((x) => el("p", { class: "bad" }, x)),
       n.open && el("p", {}, `${number(n.coin)} coin. ${n.cost ? `Your backup costs about ${number(Math.ceil(n.cost * MONTH))} in 30 days: with what is already paid, enough for ${(n.coin + n.credit) / n.cost > 3650 * DAY ? "many years" : days((n.coin + n.credit) / n.cost)}.` : ""}`),
-      n.blocks > 0 && el("p", {}, `Paid for ${number(n.blocks)} more blocks, ${days(n.blocks)}, even if this box is gone by then.`),
-      n.open && el("p", { class: "soft" }, `${n.hireable} keepers can be hired. ${n.keepers.length} hold your backup.${n.dropped ? ` ${n.dropped} let go because they failed or went away.` : ""}`),
-      n.address && [el("p", { class: "soft" }, "This box earns coin when it mines or keeps for others. Or send some to this address:"), el("pre", {}, n.address)],
-      form([field(`The most to pay: coin for a TB for a block (empty: ${n.over} times the usual${n.usual ? `, ${n.usual}` : ""})`, { name: "maxRate", type: "number", min: 0, step: "any", value: n.maxRate ?? "" }), choices("network").slice(0, 1), el("p", { class: "soft" }, "More blocks keep your backup safe for longer if you lose this box. Coin paid ahead does not come back if a keeper fails. Under 14,400, some ten days, a short time without this box can end it, and you pay more often."),
+      n.blocks > 0 && el("p", {}, `Paid for ${number(n.blocks)} more blocks, ${days(n.blocks)}.`),
+      n.open && el("p", { class: "soft" }, `${n.hireable} keepers can be hired. ${held} hold your backup.${n.dropped ? ` ${n.dropped} let go because they failed or went away.` : ""}`),
+      n.address && [el("p", { class: "soft" }, "This machine earns coin when it mines or keeps for others. Or send some to this address:"), el("pre", {}, n.address)],
+      form([field(`The most to pay: coin for a TB for a block (empty: ${n.over} times the usual${n.usual ? `, ${n.usual}` : ""})`, { name: "maxRate", type: "number", min: 0, step: "any", value: n.maxRate ?? "" }), choices("network").slice(0, 1), el("p", { class: "soft" }, "More blocks keep your backup safe for longer if you lose this machine. Coin paid ahead does not come back if a keeper fails. Under 14,400, some ten days, a short time without this machine can end it, and you pay more often."),
         more("wants", choices("network", "ahead"), el("p", { class: "soft" }, "The stricter these are, the fewer keepers there are to hire."))], "Save", (v) => call("useNetwork", { ...v, maxRate: v.maxRate || null }), "Saved."),
-      !n.keepers.length && n.open && el("p", {}, button("Look for my backup", () => call("find"), { done: "Asking every keeper on the list." }), el("span", { class: "soft" }, " For a new box with an old key."))]);
+      s.started && look));
 }
 function placeRow(p) {
   const list = shown[`list${p.id}`];
@@ -256,5 +268,5 @@ async function start() {
 }
 addEventListener("hashchange", () => { shown = {}; draw().catch((e) => say(e.message)); });
 // Kept fresh, but never under someone's fingers.
-setInterval(() => { if (s && !document.hidden && !main.contains(document.activeElement) && !shown.windows?.length) draw().catch(() => {}); }, 10000);
+const fresh = () => { if (s && !document.hidden && !main.contains(document.activeElement) && !shown.windows?.length) draw().catch(() => {}); setTimeout(fresh, s?.busy ? 2000 : 10000); }; setTimeout(fresh, 2000);
 draw().catch(() => start().catch((e) => say(e.message)));

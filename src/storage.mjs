@@ -34,13 +34,13 @@ export class Storage {
   /** The owner changed what it wants. */
   wants() { if (this.network) Object.assign(this.network, this.#wants(), { count: this.#one }); }
   #network(state, ledger, key, count) {
-    return new Network({ ledger, recoveryKey: key, state, ...this.#wants(), bytes: 1e6, reach: (at) => this.door.way(at), not: [this.earner.address], count, log: this.log });
+    return new Network({ ledger, recoveryKey: key, machine: this.settings.value.machine ?? 0, state, ...this.#wants(), bytes: 1e6, reach: (at) => this.door.way(at), not: [this.earner.address], count, log: this.log });
   }
   /** Opens the wallets, once there is a key to open them with. */
   async open() {
     const { recoveryKey: key, keyConfirmed } = this.settings.value; if (this.network || !key || !keyConfirmed) return;
     // Two wallets: a keeper's address is public, and need not say whose backups are whose.
-    this.purse = await this.make(coinKey(key)); this.earner = await this.make(keeperKey(key)); this.keeper.money = this.keeper.count.wallet = this.earner;
+    const n = this.settings.value.machine ?? 0; this.purse = await this.make(coinKey(key, n)); this.earner = await this.make(keeperKey(key, n)); this.keeper.money = this.keeper.count.wallet = this.earner;
     await this.keeper.start(); await this.#files(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null);
     this.server = network.spread.listener().listen(0, "127.0.0.1"); await once(this.server, "listening"); this.network = network;
   }
@@ -116,7 +116,7 @@ export class Storage {
   async repair() { const { made, short } = await this.network.spread.repair(); this.mend = false; if (short) this.at.short = Date.now(); return { made, short }; }
   /** The network as a new box would find it, with a key typed from paper and nothing kept here: { url, close }. */
   async fresh(key) {
-    const held = { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, network = this.#network(held, await this.make(coinKey(key)), key);
+    const held = { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, network = this.#network(held, await this.make(coinKey(key, this.settings.value.machine ?? 0)), key);
     if (!await network.recover()) throw new BackupError("gone", "No keeper on the list holds a backup made with this key.");
     const server = network.spread.listener().listen(0, "127.0.0.1"); await once(server, "listening");
     return { url: `http://127.0.0.1:${server.address().port}/`, close: () => { server.closeAllConnections(); server.close(); } };

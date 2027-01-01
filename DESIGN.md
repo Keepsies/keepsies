@@ -329,3 +329,27 @@ which is what the backup is for.
 - How often two homes connect directly, and how fast iroh's public relays are when
   they do not. They are free and promise nothing; a relay of our own is the way out.
 - How a phone fares with the three apps over weeks.
+
+## One key, many machines
+
+A person's machines are those that hold the same key. Nothing else joins them: there is no account, no
+pairing between machines and no list kept anywhere but on the machines themselves.
+
+- **A number each.** The first machine is 0. Each later one takes the next number, or the number of a lost
+  machine it takes the place of. From the key and the number come that machine's own coin, keeper name and
+  seal (`src/identity.mjs`), so two machines never sign as one, and any machine can work out any other's.
+- **Finding each other.** The key and a number also give the door that machine answers at (`homeKey`). A
+  new machine tries the first numbers, and whichever answers tells it of the rest (`src/machines.mjs`).
+  Every minute each tells the others what it knows, so one that was off hears of a newcomer from any.
+- **Any shows any.** Through that door a machine serves its own page to whoever shows the token only a
+  holder of the key can make. The page of one machine reaches another's at `/m/<number>/`, so every
+  machine is managed from any, with nothing written twice.
+- **What it costs.** The key is everything: a machine that is stolen holds it, and the only way to put a
+  machine out is a new key on the others. A machine joining while none of the others is on would take a
+  number already taken; the page says so and asks.
+- **Not built.** Coin is per machine and is not moved between them by itself. A phone has no client and
+  pairs with a box through its page.
+
+`test/server.test.mjs` has three machines on one key. Two boxes were also joined on one Mac through real
+doors, by hand.
+

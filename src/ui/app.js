@@ -13,8 +13,10 @@ function el(tag, props = {}, ...children) {
 const size = (n) => n >= 1e12 ? `${(n / 1e12).toFixed(1)} TB` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.ceil((n ?? 0) / 1e6)} MB`;
 const ago = (t) => { if (!t) return "never"; const m = Math.floor((Date.now() - new Date(t)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 let sayTimer; const say = (text) => { const s = document.getElementById("say"); s.textContent = text; clearTimeout(sayTimer); sayTimer = setTimeout(() => { s.textContent = ""; }, 6000); };
+// Which of the person's machines the page shows: this one, or another through it.
+let at = "", mine = null;
 async function call(name, args = {}) {
-  let r; try { r = await fetch(`api/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) }); } catch { throw new Error("This box does not answer."); }
+  let r; try { r = await fetch(`${at}api/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) }); } catch { throw new Error("This box does not answer."); }
   const value = await r.json();
   if (r.status === 401 && name !== "pair") { start(); throw new Error("This device is not paired with this box."); }
   if (!r.ok) throw new Error(value.error); return value;
@@ -176,8 +178,12 @@ function drillCard() {
 function keyCard() {
   if (shown.newKey) return card("Write this down on paper", el("p", {}, "If this box is lost, this key opens your backups. Without it they are gone: nobody else has it."), el("pre", { class: "key" }, shown.newKey),
     form([field("Type its last two groups, from the paper", { name: "end", autocomplete: "off", required: true })], "I have it on paper", async (v) => { await call("confirmKey", v); shown.newKey = null; }));
-  return card("First, your recovery key", button("Make a key", async () => { shown.newKey = (await call("makeKey")).key; }, { kind: "go" }), el("p", {}), el("h3", {}, "Replacing a lost box?"),
-    form([field("The recovery key from paper", { name: "key", autocomplete: "off", required: true })], "Use it", async (v) => { await call("useKey", v); await call("useNetwork"); }, "Now press Look for my backup."));
+  if (shown.found) return card("Your machines", shown.found.length ? el("p", {}, "These hold that key and answer now.") : el("p", { class: "warn" }, "No other machine of yours answers. If this is your first or your only one, go on. Otherwise turn one of them on and look again: two machines must not take the same place."),
+    button(shown.found.length ? "Add this machine to them" : "Go on as my first machine", async () => { await call("join", { key: shown.key2 }); shown.found = shown.key2 = null; }, { kind: "go" }),
+    shown.found.map((m) => el("p", {}, button(`Take the place of ${m.name}, which is lost`, async () => { await call("join", { key: shown.key2, replace: m.n }); shown.found = shown.key2 = null; await call("useNetwork"); say("Now press Look for my backup."); }, { ask: `${m.name} must never run again with this key.` }))),
+    el("p", {}, button("Back", async () => { shown.found = shown.key2 = null; })));
+  return card("First, your key", el("p", {}, "One key is all of you: every machine that holds it is yours, and each can see and manage the others."), button("Make a key", async () => { shown.newKey = (await call("makeKey")).key; }, { kind: "go" }), el("p", {}), el("h3", {}, "Already have one?"),
+    form([field("Your key, from another machine or from paper", { name: "key", autocomplete: "off", spellcheck: false, required: true })], "Look for my machines", async (v) => { shown.found = (await call("lookFor", v)).machines; shown.key2 = v.key; }));
 }
 const openFolder = async (app, path) => { shown[`in ${app}/${path}`] = (await call("folders", { app, path })).folders; };
 /** An app's folders, opened one level at a time. */
@@ -215,7 +221,9 @@ function placeRow(p) {
 }
 async function draw() {
   s = await call("status"); const page = pages[location.hash.slice(1)] ? location.hash.slice(1) : "backup";
-  top_.replaceChildren(el("h1", {}, s.name), el("nav", {}, Object.entries({ backup: "Backup", earn: "Earn", publish: "Publish", power: "Power and mining", hosting: "Hosting", node: "Node", settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === page && "page" }, v))));
+  if (!at) mine = s.machine;
+  const others = s.machines.length > 1 && el("select", { "aria-label": "Machine", onchange: (e) => { at = Number(e.target.value) === mine ? "" : `m/${e.target.value}/`; shown = {}; draw().catch((x) => { at = ""; say(x.message); draw(); }); } }, s.machines.map((m) => el("option", { value: m.n, selected: m.n === s.machine }, m.n === mine ? `${m.name} (this machine)` : m.name)));
+  top_.replaceChildren(el("h1", {}, s.name), others, el("nav", {}, Object.entries({ backup: "Backup", earn: "Earn", publish: "Publish", power: "Power and mining", hosting: "Hosting", node: "Node", settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === page && "page" }, v))));
   main.replaceChildren(...pages[page]().flat().filter(Boolean));
 }
 let local = false;

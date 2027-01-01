@@ -35,8 +35,8 @@ export function usualRate(list) {
 
 export class Network {
   /** state: { members: { id: { at, deal, since, paid, sent, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why } }; deal: as its keeper signed it, with what was billed. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. count: this box's with the keepers it knows by name. With it each keeper is told which one this owner is, and what is kept for it in return costs no coin. */
-  constructor({ ledger, recoveryKey, state, bytes, reach = async (at) => at, not = [], count = new Count(), log = () => {}, ...wants }) {
-    this.spread = new Spread({ keepers: () => this.keepers(), seal: sealKey(recoveryKey), log });
+  constructor({ ledger, recoveryKey, machine = 0, state, bytes, reach = async (at) => at, not = [], count = new Count(), log = () => {}, ...wants }) {
+    this.spread = new Spread({ keepers: () => this.keepers(), seal: sealKey(recoveryKey, machine), log });
     Object.assign(this, WANTS, wants, { ledger, state, bytes, reach, not, log, urls: new Map() }); this.count = count;
   }
   #count; #keys = new Map();

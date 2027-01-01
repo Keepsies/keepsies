@@ -1,8 +1,9 @@
 // Getting one back when things are not as they should be, with real restic.
 import { before, test } from "node:test";
 import { spawn } from "node:child_process";
+import http from "node:http";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Back } from "../src/back.mjs";
 import { ann, desk, disk, docs, past, root, says } from "./back-box.mjs";
@@ -26,11 +27,25 @@ test("every place is looked in, and one that cannot be is said", async () => {
 test("getting one back can be cancelled, and what a stopped machine left half got is cleared", async () => {
   const [x] = (await ann.call("seek", { name: "letter" })).found, args = { app: x.app, path: x.path, id: x.versions[0].id, ask: true }; says("exec sleep 15"); await ann.call("getBack", args); assert.match((await ann.call("getBack", args)).error, /still getting/); await ann.call("stopBack"); assert.equal((await ann.call("status")).back, null);
   says(`echo "${desk}"`); assert.equal((await ann.got(args)).state, "done", "the dialog can be opened again");
-  const half = join(desk, ".keepsies-half"); mkdirSync(half); writeFileSync(join(half, "big"), "x"); mkdirSync(join(root, "back-at")); writeFileSync(join(root, "back-at/back.part"), half); new Back({ dir: join(root, "back-at/back") }); assert.ok(!existsSync(half));
+  const half = join(desk, ".keepsies-half"); mkdirSync(half); mkdirSync(join(half, "shut")); writeFileSync(join(half, "shut/big"), "x"); chmodSync(join(half, "shut"), 0o500); mkdirSync(join(root, "back-at")); writeFileSync(join(root, "back-at/back.part"), half); new Back({ dir: join(root, "back-at/back") }); assert.ok(!existsSync(half));
   const keep = join(root, "precious"); mkdirSync(keep); writeFileSync(join(root, "back-at/back.part"), keep); new Back({ dir: join(root, "back-at/back") }); assert.ok(existsSync(keep), "nothing but what it made itself");
+  const away = join(root, "away/.keepsies-later"), note = join(root, "back-at/back.part"); writeFileSync(note, `${away}\0`); new Back({ dir: join(root, "back-at/back") }); mkdirSync(away, { recursive: true }); new Back({ dir: join(root, "back-at/back") }); assert.ok(!existsSync(away), "cleared once its disk is there again"); assert.ok(!existsSync(note));
 });
-test("a lock left by a machine that was switched off stops neither a search nor the next backup", async () => {
+test("a fresh lock is left alone, for it may be another machine's; one left long ago stops no backup", async () => {
   const p = ann.box.settings.value.places[0], left = () => readdirSync(join(p.path, "locks")).filter((x) => /^[0-9a-f]{64}$/.test(x)).length, env = { ...process.env, RESTIC_REPOSITORY: p.path, RESTIC_PASSWORD: ann.box.settings.value.recoveryKey };
   for (let n = 0; n < 20 && !left(); n++) { const c = spawn(ann.box.backup.program, ["check", "--read-data", "--no-cache"], { env, stdio: "ignore" }), end = new Promise((r) => c.on("close", r)); for (let i = 0; i < 500 && c.exitCode === null && !left(); i++) await new Promise((r) => setTimeout(r, 2)); c.kill("SIGKILL"); await end; }
-  assert.ok(left(), "a lock is left"); const before = (await ann.call("status")).places[0].saved; assert.ok((await ann.call("seek", { name: "letter" })).found.length); await ann.call("backUp"); await ann.idle(); const [now] = (await ann.call("status")).places; assert.ok(!now.error, JSON.stringify(now.error)); assert.ok(now.saved > before, "a new backup is there"); assert.equal(left(), 0);
+  assert.ok(left(), "a lock is left"); const before = (await ann.call("status")).places[0].saved;
+  assert.ok((await ann.call("seek", { name: "letter" })).found.length, "reading needs no lock"); const run = async () => { await ann.call("backUp"); await ann.idle(); return (await ann.call("status")).places[0]; };
+  const fresh = await run(); assert.match(fresh.error?.message ?? "", /in use.*half an hour/); assert.equal(fresh.saved, before); assert.equal(left(), 1, "not taken away");
+  const now = Date.now; Date.now = () => now() + 31 * 60_000; let old; try { old = await run(); } finally { Date.now = now; }
+  assert.ok(!old.error, JSON.stringify(old.error)); assert.ok(old.saved > before, "a new backup is there"); assert.equal(left(), 0);
+});
+test("a silent place holds nothing up for long, and is named", async () => {
+  const quiet = http.createServer(() => {}); await new Promise((r) => quiet.listen(0, "127.0.0.1", r)); const first = structuredClone(ann.box.settings.value.places);
+  ann.box.settings.change((s) => { s.places.push({ id: "quiet", kind: "network", name: "Quiet place", url: `http://127.0.0.1:${quiet.address().port}` }); });
+  try {
+    const began = Date.now(), { found: [x], missed } = await ann.call("seek", { name: "letter" }); assert.ok(x); assert.deepEqual(missed, ["Quiet place is slow to answer."]); assert.ok(Date.now() - began < 20_000);
+    says(`echo "${desk}"`); const got = Date.now(); assert.equal((await ann.got({ app: x.app, path: x.path, id: x.versions[0].id, ask: true })).state, "done"); assert.ok(Date.now() - got < 8_000, "what is on a disk waits for no network");
+    await ann.call("getBack", { app: x.app, path: x.path, id: "0".repeat(64) }); await new Promise((r) => setTimeout(r, 2500)); assert.equal((await ann.call("status")).back.state, "getting"); const stop = Date.now(); await ann.call("stopBack"); assert.ok(Date.now() - stop < 3_000); assert.equal((await ann.call("status")).back, null);
+  } finally { ann.box.settings.change((s) => { s.places = first; }); quiet.closeAllConnections(); quiet.close(); }
 });

@@ -17,6 +17,8 @@ export const OWN = ".keepsies-data";
 const filesIn = (dir) => { try { return readdirSync(dir).length; } catch { return 0; } };
 /** One folder is another, or in it. */
 const within = (a, b) => a === b || a.startsWith(b.replace(/\/*$/, "/"));
+/** When restic too takes a lock for left behind. */
+const DEAD = 30 * 60_000;
 const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
@@ -139,18 +141,29 @@ export class Backup {
     if (/HTTP response \(507\)/.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
     if (EXIT[r.code] === "gone") throw new BackupError("gone", `There is no backup at ${place.name}.`);
     if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another recovery key.`);
-    // A machine that was switched off while it cleared old backups leaves its lock, and no backup would ever work again. This takes away
-    // only the locks of programs that are gone.
-    if (EXIT[r.code] === "busy" && !options.again) { await run(this.program, ["unlock"], { env: this.#env(place) }); return this.restic(place, args, { ...options, again: true }); }
-    if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use.`);
+    if (EXIT[r.code] === "busy" && !options.again && await this.#unlocked(place, options.signal)) return this.restic(place, args, { ...options, again: true });
+    if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use. If this machine was just switched off, it is free again in half an hour.`);
     throw new BackupError("failed", said || `restic ended with ${r.code}`);
   }
+  /**
+   * A machine that was switched off while it cleared old backups leaves its lock, and no backup would ever work again. Takes the locks
+   * away when all are old: a restic that runs renews its own every five minutes. Never younger ones, though restic would: it takes a
+   * lock of this machine's name for dead when it sees no such process, and with another machine of that name on the same disk, or in
+   * another container, that is a live one, whose backup would be lost. It also sends a signal to the process, by then perhaps another program.
+   */
+  async #unlocked(place, signal) {
+    const ask = async (...args) => { const r = await run(this.program, [...args, "--no-lock"], { env: this.#env(place), signal }); if (r.code) throw new Error(r.err); return r.out; };
+    try {
+      for (const id of (await ask("list", "locks")).split("\n").filter(Boolean)) if (!(Date.now() - Date.parse(JSON.parse(await ask("cat", "lock", id)).time) > DEAD)) return false;
+      return !(await run(this.program, ["unlock"], { env: this.#env(place), signal })).code;
+    } catch (e) { if (signal?.aborted) throw e; return false; }
+  }
   /** Asks whether a place answers, before restic does: restic keeps trying a silent one for a quarter of an hour. */
-  async reach(place) {
+  async reach(place, signal) {
     if (place.kind === "disk") { if (!existsSync(dirname(place.path))) throw new BackupError("unreachable", `${place.name} is not connected.`); return; }
     let status;
     try {
-      status = (await fetch(`${this.url(place).replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.timeout(90_000) })).status;
+      status = (await fetch(`${this.url(place).replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) })).status;
     } catch { throw new BackupError("unreachable", `${place.name} cannot be reached.`); }
     if (status >= 500) throw new BackupError("unreachable", `${place.name} cannot be reached.`);
   }
@@ -238,9 +251,9 @@ export class Backup {
       this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now() }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
     }
   }
-  async snapshots(place) {
-    await this.reach(place);
-    const list = JSON.parse((await this.restic(place, ["snapshots", "--no-lock", "--json"])).out) ?? [];
+  async snapshots(place, signal) {
+    await this.reach(place, signal);
+    const list = JSON.parse((await this.restic(place, ["snapshots", "--no-lock", "--json"], { signal })).out) ?? [];
     return list.map((x) => ({ id: x.id, time: x.time, app: (x.tags ?? []).find((t) => t.startsWith("app="))?.slice(4), paths: x.paths })).filter((x) => x.app).sort((a, b) => b.time.localeCompare(a.time));
   }
   /** Restores one app into a new folder under `restore`, databases in their places. Never over a live app. */

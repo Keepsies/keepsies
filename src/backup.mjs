@@ -17,6 +17,8 @@ export const OWN = ".keepsies-data";
 const filesIn = (dir) => { try { return readdirSync(dir).length; } catch { return 0; } };
 /** One folder is another, or in it. */
 const within = (a, b) => a === b || a.startsWith(b.replace(/\/*$/, "/"));
+/** When restic too takes a lock for left behind. */
+const DEAD = 30 * 60_000;
 const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
@@ -67,11 +69,13 @@ export class Backup {
    * Has the machine's own folder dialog ask which folder, and adds it: its name, or null when the dialog was closed.
    * The dialog opens on this machine's screen, so it is for whoever sits at it.
    */
-  async pickFolder() {
-    const [program, ...args] = this.dirs.chooser ?? []; if (!program) throw new Error("This machine has no folder dialog to open.");
+  async pickFolder() { const path = await this.ask("Choose a folder for Keepsies to protect"); return path ? this.addFolder(path) : null; }
+  /** What the machine's own folder dialog says, or null when it was closed. */
+  async ask(prompt, signal) {
+    const [program, ...args] = this.dirs.chooser?.(prompt) ?? []; if (!program) throw new Error("This machine has no folder dialog to open.");
     if (this.picking) throw new Error("The folder dialog is open already. Look for it behind this window.");
-    this.picking = true; let r; try { r = await run(program, args); } finally { this.picking = false; }
-    const path = r.out.trim(); return r.code === 0 && path ? this.addFolder(path) : null;
+    this.picking = true; let r; try { r = await run(program, args, { signal }); } finally { this.picking = false; }
+    const path = r.out.trim(); return r.code === 0 && path ? path : null;
   }
   /** Takes one its owner added off the list. What was backed up of it stays where it is. */
   removeFolder(name) {
@@ -137,15 +141,34 @@ export class Backup {
     if (/HTTP response \(507\)/.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
     if (EXIT[r.code] === "gone") throw new BackupError("gone", `There is no backup at ${place.name}.`);
     if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another recovery key.`);
-    if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use.`);
+    if (EXIT[r.code] === "busy" && !options.again && await this.#unlocked(place, options.signal)) return this.restic(place, args, { ...options, again: true });
+    if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use. If this machine was just switched off, it is free again in half an hour.`);
     throw new BackupError("failed", said || `restic ended with ${r.code}`);
   }
+  /**
+   * A machine that was switched off while it cleared old backups leaves its lock, and no backup would ever work again. Takes away the
+   * locks that are surely dead, each by its name: a restic that runs renews its own every five minutes. Not with restic's own `unlock`:
+   * it takes a lock of this machine's name for dead when it sees no such process, and with another machine of that name on the same
+   * disk, or in another container, that is a live one, whose backup would be lost. It also sends a signal to the process, by then
+   * perhaps another program. Says whether it took one.
+   */
+  async #unlocked(place, signal) {
+    const ask = async (...args) => { const r = await run(this.program, [...args, "--no-lock"], { env: this.#env(place), signal }); return r.code ? "" : r.out; }; let took = false;
+    for (const id of (await ask("list", "locks")).split("\n").filter((x) => /^[0-9a-f]{64}$/.test(x))) {
+      let time; try { time = Date.parse(JSON.parse(await ask("cat", "lock", id)).time); } catch (e) { if (signal?.aborted) throw e; continue; }
+      if (!(Date.now() - time > DEAD)) continue;
+      if (place.kind === "disk") rmSync(join(place.path, "locks", id), { force: true });
+      else await fetch(`${this.url(place).replace(/\/*$/, "")}/locks/${id}`, { method: "DELETE", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) }).catch(() => signal?.throwIfAborted());
+      took = true;
+    }
+    return took;
+  }
   /** Asks whether a place answers, before restic does: restic keeps trying a silent one for a quarter of an hour. */
-  async reach(place) {
+  async reach(place, signal) {
     if (place.kind === "disk") { if (!existsSync(dirname(place.path))) throw new BackupError("unreachable", `${place.name} is not connected.`); return; }
     let status;
     try {
-      status = (await fetch(`${this.url(place).replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.timeout(90_000) })).status;
+      status = (await fetch(`${this.url(place).replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) })).status;
     } catch { throw new BackupError("unreachable", `${place.name} cannot be reached.`); }
     if (status >= 500) throw new BackupError("unreachable", `${place.name} cannot be reached.`);
   }
@@ -233,9 +256,9 @@ export class Backup {
       this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now() }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
     }
   }
-  async snapshots(place) {
-    await this.reach(place);
-    const list = JSON.parse((await this.restic(place, ["snapshots", "--json"])).out) ?? [];
+  async snapshots(place, signal) {
+    await this.reach(place, signal);
+    const list = JSON.parse((await this.restic(place, ["snapshots", "--no-lock", "--json"], { signal })).out) ?? [];
     return list.map((x) => ({ id: x.id, time: x.time, app: (x.tags ?? []).find((t) => t.startsWith("app="))?.slice(4), paths: x.paths })).filter((x) => x.app).sort((a, b) => b.time.localeCompare(a.time));
   }
   /** Restores one app into a new folder under `restore`, databases in their places. Never over a live app. */

@@ -17,6 +17,7 @@ import { filesIn } from "./publisher.mjs";
 import { mayCost } from "./shelf.mjs";
 import { KINDLING, MARKET, Storage } from "./storage.mjs";
 import { news, send } from "./alerts.mjs";
+import { Back } from "./back.mjs";
 import { checkWindows, mayWork } from "./power.mjs";
 import { Kept, runAs } from "./process.mjs";
 
@@ -43,6 +44,7 @@ export class Box {
       // Its settings and its keys, not the chains: the network has those.
       apps, volumes, folders, start: browse, chooser, data, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
       staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore"), drill: join(data, "drill") } });
+    this.back = new Back({ backup: this.backup, dir: join(data, "back"), log });
     // Friends' boxes were places once. There is one network now.
     if (this.settings.value.places.some((p) => p.kind === "friend")) this.settings.change((s) => { s.places = s.places.filter((p) => p.kind !== "friend"); });
     this.storage = new Storage({ data, settings: this.settings, state: this.state, door: this.door, node: `http://127.0.0.1:${PUBLIC_READ}`, read: PUBLIC_READ, as, log,
@@ -111,7 +113,7 @@ export class Box {
     const busy = this.busy, stopper = this.stopper = new AbortController();
     work({ signal: stopper.signal, step: (text) => { busy.step = text; }, sent: ({ done, total }) => { busy.sent = { done, total, since: busy.sent?.since ?? Date.now() }; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
   }
-  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); this.homeServer?.closeAllConnections(); this.homeServer?.close(); await Promise.all([this.storage.stop(), this.door.stop(), this.homeDoor.stop(), this.node.stop(), this.tunnel.stop()]); }
+  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); this.homeServer?.closeAllConnections(); this.homeServer?.close(); await Promise.all([this.back.stop(), this.storage.stop(), this.door.stop(), this.homeDoor.stop(), this.node.stop(), this.tunnel.stop()]); }
 
   /**
    * A device is paired once, with the code this box shows, and is then known by a secret only it holds. Nobody chooses or types a password.
@@ -146,7 +148,7 @@ export class Box {
       const s = this.settings.value, st = this.state.value, power = mayWork(s.power, new Date(), s);
       return {
         name: s.boxName, address: s.address, machine: this.machines.n, machines: Object.entries(this.machines.list()).map(([n, m]) => ({ n: Number(n), name: m.name })), devices: (s.devices ?? []).map(({ id, name, at }) => ({ id, name, at })), keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
-        safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
+        back: this.back.view(), safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
         apps: ((named) => this.backup.apps().map((name) => ({ name, ...named.get(name), on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })))(this.backup.named()), home: this.backup.dirs.start ?? null, dialog: !!this.backup.dirs.chooser,
         alerts: { ...s.alerts, error: st.alertError },
         places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, ...st.places[p.id] })),
@@ -290,6 +292,15 @@ export class Box {
     },
     stopDrill: () => { if (this.busy?.what === "drill") this.stopper.abort(); },
     tidy: ({ id }) => { const p = this.#place(id); this.job("tidy", p, () => this.backup.tidy(p)); },
+    /** Getting one thing back: finding it by name, looking through a backup, the dates there are of it, and getting it. None of these waits for a backup that runs. */
+    seek: ({ name, patient }) => this.back.seek(name, patient === true),
+    look: (what) => this.back.look(what),
+    versions: (what) => this.back.versions(what),
+    getBack: ({ ask, ...what }) => {
+      if (ask && !this.backup.dirs.chooser) throw new Error("This machine has no folder dialog to open.");
+      this.back.get(what, ask ? (name, signal) => this.backup.ask(`Choose where to put ${name}`, signal) : null);
+    },
+    stopBack: () => this.back.cancel(),
     snapshots: async ({ id }) => ({ snapshots: await this.backup.snapshots(this.#place(id)) }),
     restore: ({ id, snapshot }) => { const p = this.#place(id); if (!/^[0-9a-f]{64}$/.test(snapshot)) throw new Error("No such backup."); this.job("restore", p, () => this.backup.restore(p, snapshot)); },
     timetable: async ({ windows, always }) => { const clean = checkWindows(windows); this.settings.change((s) => { s.power.windows = clean; s.power.always = !!always; }); this.#soon(); },

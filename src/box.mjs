@@ -50,7 +50,7 @@ export class Box {
     this.storage = new Storage({ data, settings: this.settings, state: this.state, door: this.door, node: `http://127.0.0.1:${PUBLIC_READ}`, read: PUBLIC_READ, as, log,
       files: withNode ? (sdk) => new Pinned({ url: `http://127.0.0.1:${NODE_PORT}`, authorization: () => `Bearer ${this.settings.value.nodeToken}`, sdk }) : null, program: programs.restServer, ...ledger });
     this.storage.mines = withNode;
-    this.storage.why = () => !withNode ? "" : ["Nexus", MARKET, KINDLING].some((path) => !this.chains?.find((c) => c.path === path)?.synced) ? "Its Lattice node is not up to date with the network." : this.node.miner.lastExit !== null ? `Its miner stops: ${this.node.miner.lines.at(-1) ?? "it does not say why"}.` : "It is still trying.";
+    this.storage.why = () => !withNode ? "" : ["Nexus", MARKET, KINDLING].some((path) => !this.chains?.find((c) => c.path === path)?.synced) ? "Its Lattice node is not up to date with the network." : this.node.miner.lastExit !== null && !(this.node.miner.running && Date.now() - this.node.miner.began > 60_000) ? `Its miner stops: ${this.node.miner.lines.at(-1) ?? "it does not say why"}.` : "It is still trying, and can only while it is on and awake.";
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
     // A box with no address of its own gets one for its public files from a tunnel. It has a new one at each start, which the node then announces.
@@ -98,9 +98,10 @@ export class Box {
     const due = !this.busy && (this.#earned() ?? this.backup.due(Date.now(), allowed));
     if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.backup.backUp(o) : this.backup[due.what](due.place));
   }
-  /** A backup waited for coin, and what it takes is there. */
+  /** A backup waited for coin, and what it takes is there, or its owner changed whether this machine earns it. */
   #earned() {
-    const { counted, need } = this.storage, waits = this.settings.value.places.map((p) => p.id).filter((id) => this.state.value.places[id]?.error?.kind === "earning"); if (!waits.length || !(counted?.coin >= need)) return null;
+    const { counted, need, earns } = this.storage, ready = { earning: !earns || counted?.coin >= need, coin: earns };
+    const waits = this.settings.value.places.map((p) => p.id).filter((id) => ready[this.state.value.places[id]?.error?.kind]); if (!waits.length) return null;
     this.state.change((s) => { for (const id of waits) delete s.places[id].error; }); return { what: "backup" }; // once: one that fails waits its time, as any other
   }
   /** Tells the owner what is new and wrong, or fixed. Kept as told only once it was sent; else tried again next minute. */

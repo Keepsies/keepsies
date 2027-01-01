@@ -62,16 +62,15 @@ export class Storage {
     const part = async (name, f) => { try { await f(); delete this.seen[name]; } catch (e) { if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
     try {
       await part("coin", () => this.#count(now));
-      // Kept over a restart, and not begun again by a retry: how long it has been short is what its owner is told by.
-      const short = this.short() > 0; if (short !== !!this.state.value.shortSince) this.state.change((s) => { s.shortSince = short ? now : null; });
       if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now));
       // At no fixed times: a keeper that knew when it is looked at could be fast just then.
       if (Object.keys(this.publisher?.releases ?? {}).length && now >= (this.at.look ?? 0)) await part("publishing", async () => { this.at.look = now + this.settings.value.lookEvery * MINUTE * (0.5 + Math.random()); await this.publisher.round(); });
       if (this.on && this.settings.value.started) await part("network", async () => {
         await this.network.show();
         if (Object.keys(this.members.value.disputes).length) await this.network.press();
-        if (now - (this.at.round ?? 0) >= HOUR && Object.keys(this.network.members).length) try { await this.#round(now); } catch (e) { if (e.kind !== "coin" || !this.earns) throw e; this.need = e.need ?? 0; } // it is being earned
+        if (now - (this.at.round ?? 0) >= HOUR && Object.keys(this.network.members).length) try { await this.#round(now); this.need = 0; } catch (e) { if (e.kind !== "coin" || !this.earns) throw e; this.need = e.need ?? 0; } // it is being earned
       });
+      if (!this.seen.coin && !this.seen.network) this.#clock(now);
     } finally { this.ticking = false; }
   }
   async #count(now) {
@@ -111,6 +110,16 @@ export class Storage {
     const { cost = 0, credit = 0 } = this.network?.left() ?? {}, { usual, times } = this.cost(), { ahead, low } = this.settings.value, each = cost || costOf((this.state.value.weight ?? 0) * times, usual);
     return Math.max(0, this.need - this.counted.coin, Math.ceil(each * Math.max(ahead, low) - credit - this.counted.coin));
   }
+  /** Whether a backup waits for coin that is being earned. */
+  get #waits() { return this.settings.value.places.some(({ id }) => this.state.value.places[id]?.error?.kind === "earning"); }
+  /**
+   * How long it has been short, kept over restarts. Looked at last in a tick: before the height is known, what the keepers were paid seems not used up yet.
+   * With no backup waiting, coin that comes in starts it again: a reserve may take its time to fill.
+   */
+  #clock(now) {
+    const { shortSince } = this.state.value, { coin } = this.counted ?? {}, grew = !this.#waits && coin > this.had, since = this.short() ? (grew ? now : shortSince ?? now) : null; this.had = coin;
+    if (since !== (shortSince ?? null)) this.state.change((s) => { s.shortSince = since; });
+  }
   /** It has been short for longer than its owner lets a trouble that may pass go untold. */
   late(now = Date.now()) { const { shortSince } = this.state.value; return this.earns && !!shortSince && now - shortSince >= this.settings.value.tellAfter * 24 * HOUR; }
   /** Before a backup: enough keepers, each paid, and each having seen it. */
@@ -118,7 +127,7 @@ export class Storage {
     await this.open(); const { network } = this;
     if (!Object.keys(network.members).length) { step("looking for keepers"); await this.find(); }
     // Short of coin, what was paid before still counts: a backup goes on for as long as there is credit.
-    this.need = 0; let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs, with a little work of its own. You pay nothing. It often takes minutes, and can take hours when many earn at once. The backup then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
+    this.need = 0; let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; if (this.earns && !this.state.value.shortSince) this.state.change((s) => { s.shortSince = Date.now(); }); short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs, with a little work of its own. You pay nothing. It often takes minutes, and can take hours when many earn at once. The backup then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
     step("hiring keepers"); await paying(() => this.#round(Date.now(), bytes));
     const count = Object.keys(network.members).length, { begin } = network; if (count < begin) throw new BackupError("few", `The network has ${count ? `only ${count}` : "no"} keepers for you yet. It takes ${begin} to begin.`);
     step("waiting for the payment to arrive");

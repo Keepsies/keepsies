@@ -117,9 +117,14 @@ webhook such as Home Assistant's, which gets `{"title", "message", "ok"}` as JSO
 Damage, too few keepers or too little coin is told at once; keepers that do not answer,
 after a day. **A box that has died cannot say so**: nobody tells you yet.
 
+**Get a file back.** Type a part of its name. It is looked for in every backup, also those
+from before you deleted it. Pick the date, press *Get it back*, and say where it should
+go; from a phone or another computer it is downloaded. Nothing you have is replaced. You can
+also look through a backup folder by folder, and get a whole folder back.
+
 **If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
 key, wait for the node to catch up, and press *Look for my backup*. Your pieces can be
-read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Restore…** puts each app in a new folder under `restore`
+read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Whole backups…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.
 

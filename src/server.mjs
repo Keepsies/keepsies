@@ -1,5 +1,5 @@
 // The page, its API, and the node's own dashboard behind the same sign-in.
-import { existsSync, readFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import http from "node:http";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,8 @@ const UI = join(dirname(fileURLToPath(import.meta.url)), "ui");
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
 const SAFE = { "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-store" };
 
+/** What reads through backups, which can take minutes on a slow line. */
+const SLOW = new Set(["/api/seek", "/api/look", "/api/versions"]);
 async function body(req) {
   if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) throw Object.assign(new Error("send JSON"), { status: 415 });
   let text = ""; for await (const d of req) { text += d; if (text.length > 65536) throw Object.assign(new Error("too long"), { status: 413 }); }
@@ -54,7 +56,14 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard", home =
         if (!signedIn || !own) return send(res, 401, { error: "sign in" });
         if (!(Number(other[1]) in box.machines.list())) return send(res, 404, { error: "no such machine" });
         const { origin, cookie, host, ...headers } = req.headers;
-        return pass(req, res, `${await box.machines.reach(Number(other[1]), box.machines.key)}${other[2]}`, { ...headers, authorization: `Bearer ${box.machines.token}` });
+        return pass(req, res, `${await box.machines.reach(Number(other[1]), box.machines.key)}${other[2]}`, { ...headers, authorization: `Bearer ${box.machines.token}` }, SLOW.has(other[2]) ? 600_000 : undefined);
+      }
+      // A file that was got back, once: gone from here when it was sent whole.
+      if (path.startsWith("/back/")) {
+        if (!signedIn || !own) return send(res, 401, { error: "sign in" });
+        const id = path.slice(6), f = req.method === "GET" && box.back.waiting(id); if (!f) return send(res, 404, { error: "That file is not waiting here any more. Get it back again." });
+        res.writeHead(200, { ...SAFE, "content-type": "application/octet-stream", "content-length": statSync(f.path).size, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}` });
+        createReadStream(f.path).on("error", () => res.destroy()).pipe(res).on("finish", () => box.back.taken(id)); return;
       }
       if (path.startsWith("/node/")) {
         if (!signedIn || !own) return send(res, 401, { error: "sign in" });

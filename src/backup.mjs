@@ -67,11 +67,13 @@ export class Backup {
    * Has the machine's own folder dialog ask which folder, and adds it: its name, or null when the dialog was closed.
    * The dialog opens on this machine's screen, so it is for whoever sits at it.
    */
-  async pickFolder() {
-    const [program, ...args] = this.dirs.chooser ?? []; if (!program) throw new Error("This machine has no folder dialog to open.");
+  async pickFolder() { const path = await this.ask("Choose a folder for Keepsies to protect"); return path ? this.addFolder(path) : null; }
+  /** What the machine's own folder dialog says, or null when it was closed. */
+  async ask(prompt) {
+    const [program, ...args] = this.dirs.chooser?.(prompt) ?? []; if (!program) throw new Error("This machine has no folder dialog to open.");
     if (this.picking) throw new Error("The folder dialog is open already. Look for it behind this window.");
     this.picking = true; let r; try { r = await run(program, args); } finally { this.picking = false; }
-    const path = r.out.trim(); return r.code === 0 && path ? this.addFolder(path) : null;
+    const path = r.out.trim(); return r.code === 0 && path ? path : null;
   }
   /** Takes one its owner added off the list. What was backed up of it stays where it is. */
   removeFolder(name) {

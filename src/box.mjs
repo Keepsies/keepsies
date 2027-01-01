@@ -10,7 +10,9 @@ import { Store } from "./files.mjs";
 import { SETTINGS, STATE } from "./defaults.mjs";
 import { Door } from "./door.mjs";
 import { Backup, OWN, cleanKey, newKey } from "./backup.mjs";
-import { Node, PUBLIC_READ } from "./node.mjs";
+import { Node, NODE_PORT, PUBLIC_READ } from "./node.mjs";
+import { Pinned } from "./pinned.mjs";
+import { filesIn } from "./publisher.mjs";
 import { mayCost } from "./shelf.mjs";
 import { KINDLING, MARKET, Storage } from "./storage.mjs";
 import { news, send } from "./alerts.mjs";
@@ -38,7 +40,8 @@ export class Box {
       staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore"), drill: join(data, "drill") } });
     // Friends' boxes were places once. There is one network now.
     if (this.settings.value.places.some((p) => p.kind === "friend")) this.settings.change((s) => { s.places = s.places.filter((p) => p.kind !== "friend"); });
-    this.storage = new Storage({ data, settings: this.settings, state: this.state, door: this.door, node: `http://127.0.0.1:${PUBLIC_READ}`, as, log, program: programs.restServer, ...ledger });
+    this.storage = new Storage({ data, settings: this.settings, state: this.state, door: this.door, node: `http://127.0.0.1:${PUBLIC_READ}`, read: PUBLIC_READ, as, log,
+      files: withNode ? (sdk) => new Pinned({ url: `http://127.0.0.1:${NODE_PORT}`, authorization: () => `Bearer ${this.settings.value.nodeToken}`, sdk }) : null, program: programs.restServer, ...ledger });
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
   }
@@ -165,6 +168,30 @@ export class Box {
       }
       this.settings.change((s) => { s.offer = on ? { ...s.offer, ...now, on: true, bytes: Math.round(gigabytes * 1e9), rate } : { ...s.offer, on: false }; }); await this.storage.open(); this.#soon();
     },
+    /**
+     * Public files for apps: room for them, in GB, and the address the network reaches this box's web port at. The price of the room is that of backups; what is
+     * given for serving is each app's to name. The node announces the address, so it starts again when that changes.
+     */
+    deliver: async ({ on, gigabytes, address }) => {
+      const s = this.settings.value, was = s.offer.web ?? {}, at = String(address ?? "").trim();
+      if (on) {
+        if (!s.offer.on) throw new Error("Offer room first: public files are kept at the same price.");
+        if (!this.storage.host) throw new Error("This box has no node to hold public files with.");
+        if (!/^https?:$/.test(URL.parse(at)?.protocol ?? "")) throw new Error("Give the address this box's web port is reached at. It starts with https://");
+        const disk = await statfs(this.data), free = disk.bavail * disk.bsize + this.storage.view().keep.web.used; if (!(gigabytes >= 1) || gigabytes * 1e9 > free) throw new Error(`Give at least 1 GB. This disk has ${Math.floor(free / 1e9)} GB to give at most.`);
+      }
+      this.settings.change((x) => { x.offer.web = on ? { ...was, on: true, bytes: Math.round(gigabytes * 1e9), at } : { ...was, on: false }; });
+      if (this.withNode && this.node.node.running && (on ? at : "") !== (was.on ? was.at : "")) await this.node.restart();
+      this.#soon();
+    },
+    /** Makes a release of an app's folder, or of one inside it, and hires keepers to serve it. budget: coin a block for all of them together. */
+    publish: ({ app, path, budget, ...given }) => {
+      if (!this.storage.publisher) throw new Error(this.settings.value.keyConfirmed ? "This box has no node to publish from." : "Write down the recovery key first: what you pay with is behind it.");
+      if (!(typeof budget === "number" && budget > 0 && budget < 1e12)) throw new Error("Give what all its keepers get for a block, above nothing.");
+      const dir = this.backup.folder(app, path), name = [app, path].filter(Boolean).join("/"), now = chosen("publish", given); this.settings.change((s) => { Object.assign(s, now); });
+      this.job("publish", null, async (o) => { o.step("reading the files"); const root = await this.storage.publisher.publish(name, filesIn(dir), budget); this.storage.at.look = 0; this.#soon(); return { root }; });
+    },
+    withdraw: async ({ root }) => { if (!this.storage.publisher) throw new Error("No such release."); await this.storage.publisher.withdraw(String(root)); },
     /** What one other server may owe, by its name on the list; null for what anyone may. */
     trust: ({ id, coin }) => { if (!/^[a-z0-9]{1,200}$/.test(id)) throw new Error("Give its name on the list."); if (coin !== null && !(Number.isSafeInteger(coin) && coin >= 0)) throw new Error("Give a whole number of coin."); this.settings.change((s) => { const l = (s.offer.limits ??= {}); if (coin === null) delete l[id]; else l[id] = coin; }); },
     burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },

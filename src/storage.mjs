@@ -2,7 +2,11 @@
 // backups and pays them, and it keeps for others and is paid. All its coin and
 // keys come from the recovery key; nothing here runs before there is one.
 import { once } from "node:events";
+import { existsSync } from "node:fs";
+import http from "node:http";
 import { join } from "node:path";
+import { Host } from "./host.mjs";
+import { Publisher } from "./publisher.mjs";
 import { Store } from "./files.mjs";
 import { coinKey, keeperKey } from "./identity.mjs";
 import { Count } from "./count.mjs";
@@ -16,9 +20,9 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE;
 export const MARKET = process.env.MARKET ?? "Nexus/keepsies", KINDLING = process.env.KINDLING ?? "Nexus/kindling";
 
 export class Storage {
-  /** node: the public read address of this box's node; open: makes a Ledger. */
-  constructor({ data, settings, state, door, node, hearth = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", program, as, log = () => {}, open = Ledger.open, day, blockMs, every = 5000 }) {
-    Object.assign(this, { settings, state, door, log, every, make: (key) => open({ hearth, node, market: MARKET, kindling: KINDLING, key, day, blockMs }), seen: {}, at: {}, alone: new Count() });
+  /** node: the public read address of this box's node, and read its port; files(sdk): a Pinned on that node, for public files, when there is one; open: makes a Ledger. */
+  constructor({ data, settings, state, door, node, read, files = null, hearth = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", program, as, log = () => {}, open = Ledger.open, day, blockMs, every = 5000 }) {
+    Object.assign(this, { data, settings, state, door, log, every, read, files, sdk: join(hearth, "vendor/lattice-sdk.js"), make: (key) => open({ hearth, node, market: MARKET, kindling: KINDLING, key, day, blockMs }), seen: {}, at: {}, alone: new Count() });
     this.members = new Store(join(data, "box/network.json"), { members: {}, disputes: {}, dropped: {} });
     this.keeper = new Keeper({ dir: join(data, "keep"), settings, state: new Store(join(data, "keeper.json"), { accounts: {} }), program, as, log });
   }
@@ -37,9 +41,18 @@ export class Storage {
     const { recoveryKey: key, keyConfirmed } = this.settings.value; if (this.network || !key || !keyConfirmed) return;
     // Two wallets: a keeper's address is public, and need not say whose backups are whose.
     this.purse = await this.make(coinKey(key)); this.earner = await this.make(keeperKey(key)); this.keeper.money = this.keeper.count.wallet = this.earner;
-    await this.keeper.start(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null);
+    await this.keeper.start(); await this.#files(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null);
     this.server = network.spread.listener().listen(0, "127.0.0.1"); await once(this.server, "listening"); this.network = network;
   }
+  /** Public files, both ways: what this box's node holds and serves for apps, and what this box has published. */
+  async #files() {
+    if (!this.files || !existsSync(this.sdk)) return; const sdk = await import(this.sdk), node = this.files(sdk), s = () => this.settings.value;
+    this.host = new Host({ settings: this.settings, state: new Store(join(this.data, "web.json"), { accounts: {}, releases: {} }), money: this.earner, node, read: this.read, count: this.keeper.count, log: this.log }); await this.host.start(); this.asked = this.host.listener();
+    this.publisher = new Publisher({ state: new Store(join(this.data, "box/releases.json"), { releases: {} }), node, sdk, ledger: this.purse, count: this.#one, not: [this.earner.address], log: this.log,
+      wants: () => ({ wanted: s().mirrors, ahead: s().paidAhead, slow: s().slowPart / 100, away: s().awayFor, back: s().backAfter, over: s().over, maxRate: s().maxRate }) });
+  }
+  /** What the network reaches for public files: the keeper's side of them once there is one, and through it this box's node. */
+  web() { return http.createServer((q, r) => { if (this.asked && this.host.offer.on) this.asked.emit("request", q, r); else r.writeHead(503).end(); }); }
   /** Where restic finds the network, from here. */
   get url() { return `http://127.0.0.1:${this.server?.address().port ?? 9}/`; }
   /** Every minute, once the node has caught up. Nothing here waits for a backup, or a long one would leave keepers unpaid. */
@@ -48,7 +61,9 @@ export class Storage {
     const part = async (name, f) => { try { await f(); delete this.seen[name]; } catch (e) { if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
     try {
       await part("coin", () => this.#count(now));
-      if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length) await part("keeping", () => this.#keep(now));
+      if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now));
+      // At no fixed times: a keeper that knew when it is looked at could be fast just then.
+      if (Object.keys(this.publisher?.releases ?? {}).length && now >= (this.at.look ?? 0)) await part("publishing", async () => { this.at.look = now + this.settings.value.lookEvery * MINUTE * (0.5 + Math.random()); await this.publisher.round(); });
       if (this.on && this.settings.value.started) await part("network", async () => {
         await this.network.show();
         if (Object.keys(this.members.value.disputes).length) await this.network.press();
@@ -64,12 +79,12 @@ export class Storage {
   }
   async #keep(now) {
     const { keeper, earner } = this;
-    await keeper.tick(); await keeper.watch();
+    await keeper.tick(); await keeper.watch(); const web = this.host?.offer; if (web?.on || Object.keys(this.host?.accounts ?? {}).length) await this.host.tick();
     if (this.offer.on && await earner.balance() < this.offer.lend / 4 && await this.purse.balance() > 2 * this.offer.lend && now - (this.at.lent ?? 0) >= HOUR) { this.at.lent = now; await this.purse.pay([{ to: earner.address, amount: this.offer.lend }]); return; }
     const at = this.settings.value.address || this.door.ticket; if (this.offer.on && !at) throw new Error("This box is still connecting to the internet.");
-    const entry = this.offer.on ? { at, rate: this.offer.rate, free: Math.floor(keeper.free() / 1e9) * 1e9, ...keeper.promises() } : null, what = JSON.stringify(entry && { ...entry, free: 0 });
+    const entry = this.offer.on ? { at, rate: this.offer.rate, free: Math.floor(keeper.free() / 1e9) * 1e9, ...keeper.promises(), ...(web?.on && web.at && { web: { at: web.at } }) } : null, what = JSON.stringify(entry && { ...entry, free: 0 });
     if (this.at.what !== what || now - this.at.listed >= HOUR) { await earner.publish(entry); this.at.what = what; this.at.listed = now; this.at.list = 0; keeper.listed = !!entry; }
-    else await keeper.collect(await earner.balance() < this.offer.fees ? earner.address : this.purse.address);
+    else { const to = await earner.balance() < this.offer.fees ? earner.address : this.purse.address; await keeper.collect(to); await this.host?.collect(to); }
   }
   /** Bytes there are to keep: what the keepers hold of it, or what is about to be sent. */
   #size(bytes = this.state.value.weight ?? 0) { return Math.max(1e6, bytes, Object.values(this.network.members).reduce((n, m) => n + m.bytes, 0) / this.network.times(Object.keys(this.network.members).length)); }
@@ -115,13 +130,15 @@ export class Storage {
     return { usual, times: times(count, wanted, stretch) };
   }
   view() {
+    const h = this.host, web = { on: false, bytes: 0, at: "", ...this.settings.value.offer.web, able: !!h, releases: Object.keys(h?.releases ?? {}).length, used: Object.values(h?.releases ?? {}).reduce((n, r) => n + r.bytes, 0), accounts: Object.keys(h?.accounts ?? {}).length };
     const me = this.earner?.address, mine = this.list?.find((e) => e.id === me), k = this.keeper, burned = this.list?.reduce((n, e) => n + e.burned, 0), held = this.network ? Object.entries(this.network.members) : [];
     return {
       on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
       listed: this.list?.length, hireable: this.network && this.list?.filter((e) => this.network.suits(e)).length,
       keepers: held.map(([id, m]) => ({ id, rate: m.deal.rate, room: m.deal.room, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
       keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine,
-        accounts: Object.keys(k.accounts).length, limits: this.offer.limits ?? {}, room: Object.values(k.accounts).reduce((n, a) => n + a.room, 0), used: Object.values(k.accounts).reduce((n, a) => n + a.used, 0), earned: k.earned() },
+        accounts: Object.keys(k.accounts).length, limits: this.offer.limits ?? {}, room: Object.values(k.accounts).reduce((n, a) => n + a.room, 0), used: Object.values(k.accounts).reduce((n, a) => n + a.used, 0), earned: k.earned(), web },
+      published: this.publisher?.view() ?? [], canPublish: !!this.publisher,
     };
   }
   /** What is wrong, as Backup.issues says it. */

@@ -61,6 +61,8 @@ export class Backup {
     if (isAbsolute(clean) || clean.split("/")[0] === "..") throw new Error("No such folder.");
     return clean === "." ? "" : clean;
   }
+  /** Where an app's folder is, or one inside it. */
+  folder(app, path) { const dir = join(this.#source(app), this.#inside(app, path)); if (!existsSync(dir)) throw new Error("No such folder."); if (realpathSync(dir) !== dir) throw new Error("That folder is a link."); return dir; }
   /** The folders in one: [{ path, bytes, on, partly }], the largest first. */
   async folders(app, path) {
     const inside = this.#inside(app, path), root = this.#source(app), dir = join(root, inside);

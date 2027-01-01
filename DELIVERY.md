@@ -1,6 +1,6 @@
 # Delivery: public files for apps
 
-Design, 2026-12-29, payment 2026-12-30. Steps 1 and 2 are written and tested on one machine; nothing of it is in the app yet. Backup is in [DESIGN.md](DESIGN.md).
+Design, 2026-12-29, payment 2026-12-30. Steps 1 and 2 are written and tested on one machine. The box has both sides since 2026-12-31: Earn, "Serve public files for apps", and Publish. No real keeper serves yet. Backup is in [DESIGN.md](DESIGN.md).
 
 **An app pays keepers to hold its public files and serve them. A visitor's browser finds
 those keepers through Lattice's Kademlia, takes each piece from the fastest, and checks it.**
@@ -133,15 +133,15 @@ Keepers of public files can see them, and may answer for them in law. So:
 | Part | State |
 |---|---|
 | Kademlia, announcing pins, holding and serving blocks, fetching them from other nodes | In the node |
-| Sharing a full line by weight | Written: one queue in the node for peers and pages alike (`servingBandwidth`, `/serving-shares`), on a node branch and an Ivy branch, not released. With an older node all are served alike |
+| Sharing a full line by weight | Written: one queue in the node for peers and pages alike (`servingBandwidth`, `/serving-shares`), in the node since 7.2.1. With an older node all are served alike |
 | Pieces, hashes, fetching and checking over `https` | In the Lattice SDK, from nodes the page names |
 | Keeper list, prices, payment, burned coin | In Keepsies, for backup |
-| Looking up any release over `https` | Written: `GET /api/providers/<cid>`, on a node branch, with a fix in Ivy; neither is released |
-| Public files on a keeper: hold, drop, and say whose part is what | Written: `src/pinned.mjs`, which asks the node for all of it, not yet in the app |
-| Coin, sponsors, the line shared by them, and what is given in return | Written: `src/host.mjs` and `src/count.mjs`, not yet in the app |
-| Hiring, paying and checking keepers, for an app | Written: `src/patron.mjs`. There is no program around it yet |
+| Looking up any release over `https` | Written: `GET /api/providers/<cid>`, in the node since 7.2.1 |
+| Public files on a keeper: hold, drop, and say whose part is what | Written: `src/pinned.mjs`, which asks the node for all of it. In the box: port 8087, behind an `https` address its owner gives |
+| Coin, sponsors, the line shared by them, and what is given in return | Written: `src/host.mjs` and `src/count.mjs`, in the box |
+| Hiring, paying and checking keepers, for an app | Written: `src/patron.mjs`, and `src/publisher.mjs` around it: the box publishes a folder of one of its apps |
 | Loader | Written: `src/web/loader.mjs`. The service worker is missing |
-| Making a release | Written: `src/release.mjs`. The app pins it on a node of its own, and the keepers' nodes get it from there |
+| Making a release | Written: `src/release.mjs`. The box pins it on its own node, and the keepers' nodes get it from there. A folder is read into memory whole |
 
 **The node does the serving.** Until 2026-12-30 a keeper had a file server and a queue of its own, beside a node that already holds,
 announces, fetches and serves the same kind of block. Both are gone. What the node lacked was one thing, sharing a full line by weight, and it is
@@ -152,7 +152,7 @@ Two details. A node's pins are lost when it is wiped, so at each look the keeper
 missing. And Kademlia returns only nodes with a reachable address, with the web address the node declares: the keeper answers `POST /open` there, and passes everything else to the node.
 
 A node used to answer from memory once it knew one keeper, even one that was gone, and so missed those that announced
-later, until that record expired. Fixed in Ivy, on a branch: it always asks the network, and the node reuses what it found for 10 seconds.
+later, until that record expired. Fixed in Ivy 3.5: it always asks the network, and the node reuses what it found for 10 seconds.
 
 ## Order of work
 

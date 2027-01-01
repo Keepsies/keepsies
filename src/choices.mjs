@@ -45,6 +45,15 @@ export const CHOICES = {
     proving: [2, "Owners to show pieces to at the same time (more: more memory)", 1, MANY],
     roots: [4, "Promises to sign for one owner in a day (an owner's box wants up to 4)", 1, MANY],
   },
+  /** What an owner wants of the keepers that serve what it publishes. */
+  publish: {
+    mirrors: [3, "Keepers for each release", 1, 255],
+    paidAhead: [3 * DAY, "Blocks each is paid ahead: all that a bad one can take", 1, BLOCKS],
+    slowPart: [25, "Slow is below this part of the fastest one's speed, in percent", 0, 100],
+    awayFor: [DAY, "Blocks one may be away or slow before another is hired in its place", 1, BLOCKS],
+    backAfter: [7 * DAY, "Blocks until one that was let go may be hired again", 0, BLOCKS],
+    lookEvery: [5, "Minutes between two looks at how fast they are", 1, MANY],
+  },
   backup: {
     backupHour: [2, "Hour, 0 to 23", 0, 23],
     backupEvery: [1, "Days from one backup to the next", 1, DAYS],

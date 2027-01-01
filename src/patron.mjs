@@ -23,6 +23,8 @@ export class Patron {
   /** state: { members: { id: { url, rate, address, worth, store, serve, on, billed, at, paid, sent, speed, good } }, dropped: { id: { why, until } } }. root and bytes: the release and the room for it; for a sponsor, the room it pays for, or 0 for serving alone. measure(url): as `timing`. count: this box's with other keepers, when it keeps for others too. */
   constructor({ ledger, state, root, bytes, measure, sponsor = false, count = new Count(), not = [], log = () => {}, ...wants }) { Object.assign(this, WANTS, wants, { ledger, state, root, bytes, measure, sponsor, count, not, log, keys: new Map() }); count.buyers.push(this); }
   get members() { return this.state.value.members; }
+  /** Is no buyer any more: what it had with its keepers no longer counts. */
+  leave() { const i = this.count.buyers.indexOf(this); if (i >= 0) this.count.buyers.splice(i, 1); }
   get height() { return this.count.height; }
   #edit(id, f) { this.state.change((s) => { f(s.members[id]); }); }
   /** What is left with a keeper by the app's own count, what it is billed a block, and how much of that is always paid ahead. */

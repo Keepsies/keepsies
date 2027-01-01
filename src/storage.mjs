@@ -108,7 +108,7 @@ export class Storage {
   short() {
     if (!this.earns || this.counted?.coin === undefined) return 0;
     const { cost = 0, credit = 0 } = this.network?.left() ?? {}, { usual, times } = this.cost(), { ahead, low } = this.settings.value, each = cost || costOf((this.state.value.weight ?? 0) * times, usual);
-    return Math.max(0, this.need - this.counted.coin, Math.ceil(each * Math.max(ahead, low) - credit - this.counted.coin));
+    return Math.max(0, this.need - this.counted.coin, Math.floor(each * Math.max(ahead, low) - credit - this.counted.coin));
   }
   /** Whether a backup waits for coin that is being earned. */
   get #waits() { return this.settings.value.places.some(({ id }) => this.state.value.places[id]?.error?.kind === "earning"); }

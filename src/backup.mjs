@@ -126,7 +126,7 @@ export class Backup {
   #env(place) {
     return {
       RESTIC_REPOSITORY: place.kind === "disk" ? place.path : `rest:${this.url(place).replace(/\/*$/, "/")}`,
-      RESTIC_PASSWORD: this.settings.value.recoveryKey, RESTIC_CACHE_DIR: this.dirs.cache,
+      RESTIC_PASSWORD: this.settings.value.recoveryKey, RESTIC_CACHE_DIR: this.dirs.cache, RESTIC_PROGRESS_FPS: "1",
     };
   }
   async restic(place, args, options = {}) {
@@ -182,15 +182,16 @@ export class Backup {
     return { source, staged: existsSync(staged) ? staged : null, exclude, problems };
   }
   /** Backs every chosen app up to every place. One place failing does not stop another. */
-  async backUp({ step = () => {} } = {}) {
+  async backUp({ step = () => {}, sent = () => {} } = {}) {
     const s = this.settings.value;
     if (!s.keyConfirmed) throw new Error("Write down the recovery key first.");
     const jobs = [];
     for (const app of this.chosen()) jobs.push({ app, ...(await this.#prepare(app)) });
     if (this.dirs.own.some(existsSync)) jobs.push({ app: "_box", sources: this.dirs.own.filter(existsSync).map((d) => realpathSync(d)), exclude: [], problems: [] });
     this.state.change((st) => { st.problems = Object.fromEntries(jobs.filter((j) => j.problems.length).map((j) => [j.app, j.problems])); st.tried = Date.now(); });
-    const { bytes } = await this.weigh(); this.state.change((st) => { st.weight = bytes; });
-    for (const place of s.places) {
+    const { bytes, apps: weights } = await this.weigh(); this.state.change((st) => { st.weight = bytes; });
+    for (const [i, place] of s.places.entries()) {
+      let before = i * bytes; // what is through already, of everything to every place: a place that failed is passed by
       try {
         await this.ready(place, bytes, step); await this.#open(place);
         for (const job of jobs) {
@@ -199,7 +200,11 @@ export class Backup {
           const exclude = job.exclude.map((x) => x.replace(/[\\*?[\]]/g, "\\$&").replace(/\$/g, "$$$$")).join("\n");
           // 3: some files could not be read; the rest is saved.
           const list = join(this.dirs.cache, "exclude"); writeFileSync(list, exclude);
-          const r = await this.restic(place, ["backup", "--quiet", "--host", "box", "--tag", `app=${job.app}`, "--exclude-if-present", OWN, "--exclude-file", list, ...from], { accept: [3] });
+          const r = await this.restic(place, ["backup", "--json", "--host", "box", "--tag", `app=${job.app}`, "--exclude-if-present", OWN, "--exclude-file", list, ...from], { accept: [3], onLine: (line) => {
+            let m; try { m = JSON.parse(line); } catch { return; } // what it says to a person, not to a program
+            if (m.message_type === "status" && weights[job.app]) sent({ done: before + Math.min(m.bytes_done ?? 0, weights[job.app]), total: bytes * s.places.length });
+          } });
+          before += weights[job.app] ?? 0; sent({ done: before, total: bytes * s.places.length });
           if (r.code === 3) this.state.change((st) => { const list = (st.problems[job.app] ??= []); const text = "Some files could not be read and are not in the backup."; if (!list.includes(text)) list.push(text); });
         }
         this.#note(place, (p) => { p.saved = Date.now(); delete p.error; });
@@ -342,6 +347,8 @@ export class Backup {
   safety(now = Date.now()) {
     const s = this.settings.value, st = this.state.value, reasons = this.issues(now).map((x) => x.text);
     if (!s.keyConfirmed || !s.places.length) return { level: "none", reasons };
+    // Asked for is not done: until one place has all of it there is no backup.
+    if (!s.places.some(({ id }) => st.places[id]?.saved)) return { level: reasons.length ? "trouble" : "none", reasons };
     const good = s.places.some(({ id, kind }) => {
       const p = st.places[id] ?? {};
       return kind !== "disk" && p.saved && !p.damage && p.error?.kind !== "gone" && now - p.saved <= this.#stale() && p.checked && now - p.checked < 3 * s.checkDays * DAY;

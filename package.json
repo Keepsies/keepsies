@@ -1,7 +1,7 @@
 {
   "name": "keepsies",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "engines": { "node": ">=22.16" },
   "scripts": { "start": "node src/main.mjs", "test": "node --check src/ui/app.js && node --test test/*.test.mjs" },

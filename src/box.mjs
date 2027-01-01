@@ -1,5 +1,5 @@
 // The box: its settings, its parts, and what each does by itself every minute.
-import { chosen, listed } from "./choices.mjs";
+import { chosen, listed, start } from "./choices.mjs";
 import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
@@ -68,6 +68,8 @@ export class Box {
   useZone() { if (this.settings.value.tz) process.env.TZ = this.settings.value.tz; }
   async tick() {
     const { allowed } = mayWork(this.settings.value.power, new Date(), this.settings.value);
+    // What the page proposes to share: half of what is free. Its owner says how much.
+    try { const d = await statfs(this.data); this.spare = Math.floor(d.bavail * d.bsize / 2); } catch {}
     if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.earner?.address }); }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
@@ -131,7 +133,7 @@ export class Box {
         apps: this.backup.apps().map((name) => ({ name, on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })),
         alerts: { ...s.alerts, error: st.alertError },
         places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, ...st.places[p.id] })),
-        storage: this.storage.view(),
+        storage: { ...this.storage.view(), spare: this.spare },
         power: { ...power, windows: s.power.windows, always: s.power.always, switchToken: s.power.switchToken, flip: s.power.flip },
         mining: { ...s.mining, running: this.node.miner.running, cores: cpus().length, gpuImage: this.node.programs.miner !== "lattice", lines: this.node.miner.lines.slice(-8) },
         hosting: { ...s.hosting, running: this.node.seller.running, canSell: process.arch === "x64" || process.platform === "darwin", lines: this.node.seller.lines.slice(-12) },
@@ -201,6 +203,16 @@ export class Box {
       this.job("publish", null, async (o) => { o.step("reading the files"); const root = await this.storage.publisher.publish(name, filesIn(dir), budget); this.storage.at.look = 0; this.#soon(); return { root }; });
     },
     withdraw: async ({ root }) => { if (!this.storage.publisher) throw new Error("No such release."); await this.storage.publisher.withdraw(String(root)); },
+    /**
+     * One switch for both: room for others' backups and for apps' public files, at the usual price unless one was set, reached through a tunnel unless an address was given.
+     * Off, nobody new is taken: what is kept stays until it is no longer paid for.
+     */
+    share: async ({ on, gigabytes }) => {
+      if (!on) { await this.api.deliver({ on: false }); return this.api.offer({ on: false }); }
+      if (!(gigabytes >= 1)) throw new Error("Give at least 1 GB."); const s = this.settings.value, part = s.offer.servePart ?? start("keeper").servePart, serve = Math.floor(gigabytes * part / 100), was = s.offer.web ?? {};
+      await this.api.offer({ on: true, gigabytes: gigabytes - serve, rate: s.offer.on ? s.offer.rate : this.storage.cost().usual || s.offer.rate });
+      if (serve >= 1 && this.storage.host) await this.api.deliver({ on: true, gigabytes: serve, address: was.tunnel === false ? was.at : "" }); else if (was.on) await this.api.deliver({ on: false });
+    },
     /** What one other server may owe, by its name on the list; null for what anyone may. */
     trust: ({ id, coin }) => { if (!/^[a-z0-9]{1,200}$/.test(id)) throw new Error("Give its name on the list."); if (coin !== null && !(Number.isSafeInteger(coin) && coin >= 0)) throw new Error("Give a whole number of coin."); this.settings.change((s) => { const l = (s.offer.limits ??= {}); if (coin === null) delete l[id]; else l[id] = coin; }); },
     burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },

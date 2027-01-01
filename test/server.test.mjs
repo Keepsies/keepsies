@@ -107,6 +107,14 @@ test("a box with no address of its own gets one for its public files from a tunn
   assert.equal((await bob.call("deliver", { on: true, gigabytes: 1, address: bob.webURL })).status, 200); assert.ok(!bob.box.tunnel.running, "an address of its own needs no tunnel"); assert.equal((await bob.call("status")).storage.keep.web.at, bob.webURL);
   await bob.call("deliver", { on: true, gigabytes: 1, address: "" }); assert.ok(bob.box.tunnel.wanted); await bob.call("deliver", { on: false }); assert.ok(!bob.box.tunnel.running);
 });
+test("one switch shares a machine's spare space for backups and public files alike, and one switch ends it", { skip: !sdk && "no Lattice SDK here" }, async () => {
+  const st = bob.box.storage; await bob.call("offer", { on: false }); assert.match((await bob.call("share", { on: true, gigabytes: 0 })).error, /at least 1 GB/);
+  assert.equal((await bob.call("share", { on: true, gigabytes: 8 })).status, 200); let k = (await bob.call("status")).storage.keep;
+  assert.deepEqual([k.on, k.bytes, k.web.on, k.web.bytes, k.web.tunnel], [true, 6e9, true, 2e9, true], "a quarter is for public files unless its owner says otherwise"); assert.ok(k.rate > 0);
+  for (let i = 0; i < 100 && !(k = (await bob.call("status")).storage.keep).web.at; i++) await new Promise((r) => setTimeout(r, 50)); assert.match(k.web.at, /trycloudflare/, "and it needs no address from its owner");
+  bob.box.settings.change((x) => { x.offer.servePart = 0; }); await bob.call("share", { on: true, gigabytes: 8 }); k = (await bob.call("status")).storage.keep; assert.deepEqual([k.bytes, k.web.on], [8e9, false]);
+  assert.equal((await bob.call("share", { on: false })).status, 200); k = (await bob.call("status")).storage.keep; assert.deepEqual([k.on, k.web.on, bob.box.tunnel.running], [false, false, false]); assert.ok(st);
+});
 test("Docker volumes are apps too, and a box never backs itself up", async () => {
   const volumes = join(root, "volumes"), own = join(root, "ann/apps/keepsies/data");
   for (const v of ["immich_db", "notes", "a".repeat(64), "empty"]) mkdirSync(join(volumes, v, "_data"), { recursive: true });

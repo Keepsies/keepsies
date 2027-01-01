@@ -36,6 +36,21 @@ You need Docker on a Linux machine: a mini PC, a NAS or a Raspberry Pi will do.
 
 No domain, no VPN, no forwarded port.
 
+### On a Mac
+
+On a Mac with Apple silicon there is no Docker to set up:
+
+```bash
+curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/install.sh && sh install.sh
+```
+
+It brings everything it runs, each part checked against a known hash, keeps it all in
+`~/Library/Application Support/Keepsies`, starts when you log in, and opens its page, which only
+this Mac can reach. It backs up Documents, Desktop and Pictures unless you leave one out; macOS asks
+once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
+
+A Mac that sleeps cannot keep its promises to others: offer room only on one that stays awake.
+
 A Lattice node starts with it and stays on: the network's list, its payments and its
 proofs are on chains it reads itself. It does not mine or host apps until you turn that on.
 

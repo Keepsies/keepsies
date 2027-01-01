@@ -1,7 +1,7 @@
 // The box as a browser sees it, without a node.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,11 +13,13 @@ import { Release } from "../src/web/loader.mjs";
 import { standIn, town } from "./town.mjs";
 const HEARTH = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", SDK = join(HEARTH, "vendor/lattice-sdk.js"), sdk = existsSync(SDK) ? await import(SDK) : null, world = new Map(), ends = [];
 const root = mkdtempSync(join(tmpdir(), "box-")), boxes = [], net = town(root);
-async function make(name) {
+// In place of the tunnel: it says where it is reached, as cloudflared does, and stays.
+const tunnel = join(root, "tunnel"); writeFileSync(tunnel, "#!/bin/sh\necho \"INF |  https://quiet-river-7.trycloudflare.com  |\"\nexec sleep 600\n"); chmodSync(tunnel, 0o755);
+async function make(name, more = {}) {
   const apps = join(root, name, "apps"), disk = join(root, name, "disk"); mkdirSync(join(apps, "notes"), { recursive: true }); mkdirSync(disk); writeFileSync(join(apps, "notes/a.txt"), "remember");
   // In place of its node: one that holds and serves what it is told, as a node's operator API does.
   const node = sdk && await standIn(sdk, world, ends), said = [];
-  const box = new Box({ data: join(root, name, "data"), apps, disk, withNode: false, log: (l) => said.push(l), ledger: { open: net.open, every: 200, ...(node && { hearth: HEARTH, read: node.read, files: (sdk) => new Pinned({ url: node.url, authorization: "Bearer it", sdk }) }) } }); await box.start(); clearTimeout(box.soon);
+  const box = new Box({ data: join(root, name, "data"), apps, disk, webPort: 9, ...more, programs: { cloudflared: tunnel }, withNode: false, log: (l) => said.push(l), ledger: { open: net.open, every: 200, ...(node && { hearth: HEARTH, read: node.read, files: (sdk) => new Pinned({ url: node.url, authorization: "Bearer it", sdk }) }) } }); await box.start(); clearTimeout(box.soon);
   const page = serve(box), keep = box.storage.keeper.listener(), web = box.storage.web(); ends.push(() => { web.closeAllConnections(); web.close(); }); await Promise.all([page, keep, web].map((x) => new Promise((r) => x.listen(0, "127.0.0.1", r))));
   const url = `http://127.0.0.1:${page.address().port}`; let cookie = "";
   const call = async (path, args = {}, headers = {}) => { const r = await fetch(`${url}/api/${path}`, { method: "POST", headers: { "content-type": "application/json", cookie, ...headers }, body: JSON.stringify(args) }); if (r.headers.get("set-cookie")) cookie = r.headers.get("set-cookie").split(";")[0]; return { status: r.status, ...(await r.json()) }; };
@@ -92,6 +94,18 @@ test("a box publishes a folder, another box's node holds and serves it for coin,
   assert.equal((await ann.call("withdraw", { root: rel })).status, 200); assert.ok(!ann.node.pins.has(rel)); assert.deepEqual((await ann.call("status")).storage.published, []);
   net.books.height += 30 * 1440; await look(bob); assert.ok(!bob.node.pins.has(rel), "what is no longer paid for is let go"); assert.equal(Object.keys(bob.node.shares).length, 0);
   assert.equal((await bob.call("deliver", { on: false })).status, 200); await look(bob); assert.equal(net.books.list.get(st.earner.address).web, undefined);
+});
+test("folders named one by one are backed up as apps are, and one that is not there is passed by", async () => {
+  mkdirSync(join(root, "Papers")); writeFileSync(join(root, "Papers/will.txt"), "mine"); const cal = await make("cal", { folders: [join(root, "Papers"), join(root, "nowhere")] });
+  await cal.call("setup", { code: cal.box.code, password: "a long password" }); assert.deepEqual((await cal.call("status")).apps.map((a) => a.name).sort(), ["Papers", "notes"]);
+});
+test("a box with no address of its own gets one for its public files from a tunnel, and gives it up with them", { skip: !sdk && "no Lattice SDK here" }, async () => {
+  const st = bob.box.storage, look = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); };
+  assert.equal((await bob.call("deliver", { on: true, gigabytes: 1, address: "" })).status, 200); let w;
+  for (let i = 0; i < 100 && !(w = (await bob.call("status")).storage.keep.web).at; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(w.at, "https://quiet-river-7.trycloudflare.com"); assert.equal(w.tunnel, true); assert.ok(bob.box.tunnel.running); await look(); assert.deepEqual(net.books.list.get(st.earner.address).web, { at: w.at });
+  assert.equal((await bob.call("deliver", { on: true, gigabytes: 1, address: bob.webURL })).status, 200); assert.ok(!bob.box.tunnel.running, "an address of its own needs no tunnel"); assert.equal((await bob.call("status")).storage.keep.web.at, bob.webURL);
+  await bob.call("deliver", { on: true, gigabytes: 1, address: "" }); assert.ok(bob.box.tunnel.wanted); await bob.call("deliver", { on: false }); assert.ok(!bob.box.tunnel.running);
 });
 test("Docker volumes are apps too, and a box never backs itself up", async () => {
   const volumes = join(root, "volumes"), own = join(root, "ann/apps/keepsies/data");

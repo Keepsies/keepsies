@@ -17,7 +17,7 @@ import { mayCost } from "./shelf.mjs";
 import { KINDLING, MARKET, Storage } from "./storage.mjs";
 import { news, send } from "./alerts.mjs";
 import { checkWindows, mayWork } from "./power.mjs";
-import { runAs } from "./process.mjs";
+import { Kept, runAs } from "./process.mjs";
 
 const hash = promisify(scrypt);
 const text = (v, what, max = 200) => { const t = String(v ?? "").trim(); if (!t || t.length > max) throw new Error(`Give ${what}.`); return t; };
@@ -25,10 +25,10 @@ const zone = (tz) => { try { return typeof tz === "string" && !!new Intl.DateTim
 export const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 
 export class Box {
-  constructor({ data, apps, volumes, disk, keepPort, log = console.log, programs = {}, withNode = true, ledger }) {
+  constructor({ data, apps, volumes, disk, folders = [], keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger }) {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, OWN), "");
-    Object.assign(this, { data, disk, keepPort, log, withNode, busy: null, sessions: new Map(), code: String(randomInt(1e8)).padStart(8, "0") });
+    Object.assign(this, { data, disk, keepPort, webPort, log, withNode, busy: null, sessions: new Map(), code: String(randomInt(1e8)).padStart(8, "0") });
     this.settings = new Store(join(data, "box/settings.json"), SETTINGS);
     this.state = new Store(join(data, "state.json"), STATE);
     const as = runAs(), root = join(data, "node");
@@ -36,7 +36,7 @@ export class Box {
     this.door = new Door({ settings: this.settings, as, log, program: programs.dumbpipe });
     this.backup = new Backup({ url: (place) => place.url ?? this.storage.url, ready: async (place, bytes, step) => { if (place.kind === "network") await this.storage.ready(bytes, step); }, settings: this.settings, state: this.state, log, restic: programs.restic, dirs: {
       // Its settings and its keys, not the chains: the network has those.
-      apps, volumes, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
+      apps, volumes, folders, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
       staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore"), drill: join(data, "drill") } });
     // Friends' boxes were places once. There is one network now.
     if (this.settings.value.places.some((p) => p.kind === "friend")) this.settings.change((s) => { s.places = s.places.filter((p) => p.kind !== "friend"); });
@@ -44,7 +44,13 @@ export class Box {
       files: withNode ? (sdk) => new Pinned({ url: `http://127.0.0.1:${NODE_PORT}`, authorization: () => `Bearer ${this.settings.value.nodeToken}`, sdk }) : null, program: programs.restServer, ...ledger });
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
+    // A box with no address of its own gets one for its public files from a tunnel. It has a new one at each start, which the node then announces.
+    this.tunnel = new Kept("tunnel", { grace: 10_000, command: () => ({ program: programs.cloudflared ?? "cloudflared", args: ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${webPort}`], ...as }), log: (line) => {
+      const at = /https:\/\/[\w-]+\.trycloudflare\.com/.exec(line)?.[0]; if (!at || at === this.settings.value.offer.web?.at || !this.settings.value.offer.web?.tunnel) return;
+      this.settings.change((s) => { s.offer.web.at = at; }); log(`public files are reached at ${at}`); if (this.withNode && this.node.node.running) this.node.restart().catch((e) => log(`node: ${e.message}`)); this.#soon();
+    } });
   }
+  #tunnel() { const { on, tunnel } = this.settings.value.offer.web ?? {}; if (on && tunnel && this.webPort) this.tunnel.start(); else if (this.tunnel.wanted) return this.tunnel.stop(); }
   async start() {
     if (!this.settings.value.power.switchToken) this.settings.change((s) => { s.power.switchToken = randomBytes(24).toString("base64url"); });
     if (this.keepPort) this.door.open(this.keepPort);
@@ -53,6 +59,7 @@ export class Box {
       await this.node.prepare(); this.node.node.start();
       if (this.settings.value.hosting.state !== "off") this.node.seller.start();
     }
+    this.#tunnel();
     if (!this.settings.value.login) this.log(`\n  Setup code: ${this.code}\n  Open this machine's port 8088 in a browser and enter it.\n`);
     this.timer = setInterval(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 60_000);
     this.soon = setTimeout(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 5_000);
@@ -87,7 +94,7 @@ export class Box {
     const busy = this.busy, stopper = this.stopper = new AbortController();
     work({ signal: stopper.signal, step: (text) => { busy.step = text; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
   }
-  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); await Promise.all([this.storage.stop(), this.door.stop(), this.node.stop()]); }
+  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); await Promise.all([this.storage.stop(), this.door.stop(), this.node.stop(), this.tunnel.stop()]); }
 
   async #password(password) { const salt = randomBytes(16); return { salt: salt.toString("hex"), hash: (await hash(password, salt, 32)).toString("hex") }; }
   #session() { const id = randomBytes(32).toString("base64url"); this.sessions.set(id, Date.now() + this.settings.value.signedIn * 24 * 3600_000); return { session: id }; }
@@ -177,11 +184,13 @@ export class Box {
       if (on) {
         if (!s.offer.on) throw new Error("Offer room first: public files are kept at the same price.");
         if (!this.storage.host) throw new Error("This box has no node to hold public files with.");
-        if (!/^https?:$/.test(URL.parse(at)?.protocol ?? "")) throw new Error("Give the address this box's web port is reached at. It starts with https://");
+        if (at && !/^https?:$/.test(URL.parse(at)?.protocol ?? "")) throw new Error("Give the address this box's web port is reached at, starting with https://, or leave it empty for one from a tunnel.");
         const disk = await statfs(this.data), free = disk.bavail * disk.bsize + this.storage.view().keep.web.used; if (!(gigabytes >= 1) || gigabytes * 1e9 > free) throw new Error(`Give at least 1 GB. This disk has ${Math.floor(free / 1e9)} GB to give at most.`);
       }
-      this.settings.change((x) => { x.offer.web = on ? { ...was, on: true, bytes: Math.round(gigabytes * 1e9), at } : { ...was, on: false }; });
-      if (this.withNode && this.node.node.running && (on ? at : "") !== (was.on ? was.at : "")) await this.node.restart();
+      // With no address given a tunnel gives one, which is known only once it runs.
+      this.settings.change((x) => { x.offer.web = on ? { ...was, on: true, bytes: Math.round(gigabytes * 1e9), tunnel: !at, at: at || (was.tunnel ? was.at : "") } : { ...was, on: false }; });
+      await this.#tunnel(); const now = this.settings.value.offer.web;
+      if (this.withNode && this.node.node.running && (now.on ? now.at : "") !== (was.on ? was.at : "")) await this.node.restart();
       this.#soon();
     },
     /** Makes a release of an app's folder, or of one inside it, and hires keepers to serve it. budget: coin a block for all of them together. */

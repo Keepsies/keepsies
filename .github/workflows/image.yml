@@ -75,3 +75,15 @@ jobs:
         with: { images: 'ghcr.io/${{ github.repository }}${{ matrix.suffix }}', tags: 'type=semver,pattern={{version}}' }
       - uses: docker/build-push-action@v7
         with: { context: ., target: '${{ matrix.target }}', platforms: '${{ matrix.platforms }}', push: true, tags: '${{ steps.meta.outputs.tags }}', labels: '${{ steps.meta.outputs.labels }}' }
+  # A version tag also makes the release that the Mac's installer is fetched from.
+  installer:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [test, gpu, mac]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -q "^VERSION=$GITHUB_REF_NAME$" mac/install.sh
+      - run: gh release create "$GITHUB_REF_NAME" mac/install.sh --title "$GITHUB_REF_NAME" --generate-notes
+        env: { GH_TOKEN: '${{ github.token }}' }
+

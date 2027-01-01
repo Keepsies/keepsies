@@ -46,7 +46,7 @@ curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/instal
 
 It brings everything it runs, each part checked against a known hash, keeps it all in
 `~/Library/Application Support/Keepsies`, starts when you log in, and opens its page, which only
-this Mac can reach. It backs up Documents, Desktop and Pictures unless you leave one out; macOS asks
+this Mac can reach and so asks for no code and no password. It backs up Documents, Desktop and Pictures unless you leave one out; macOS asks
 once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
 
 A Mac that sleeps cannot keep its promises to others: offer room only on one that stays awake.

@@ -35,6 +35,8 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard" } = {})
       if (path.startsWith("/api/")) {
         if (req.method !== "POST") return send(res, 405, { error: "POST" });
         if (!own) return send(res, 403, { error: "another site's page asked" });
+        // With no password, the name the page was asked for must be this machine's own: another site's name pointed here is not.
+        if (box.local && !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "")) return send(res, 403, { error: "asked for by another name" });
         const name = path.slice(5), open = Object.hasOwn(box.open, name) && box.open[name], call = open || (Object.hasOwn(box.api, name) && box.api[name]);
         if (!call) return send(res, 404, { error: "no such call" });
         if (!open && !signedIn) return send(res, 401, { error: "sign in" });

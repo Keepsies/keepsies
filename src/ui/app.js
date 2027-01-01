@@ -63,7 +63,7 @@ const pages = {
       el("p", { class: "soft" }, "Leave out what you could get again, such as films, or footage: you pay for every GB."),
       el("p", { class: "soft" }, "This box's own settings and keys are backed up too.")));
     out.push(card("Recovery key", el("p", {}, "The only way to open your backups if this box is lost. Nobody can make it again."),
-      shown.key ? el("pre", { class: "key" }, shown.key) : form([field("Your password, to show it", { name: "password", type: "password", autocomplete: "current-password" })], "Show", async (v) => { shown.key = (await call("showKey", v)).key; setTimeout(() => { shown.key = null; draw(); }, 60000); })));
+      shown.key ? el("pre", { class: "key" }, shown.key) : form(local ? [] : [field("Your password, to show it", { name: "password", type: "password", autocomplete: "current-password" })], "Show", async (v) => { shown.key = (await call("showKey", v)).key; setTimeout(() => { shown.key = null; draw(); }, 60000); })));
     return out;
   },
   publish() {
@@ -215,8 +215,10 @@ async function draw() {
   top_.replaceChildren(el("h1", {}, s.name), el("nav", {}, Object.entries({ backup: "Backup", earn: "Earn", publish: "Publish", power: "Power and mining", hosting: "Hosting", node: "Node", settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === page && "page" }, v))));
   main.replaceChildren(...pages[page]().flat().filter(Boolean));
 }
+let local = false;
 async function start() {
-  const h = await call("hello"); top_.replaceChildren(el("h1", {}, h.setUp ? h.name : `Set up ${NAME}`));
+  const h = await call("hello"); if (h.local) { await call("enter", { tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); local = true; return draw(); }
+  top_.replaceChildren(el("h1", {}, h.setUp ? h.name : `Set up ${NAME}`));
   main.replaceChildren(card(null, h.setUp ? form([field("Password", { name: "password", type: "password", autocomplete: "current-password", required: true })], "Sign in", (v) => call("login", v))
     : form([field("Setup code, from the container's log", { name: "code", inputMode: "numeric", autocomplete: "off", required: true }), field("A name for this box", { name: "name", value: "My box", required: true }), field("Choose a password, 10 characters or more", { name: "password", type: "password", minLength: 10, autocomplete: "new-password", required: true })], "Set up", (v) => call("setup", { ...v, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }))));
 }

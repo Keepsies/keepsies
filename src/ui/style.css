@@ -13,7 +13,7 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 h2 { font-size: 18px; margin: 0 0 6px; } h3 { font-size: 16px; margin: 0; }
 p { margin: 0 0 10px; } .soft { color: var(--soft); font-size: 14px; } .bad { color: var(--bad); } .warn { color: var(--warn); } .good { color: var(--go); }
 ul { list-style: none; margin: 8px 0; padding: 0; } li { border-top: 1px solid var(--line); padding: 10px 0; }
-.in { margin-left: 18px; }
+form + p { margin-top: 10px; } .in { margin-left: 18px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .row > :first-child { flex: 1; min-width: 180px; }
 label { display: block; margin: 10px 0; } label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 input, textarea, select, button { font: inherit; color: inherit; }

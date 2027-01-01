@@ -47,7 +47,7 @@ export class Storage {
   /** Public files, both ways: what this box's node holds and serves for apps, and what this box has published. */
   async #files() {
     if (!this.files || !existsSync(this.sdk)) return; const sdk = await import(this.sdk), node = this.files(sdk), s = () => this.settings.value;
-    this.host = new Host({ settings: this.settings, state: new Store(join(this.data, "web.json"), { accounts: {}, releases: {} }), money: this.earner, node, read: this.read, count: this.keeper.count, log: this.log }); await this.host.start(); this.asked = this.host.listener();
+    this.host = new Host({ settings: this.settings, state: new Store(join(this.data, "web.json"), { accounts: {}, releases: {} }), money: this.earner, node, read: this.read, count: this.keeper.count, log: this.log }); this.asked = this.host.listener(); // nothing is asked of the node here: it starts after this
     this.publisher = new Publisher({ state: new Store(join(this.data, "box/releases.json"), { releases: {} }), node, sdk, ledger: this.purse, count: this.#one, not: [this.earner.address], log: this.log,
       wants: () => ({ wanted: s().mirrors, ahead: s().paidAhead, slow: s().slowPart / 100, away: s().awayFor, back: s().backAfter, over: s().over, maxRate: s().maxRate }) });
   }

@@ -341,8 +341,8 @@ gains the blocks on every chain its node mines; the box gets what its own work w
 - A box that has started a backup and is short of what `ahead` blocks cost works at the first sponsor on the list that pays, with `workThreads` threads (1 to begin with, 0 for never), and stops once it has enough.
 - The chain's rules, the keepers and the deals need no change: coin arrives at the box's own address, and is paid as any other.
 
-`test/work.test.mjs` has the rules and `test/server.test.mjs` a box from nothing to its first backup. `test/work.mjs` runs a real sponsor on private chains: it takes and
-credits the work every time, but its payout arrived in one run of five. On those chains every share is itself a block, and most are refused as past, so the sponsor owes more than it
-earns; whether that is all of it is not settled. Not to be relied on before that test passes every time, on a chain whose blocks take more work than a share.
+`test/work.test.mjs` has the rules and `test/server.test.mjs` a box from nothing to its first backup. `test/work.mjs` runs a real sponsor on private chains, and an
+address with no coin is paid every time. Whoever runs a sponsor keeps its folder: what it owes and has sent is there. It pays an address all of what it owes or nothing, so one
+that owes an address more than its own balance does not pay it until it has that much.
 Not built: a keeper's box running a sponsor itself (lattice-sponsor has no ARM build for Linux), and kindling earned the same way for a new keeper's name.
 

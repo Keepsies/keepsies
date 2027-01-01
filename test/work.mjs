@@ -11,10 +11,11 @@ import { join } from "node:path";
 import { Work } from "../src/work.mjs";
 import { market, onChains } from "./private.mjs";
 
-const BASE = 26640;
+const BASE = Number(process.env.BASE ?? 26640);
 await onChains(BASE, async ({ root, sdk, as, send, until, say, ends }) => {
   const chain = join(root, "chain"), key = join(root, "sponsor.key"), at = `http://127.0.0.1:${BASE + 9}`; execFileSync(process.env.LATTICE, ["key", "generate", "--out", key]); chmodSync(key, 0o600);
-  const log = openSync(join(root, "sponsor.log"), "a"), c = spawn(process.env.SPONSOR, ["--node", `http://127.0.0.1:${BASE + 1}`, "--cookie-file", join(chain, "chains/Nexus/.cookie"), "--key", key, "--port", String(BASE + 9), "--share-work", "2^12", "--payout-at", "1", "--coin-depth", "1"], { stdio: ["ignore", log, log] }), gone = once(c, "exit"); ends.unshift(async () => { c.kill(); await gone; });
+  // It keeps what it owes and what it has sent in the folder it runs in. In one that is used again it waits for a payment of a chain that is gone, and pays nobody.
+  const log = openSync(join(root, "sponsor.log"), "a"), c = spawn(process.env.SPONSOR, ["--node", `http://127.0.0.1:${BASE + 1}`, "--cookie-file", join(chain, "chains/Nexus/.cookie"), "--key", key, "--port", String(BASE + 9), "--share-work", "2^12", "--payout-at", "1", "--coin-depth", "1"], { cwd: root, stdio: ["ignore", log, log] }), gone = once(c, "exit"); ends.unshift(async () => { c.kill(); await gone; });
   const terms = await until("the sponsor", async () => (await fetch(`${at}/terms`)).json()); assert.equal(terms.payoutAt, "1");
   // What it pays out comes from its own account, which its blocks fill: until one does, it is lent some.
   await send(market, [{ to: terms.address, amount: 500n }]);

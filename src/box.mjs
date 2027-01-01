@@ -26,7 +26,7 @@ const zone = (tz) => { try { return typeof tz === "string" && !!new Intl.DateTim
 export const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 
 export class Box {
-  constructor({ data, apps, volumes, disk, folders = [], browse, local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger, reach }) {
+  constructor({ data, apps, volumes, disk, folders = [], browse, chooser, local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger, reach }) {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, OWN), "");
     Object.assign(this, { data, disk, local, keepPort, webPort, log, withNode, busy: null, });
@@ -41,7 +41,7 @@ export class Box {
     this.outside = !reach;
     this.backup = new Backup({ url: (place) => place.url ?? this.storage.url, ready: async (place, bytes, step) => { if (place.kind === "network") await this.storage.ready(bytes, step); }, settings: this.settings, state: this.state, log, restic: programs.restic, dirs: {
       // Its settings and its keys, not the chains: the network has those.
-      apps, volumes, folders, start: browse, data, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
+      apps, volumes, folders, start: browse, chooser, data, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
       staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore"), drill: join(data, "drill") } });
     // Friends' boxes were places once. There is one network now.
     if (this.settings.value.places.some((p) => p.kind === "friend")) this.settings.change((s) => { s.places = s.places.filter((p) => p.kind !== "friend"); });
@@ -147,7 +147,7 @@ export class Box {
       return {
         name: s.boxName, address: s.address, machine: this.machines.n, machines: Object.entries(this.machines.list()).map(([n, m]) => ({ n: Number(n), name: m.name })), devices: (s.devices ?? []).map(({ id, name, at }) => ({ id, name, at })), keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
         safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
-        apps: ((named) => this.backup.apps().map((name) => ({ name, ...named.get(name), on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })))(this.backup.named()), home: this.backup.dirs.start ?? null,
+        apps: ((named) => this.backup.apps().map((name) => ({ name, ...named.get(name), on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })))(this.backup.named()), home: this.backup.dirs.start ?? null, dialog: !!this.backup.dirs.chooser,
         alerts: { ...s.alerts, error: st.alertError },
         places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, ...st.places[p.id] })),
         storage: { ...this.storage.view(), spare: this.spare },
@@ -258,6 +258,7 @@ export class Box {
     chooseApp: ({ name, on }) => { if (!this.backup.apps().includes(name)) throw new Error("No such app."); this.settings.change((s) => { s.skipApps = s.skipApps.filter((a) => a !== name); if (!on) s.skipApps.push(name); }); },
     /** Choosing a folder to add: the folders in one, then the one that is added. Where the box sees its owner's own folders, not in a container. */
     browse: ({ path } = {}) => this.backup.browse(path),
+    pickFolder: async () => ({ name: await this.backup.pickFolder() }),
     addFolder: ({ path }) => ({ name: this.backup.addFolder(path) }),
     removeFolder: ({ name }) => this.backup.removeFolder(name),
     folders: async ({ app, path }) => ({ folders: await this.backup.folders(app, path) }),

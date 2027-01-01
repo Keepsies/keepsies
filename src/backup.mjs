@@ -69,10 +69,10 @@ export class Backup {
    */
   async pickFolder() { const path = await this.ask("Choose a folder for Keepsies to protect"); return path ? this.addFolder(path) : null; }
   /** What the machine's own folder dialog says, or null when it was closed. */
-  async ask(prompt) {
+  async ask(prompt, signal) {
     const [program, ...args] = this.dirs.chooser?.(prompt) ?? []; if (!program) throw new Error("This machine has no folder dialog to open.");
     if (this.picking) throw new Error("The folder dialog is open already. Look for it behind this window.");
-    this.picking = true; let r; try { r = await run(program, args); } finally { this.picking = false; }
+    this.picking = true; let r; try { r = await run(program, args, { signal }); } finally { this.picking = false; }
     const path = r.out.trim(); return r.code === 0 && path ? path : null;
   }
   /** Takes one its owner added off the list. What was backed up of it stays where it is. */
@@ -139,6 +139,9 @@ export class Backup {
     if (/HTTP response \(507\)/.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
     if (EXIT[r.code] === "gone") throw new BackupError("gone", `There is no backup at ${place.name}.`);
     if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another recovery key.`);
+    // A machine that was switched off while it cleared old backups leaves its lock, and no backup would ever work again. This takes away
+    // only the locks of programs that are gone.
+    if (EXIT[r.code] === "busy" && !options.again) { await run(this.program, ["unlock"], { env: this.#env(place) }); return this.restic(place, args, { ...options, again: true }); }
     if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use.`);
     throw new BackupError("failed", said || `restic ended with ${r.code}`);
   }
@@ -237,7 +240,7 @@ export class Backup {
   }
   async snapshots(place) {
     await this.reach(place);
-    const list = JSON.parse((await this.restic(place, ["snapshots", "--json"])).out) ?? [];
+    const list = JSON.parse((await this.restic(place, ["snapshots", "--no-lock", "--json"])).out) ?? [];
     return list.map((x) => ({ id: x.id, time: x.time, app: (x.tags ?? []).find((t) => t.startsWith("app="))?.slice(4), paths: x.paths })).filter((x) => x.app).sort((a, b) => b.time.localeCompare(a.time));
   }
   /** Restores one app into a new folder under `restore`, databases in their places. Never over a live app. */

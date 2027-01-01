@@ -56,7 +56,7 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard", home =
         if (!signedIn || !own) return send(res, 401, { error: "sign in" });
         if (!(Number(other[1]) in box.machines.list())) return send(res, 404, { error: "no such machine" });
         const { origin, cookie, host, ...headers } = req.headers;
-        return pass(req, res, `${await box.machines.reach(Number(other[1]), box.machines.key)}${other[2]}`, { ...headers, authorization: `Bearer ${box.machines.token}` }, SLOW.has(other[2]) ? 600_000 : undefined);
+        return pass(req, res, `${await box.machines.reach(Number(other[1]), box.machines.key)}${other[2]}`, { ...headers, authorization: `Bearer ${box.machines.token}` }, SLOW.has(other[2]) || other[2].startsWith("/back/") ? 600_000 : undefined);
       }
       // A file that was got back, once: gone from here when it was sent whole.
       if (path.startsWith("/back/")) {

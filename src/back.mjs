@@ -1,9 +1,10 @@
 // Gets one file or folder back: finds it in any backup, and puts it where its owner says. Nothing that is there is ever replaced.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, normalize } from "node:path";
 
+const PART = ".keepsies-";
 /** Read as it is, though restic knows patterns. */
 const plain = (x) => x.replace(/[\\*?[\]]/g, "\\$&");
 const day = (time) => new Date(time).toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric" });
@@ -11,35 +12,59 @@ const day = (time) => new Date(time).toLocaleDateString("en", { day: "numeric", 
 const READ = ["--no-lock"];
 /** What a page can still show. */
 const MOST = 200;
+/** What a small machine can read at once of what a search finds. */
+const READS = 64 * 2 ** 20;
+/** As one means it: whatever its case, and however its accents are written down, which differs between machines. */
+const same = (x) => x.normalize("NFC").toLowerCase();
+/** Also a link that leads nowhere is something. */
+const there = (path) => { try { lstatSync(path); return true; } catch (e) { if (e.code === "ENOENT") return false; throw e; } };
 
 export class Back {
-  constructor({ backup, dir, log = () => {} }) { Object.assign(this, { backup, dir, log, now: null }); rmSync(dir, { recursive: true, force: true }); }
-
-  /** The place to read from: a disk before the network, and the first that answers. */
-  async #place() {
-    const places = [...this.backup.settings.value.places].sort((a, b) => (b.kind === "disk") - (a.kind === "disk")); let wrong;
-    for (const place of places) try { await this.backup.reach(place); return place; } catch (e) { wrong ??= e; }
-    throw wrong ?? new Error("Nothing is backed up yet.");
+  constructor({ backup, dir, log = () => {} }) { Object.assign(this, { backup, dir, log, now: null, mark: `${dir}.part` }); rmSync(dir, { recursive: true, force: true });
+    // What was half got when this machine stopped.
+    try { const part = readFileSync(this.mark, "utf8"); if (basename(part).startsWith(PART)) rmSync(part, { recursive: true, force: true }); rmSync(this.mark); } catch (e) { if (e.code !== "ENOENT") log(`half got: ${e.message}`); }
   }
-  /** Every backup of what its owner protects, newest first. This box's own files hold its key, so they are not among them. */
-  async #backups(place) { return (await this.backup.snapshots(place)).filter((x) => x.app !== "_box"); }
+
+  get #places() { return [...this.backup.settings.value.places].sort((a, b) => (b.kind === "disk") - (a.kind === "disk")); }
+  /** What a place holds of what its owner protects. This box's own files hold its key, so they are not among it. None yet is no fault. */
+  async #in(place) {
+    try { return (await this.backup.snapshots(place)).filter((x) => x.app !== "_box").map((x) => ({ ...x, place })); }
+    catch (e) { if (e.kind === "gone" && !this.backup.state.value.places[place.id]?.made) return []; throw e; }
+  }
+  /** Every backup in every place that answers, newest first, for one place may have what another never had; and what is wrong with the others. */
+  async #backups() {
+    const missed = [], all = (await Promise.all(this.#places.map((p) => this.#in(p).catch((e) => { missed.push(e.message); return []; })))).flat().sort((a, b) => b.time.localeCompare(a.time));
+    if (!all.length) throw new Error(missed[0] ?? "Nothing is backed up yet."); return { all, missed };
+  }
+  /** One backup, from a disk if one has it: what is at hand waits for no network. */
+  async #one(id, app) {
+    let wrong; for (const p of this.#places) try { const x = (await this.#in(p)).find((y) => y.id === id && y.app === app); if (x) return x; } catch (e) { wrong ??= e; }
+    throw wrong ?? new Error("That backup is not there any more.");
+  }
   /** Where a thing may lie in a backup: in the app's folder, and, for its databases, in the copies made of them. */
   #roots(snapshot) { return [...snapshot.paths].sort((a, b) => a.includes("/staging/") - b.includes("/staging/")); }
   #inside(path) { const p = normalize(String(path || ".")).replace(/\/+$/, ""); if (isAbsolute(p) || p.split("/")[0] === ".." || p.includes("\0")) throw new Error("No such folder."); return p === "." ? "" : p; }
-  async #read(place, args) { const out = []; await this.backup.restic(place, [...args.slice(0, 1), ...READ, "--json", ...args.slice(1)], { onLine: (l) => { out.push(l); } }); return out; }
+  async #read(place, args, signal) { const out = []; await this.backup.restic(place, [...args.slice(0, 1), ...READ, "--json", ...args.slice(1)], { signal, onLine: (l) => { out.push(l); } }); return out; }
 
   /**
-   * Files and folders whose name holds these words, in every backup: [{ app, path, folder, gone, versions: [{ id, time, changed, bytes }] }].
-   * A version is a file as it was until it changed; `gone`: the newest backup has it no more.
+   * Files and folders whose name holds these words, in every backup: [{ app, path, folder, gone, versions: [{ id, time, changed, bytes, place }] }].
+   * A version is a file as it was until it changed; `gone`: the newest backup has it no more. `missed`: what kept a place from being looked in.
    */
   async seek(name) {
     const words = String(name ?? "").trim(); if (!words || words.length > 200) throw new Error("Type a part of its name.");
-    const place = await this.#place(), all = await this.#backups(place);
-    return this.#grouped(all, await this.#find(place, ["-i", `*${plain(words)}*`]), (p) => basename(p).toLowerCase().includes(words.toLowerCase()));
+    const { all, missed } = await this.#backups(), found = await this.#find(all, missed, ["NFC", "NFD"].map((form) => `*${plain(words.normalize(form))}*`), ["-i"]);
+    return { ...this.#grouped(all, found, (p) => same(basename(p)).includes(same(words))), missed };
   }
-  async #find(place, args) { return JSON.parse((await this.#read(place, ["find", ...args])).join("") || "[]") ?? []; }
+  async #find(all, missed, patterns, how = []) {
+    return (await Promise.all([...new Set(all.map((x) => x.place))].map(async (place) => {
+      try { return JSON.parse((await this.backup.restic(place, ["find", ...READ, "--json", ...how, ...new Set(patterns)], { most: READS })).out || "[]") ?? []; }
+      catch (e) { if (e.kind === "much") throw new Error("Too many things are called that. Type more of the name."); missed.push(e.message); return []; }
+    }))).flat();
+  }
+  /** Where a backup is, said only when there is more than one place. */
+  #at(all) { const many = new Set(all.map((x) => x.place)).size > 1; return (x) => many ? x.place.name : undefined; }
   #grouped(all, found, wanted) {
-    const by = new Map(all.map((x) => [x.id, x])), newest = new Map(), things = new Map();
+    const at = this.#at(all), by = new Map(all.map((x) => [x.id, x])), newest = new Map(), things = new Map();
     for (const x of all) if (!newest.has(x.app)) newest.set(x.app, x.id);
     for (const { snapshot, matches } of found.filter((f) => by.has(f.snapshot)).sort((a, b) => by.get(b.snapshot).time.localeCompare(by.get(a.snapshot).time))) {
       const { id, app, time } = by.get(snapshot), roots = this.#roots(by.get(snapshot)), seen = new Set();
@@ -48,7 +73,7 @@ export class Back {
         const root = roots.find((r) => m.path.startsWith(`${r}/`)); if (!root) continue;
         const path = m.path.slice(root.length + 1), key = `${app}\0${path}`; if (!wanted(path) || seen.has(key)) continue; seen.add(key);
         if (!things.has(key)) things.set(key, { app, path, folder: m.type === "dir", gone: id !== newest.get(app), versions: [] });
-        const t = things.get(key), last = t.versions.at(-1), v = { id, time, changed: m.mtime, bytes: m.size ?? 0 };
+        const t = things.get(key), last = t.versions.at(-1), v = { id, time, changed: m.mtime, bytes: m.size ?? 0, place: at(by.get(snapshot)) };
         // The same file in an older backup is no other version of it. What a folder holds may differ with no sign of it on the folder.
         if (t.folder || !last || last.changed !== v.changed || last.bytes !== v.bytes) t.versions.push(v);
       }
@@ -58,25 +83,25 @@ export class Back {
   }
   /** One thing in every backup it is in, as `seek` says it. */
   async versions({ app, path }) {
-    const at = this.#inside(path), place = await this.#place(), all = (await this.#backups(place)).filter((x) => x.app === app); if (!at || !all.length) throw new Error("That is in no backup.");
-    const roots = new Set(all.flatMap((x) => x.paths)), { found } = this.#grouped(all, await this.#find(place, [...roots].map((r) => plain(`${r}/${at}`))), (p) => p === at);
-    if (!found.length) throw new Error("That is in no backup."); return found[0];
+    const at = this.#inside(path), { all: every, missed } = await this.#backups(), all = every.filter((x) => x.app === app); if (!at || !all.length) throw new Error("That is in no backup.");
+    const roots = new Set(all.flatMap((x) => x.paths)), { found } = this.#grouped(all, await this.#find(all, missed, [...roots].map((r) => plain(`${r}/${at}`))), (p) => p === at);
+    if (!found.length) throw new Error(missed[0] ?? "That is in no backup."); return found[0];
   }
-  /** What a backup holds, to look through: the protected folders with no app, else what is in one. { backup, backups: [{ id, time }], things: [{ app, path, folder, bytes, changed }] }. */
+  /** What a backup holds, to look through: the protected folders with no app, else what is in one. { backup, backups: [{ id, time, place }], missed, things: [{ app, path, folder, bytes, changed }] }. */
   async look({ app, path, id } = {}) {
-    const place = await this.#place(), all = await this.#backups(place);
-    if (!app) return { things: [...new Set(all.map((x) => x.app))].sort().map((x) => ({ app: x, path: "", folder: true })) };
-    const mine = all.filter((x) => x.app === app), snapshot = id ? mine.find((x) => x.id === id) : mine[0], at = this.#inside(path); if (!snapshot) throw new Error("That backup is not there any more.");
+    const { all, missed } = await this.#backups(), where = this.#at(all);
+    if (!app) return { missed, things: [...new Set(all.map((x) => x.app))].sort().map((x) => ({ app: x, path: "", folder: true })) };
+    const mine = all.filter((x) => x.app === app), snapshot = id ? mine.find((x) => x.id === id) : mine[0], at = this.#inside(path); if (!snapshot) throw new Error(missed[0] ?? "That backup is not there any more.");
     const things = new Map(); let any = false;
     for (const root of this.#roots(snapshot)) {
       const dir = at ? `${root}/${at}` : root;
-      for (const line of await this.#read(place, ["ls", snapshot.id, dir])) {
+      for (const line of await this.#read(snapshot.place, ["ls", snapshot.id, dir])) {
         let n; try { n = JSON.parse(line); } catch { continue; } if (n.struct_type !== "node") continue; if (n.path === dir) { any = true; continue; }
         if (["file", "dir"].includes(n.type) && dirname(n.path) === dir) things.set(n.name, { app, path: n.path.slice(root.length + 1), folder: n.type === "dir", bytes: n.size ?? 0, changed: n.mtime });
       }
     }
     if (!any) throw new Error("It is not in this backup. Try another date.");
-    return { backup: { id: snapshot.id, time: snapshot.time }, backups: mine.map((x) => ({ id: x.id, time: x.time })), things: [...things.values()].sort((a, b) => b.folder - a.folder || a.path.localeCompare(b.path)) };
+    return { backup: { id: snapshot.id, time: snapshot.time }, missed, backups: mine.map((x) => ({ id: x.id, time: x.time, place: where(x) })), things: [...things.values()].sort((a, b) => b.folder - a.folder || a.path.localeCompare(b.path)) };
   }
 
   /** What is being got, or was last: for the page. */
@@ -89,42 +114,50 @@ export class Back {
     if (this.now && ["asking", "getting"].includes(this.now.state)) throw new Error("It is still getting something back. Wait until that is done.");
     const at = this.#inside(path); if (!app || app === "_box") throw new Error("That is in no backup.");
     const now = this.now = { name: at ? basename(at) : String(app), app, state: where ? "asking" : "getting", since: Date.now() };
-    rmSync(this.dir, { recursive: true, force: true });
-    (async () => {
-      let to = null; if (where && !(to = await where(now.name))) { this.now = null; return; }
-      now.state = "getting"; await this.#get(now, { app, at, id }, to); now.state = "done"; now.at = Date.now();
+    rmSync(this.dir, { recursive: true, force: true }); const { signal } = this.stopper = new AbortController();
+    this.job = (async () => {
+      let to = null; if (where && !(to = await where(now.name, signal))) { this.now = null; return; }
+      now.state = "getting"; await this.#get(now, { app, at, id }, to, signal); now.state = "done"; now.at = Date.now();
     })().catch((e) => {
+      if (signal.aborted) { this.now = null; return; }
       const said = /no space left/i.test(e.message) ? "There is no room for it there." : ["EPERM", "EACCES", "EROFS"].includes(e.code) || /permission denied|operation not permitted/i.test(e.message) ? "This machine does not let Keepsies write there. Choose another folder." : e.message;
       this.log(`getting one back: ${e.message}`); Object.assign(now, { state: "failed", error: said, at: Date.now() });
     });
   }
-  async #get(now, { app, at, id }, to) {
-    const place = await this.#place(), snapshot = (await this.#backups(place)).find((x) => x.id === id && x.app === app); if (!snapshot) throw new Error("That backup is not there any more.");
+  async #get(now, { app, at, id }, to, signal) {
+    const snapshot = await this.#one(id, app), { place } = snapshot;
     const up = at ? dirname(at) === "." ? "" : dirname(at) : null, kinds = [];
     for (const root of this.#roots(snapshot)) {
       let thing; if (up === null) thing = { type: "dir" };
-      else try { for (const line of await this.#read(place, ["ls", snapshot.id, `${root}/${at}`])) { const n = JSON.parse(line); if (n.path === `${root}/${at}`) thing = n; } } catch (e) { if (e.kind !== "failed") throw e; }
+      else try { for (const line of await this.#read(place, ["ls", snapshot.id, `${root}/${at}`], signal)) { const n = JSON.parse(line); if (n.path === `${root}/${at}`) thing = n; } } catch (e) { if (e.kind !== "failed") throw e; }
       if (thing) kinds.push({ root, ...thing });
     }
     if (!kinds.length) throw new Error("It is not in this backup. Try another date."); if (!kinds.every((k) => ["file", "dir"].includes(k.type))) throw new Error("That is neither a file nor a folder.");
     const folder = kinds[0].type === "dir", waits = !to && !folder, dir = to ?? (folder ? this.backup.dirs.restore : this.dir); mkdirSync(dir, { recursive: true });
     const disk = await statfs(dir); if (!folder && kinds[0].size > disk.bavail * disk.bsize) throw new Error("There is no room for it there.");
     // Got whole beside where it goes, and only then given its name: a half of it never looks like the thing.
-    const part = join(realpathSync(dir), `.keepsies-${randomBytes(6).toString("hex")}`), got = join(part, folder ? "all" : now.name);
+    const part = join(realpathSync(dir), `${PART}${randomBytes(6).toString("hex")}`), got = join(part, folder ? "all" : now.name);
     try {
-      mkdirSync(part, { mode: 0o700 });
-      if (folder) for (const { root } of kinds) await this.backup.restic(place, ["restore", ...READ, `${snapshot.id}:${at ? `${root}/${at}` : root}`, "--target", got]);
-      else { const { root } = kinds.at(-1); await this.backup.restic(place, ["restore", ...READ, `${snapshot.id}:${up ? `${root}/${up}` : root}`, "--include", `/${plain(now.name)}`, "--target", part]); }
+      writeFileSync(this.mark, part, { mode: 0o600 }); mkdirSync(part, { mode: 0o700 });
+      if (folder) for (const { root } of kinds) await this.backup.restic(place, ["restore", ...READ, `${snapshot.id}:${at ? `${root}/${at}` : root}`, "--target", got], { signal });
+      else { const { root } = kinds.at(-1); await this.backup.restic(place, ["restore", ...READ, `${snapshot.id}:${up ? `${root}/${up}` : root}`, "--include", `/${plain(now.name)}`, "--target", part], { signal }); }
       if (!existsSync(got)) throw new Error("It did not come back from this backup. Try another date.");
-      const end = folder ? "" : extname(now.name), stem = end ? now.name.slice(0, -end.length) : now.name;
-      let name = now.name; for (let n = 1; existsSync(join(dir, name)); n++) name = `${stem} (${day(snapshot.time)}${n > 1 ? `, ${n}` : ""})${end}`;
+      signal.throwIfAborted(); const end = folder ? "" : extname(now.name); let stem = end ? now.name.slice(0, -end.length) : now.name;
+      let name = now.name; for (let n = 1; there(join(dir, name)); n++) {
+        const more = ` (${day(snapshot.time)}${n > 1 ? `, ${n}` : ""})${end}`;
+        // No disk takes a longer name.
+        while (Buffer.byteLength(stem + more) > 255) stem = [...stem].slice(0, -1).join("");
+        name = stem + more;
+      }
       renameSync(got, join(dir, name)); Object.assign(now, { bytes: folder ? undefined : statSync(join(dir, name)).size, time: snapshot.time });
       if (waits) { now.id = randomBytes(16).toString("hex"); now.file = join(dir, name); } else { now.name = name; now.where = dir.replace(/(.)\/+$/, "$1"); }
-    } finally { rmSync(part, { recursive: true, force: true }); }
+    } finally { rmSync(part, { recursive: true, force: true }); rmSync(this.mark, { force: true }); }
   }
   /** The file that waits under this id: { path, name }, or null. */
   waiting(id) { return this.now?.id && this.now.id === id && existsSync(this.now.file) ? { path: this.now.file, name: this.now.name } : null; }
   /** It was downloaded whole: nothing of it stays here. */
   taken(id) { if (this.now?.id === id) { rmSync(this.dir, { recursive: true, force: true }); this.now = null; } }
-  async stop() { rmSync(this.dir, { recursive: true, force: true }); }
+  /** Stops getting what is being got, or closes the dialog that asks for a folder. Nothing of it stays. */
+  async cancel() { if (this.now && ["asking", "getting"].includes(this.now.state)) { this.stopper.abort(); await this.job; } }
+  async stop() { await this.cancel(); rmSync(this.dir, { recursive: true, force: true }); }
 }

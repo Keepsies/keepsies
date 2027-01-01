@@ -51,8 +51,12 @@ backup format and no cryptography.
   for by folder and date. It goes where its owner says, by the machine's own folder dialog or
   as a download. Nothing is replaced: the date is put behind a name that is taken, because
   the one that is there may be the better one. Reading takes no lock, so it never waits for a
-  backup. The box's own settings hold the key and are not in any of this. No previews, no
+  backup. Every place is looked
+  in, since one may have what another never had, and one that does not answer is named. The box's own settings hold the key and are not in any of this. No previews, no
   putting back over the original, no search inside files.
+- **Locks of the dead.** A machine that is switched off while it clears old backups leaves a
+  lock, and every later backup would fail. So a backup that finds one takes away the locks
+  of programs that are gone, which restic can tell, and tries once more.
 - **Practise restoring.** Each month it restores a few files and compares them.
 - **The fire drill.** The owner starts it, with the key typed from paper. It uses no
   cache and nothing else kept here: it finds the keepers on the list with that key, as a

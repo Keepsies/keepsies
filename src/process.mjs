@@ -1,4 +1,5 @@
 // Runs programs: once, or kept running.
+import { constants } from "node:buffer";
 import { spawn } from "node:child_process";
 import { connect, createServer } from "node:net";
 import { createInterface } from "node:readline";
@@ -13,18 +14,22 @@ export function runAs(env = process.env) {
   return uid > 0 && process.getuid?.() === 0 ? { uid, gid: gid || uid } : {};
 }
 
-/** Runs a program to its end: { code, out, err }. Never throws for its exit code. */
-export function run(program, args, { env = {}, cwd, input, as = {}, onLine, signal } = {}) {
+/**
+ * Runs a program to its end: { code, out, err }. Never throws for its exit code. Throws when it was stopped by `signal`, once it has
+ * really ended, or when it says more than `most`: as much as one string holds, unless told.
+ */
+export function run(program, args, { env = {}, cwd, input, as = {}, onLine, signal, most = constants.MAX_STRING_LENGTH } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"], signal, ...as });
-    let out = "", err = "", rest = "";
+    let out = "", err = "", rest = "", wrong = null;
     child.stdout.setEncoding("utf8").on("data", (d) => {
-      if (!onLine) { out += d; return; }
+      if (wrong) return; if (out.length + rest.length + d.length > most) { wrong = Object.assign(new Error("It is too much to read at once."), { kind: "much" }); child.kill(); return; }
+      if (!onLine) { out += d; return; } if (!d.includes("\n")) { rest += d; return; }
       const lines = (rest + d).split("\n"); rest = lines.pop(); lines.forEach(onLine);
     });
     child.stderr.setEncoding("utf8").on("data", (d) => { err = (err + d).slice(-20000); });
-    child.on("error", reject);
-    child.on("close", (code, sig) => { if (rest && onLine) onLine(rest); resolve({ code: code ?? 128, signal: sig, out, err }); });
+    child.on("error", (e) => { if (e.name === "AbortError") wrong = e; else reject(e); });
+    child.on("close", (code, sig) => { if (wrong) { reject(wrong); return; } if (rest && onLine) onLine(rest); resolve({ code: code ?? 128, signal: sig, out, err }); });
     child.stdin.on("error", () => {});
     child.stdin.end(input);
   });

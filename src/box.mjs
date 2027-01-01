@@ -298,8 +298,9 @@ export class Box {
     versions: (what) => this.back.versions(what),
     getBack: ({ ask, ...what }) => {
       if (ask && !this.backup.dirs.chooser) throw new Error("This machine has no folder dialog to open.");
-      this.back.get(what, ask ? (name) => this.backup.ask(`Choose where to put ${name}`) : null);
+      this.back.get(what, ask ? (name, signal) => this.backup.ask(`Choose where to put ${name}`, signal) : null);
     },
+    stopBack: () => this.back.cancel(),
     snapshots: async ({ id }) => ({ snapshots: await this.backup.snapshots(this.#place(id)) }),
     restore: ({ id, snapshot }) => { const p = this.#place(id); if (!/^[0-9a-f]{64}$/.test(snapshot)) throw new Error("No such backup."); this.job("restore", p, () => this.backup.restore(p, snapshot)); },
     timetable: async ({ windows, always }) => { const clean = checkWindows(windows); this.settings.change((s) => { s.power.windows = clean; s.power.always = !!always; }); this.#soon(); },

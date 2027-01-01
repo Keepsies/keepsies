@@ -16,7 +16,7 @@ let sayTimer; const say = (text) => { const s = document.getElementById("say"); 
 async function call(name, args = {}) {
   let r; try { r = await fetch(`api/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) }); } catch { throw new Error("This box does not answer."); }
   const value = await r.json();
-  if (r.status === 401 && name !== "login" && name !== "showKey") { start(); throw new Error("Sign in again."); }
+  if (r.status === 401 && name !== "pair") { start(); throw new Error("This device is not paired with this box."); }
   if (!r.ok) throw new Error(value.error); return value;
 }
 /** A button that does one call, says how it went and draws the page again. */
@@ -63,7 +63,7 @@ const pages = {
       el("p", { class: "soft" }, "Leave out what you could get again, such as films, or footage: you pay for every GB."),
       el("p", { class: "soft" }, "This box's own settings and keys are backed up too.")));
     out.push(card("Recovery key", el("p", {}, "The only way to open your backups if this box is lost. Nobody can make it again."),
-      shown.key ? el("pre", { class: "key" }, shown.key) : form(local ? [] : [field("Your password, to show it", { name: "password", type: "password", autocomplete: "current-password" })], "Show", async (v) => { shown.key = (await call("showKey", v)).key; setTimeout(() => { shown.key = null; draw(); }, 60000); })));
+      shown.key ? el("pre", { class: "key" }, shown.key) : form([], "Show", async (v) => { shown.key = (await call("showKey", v)).key; setTimeout(() => { shown.key = null; draw(); }, 60000); })));
     return out;
   },
   publish() {
@@ -140,12 +140,15 @@ const pages = {
   settings() {
     return [card("This box", form([field("Name", { name: "name", value: s.name, maxLength: 60 }), field("Address where other boxes reach it (empty: they find each other)", { name: "address", value: s.address, placeholder: "http://mybox.example:8089" })], "Save", (v) => call("name", v), "Saved."),
       el("p", { class: "soft" }, "Boxes connect straight to each other, encrypted, from behind any router. Give an address only to use a VPN or tunnel of your own: publish port 8089 in the Compose file. Never expose this page, port 8088, to the internet.")),
+    !local && card("Devices", el("p", {}, "Each phone or computer is paired once and then remembered. There is no password."),
+      el("ul", {}, s.devices.map((d) => el("li", {}, `${d.name}, since ${new Date(d.at).toLocaleDateString()} `, button("Remove", () => call("unpair", { id: d.id }), { ask: "That device must be paired again to open this page." })))),
+      shown.code ? el("p", {}, "On the other device, open this page and enter ", el("strong", {}, shown.code), ". It works once.") : button("Add a device", async () => { shown.code = (await call("pairCode")).code; })),
     card("Alerts", el("p", {}, s.alerts.url ? "On." : "Off: trouble shows only on this page."), s.alerts.error && el("p", { class: "bad" }, `The last alert was not delivered: ${s.alerts.error}. It tries again every minute.`),
       form([el("label", {}, "Send to", el("select", { name: "kind" }, el("option", { value: "ntfy", selected: s.alerts.kind === "ntfy" }, "ntfy, an app for phones"), el("option", { value: "webhook", selected: s.alerts.kind === "webhook" }, "Home Assistant or another webhook"))),
         field("Address (empty: off)", { name: "url", value: s.alerts.url, placeholder: "https://ntfy.sh/a-long-name-nobody-can-guess", spellcheck: false })], "Send a test and save", (v) => call("alerts", v), "Saved."),
       el("p", { class: "soft" }, "Says when a backup is in trouble or solved, and when your coin runs low. Messages name your apps; anyone who knows an ntfy.sh address can read them.")),
     card("When to back up", form([choices("backup").slice(0, 2), more("backup", choices("backup").slice(2))], "Save", (v) => call("choose", { group: "backup", ...v }), "Saved.")),
-    card("Alerts and signing in", form(choices("alerts"), "Save", (v) => call("choose", { group: "alerts", ...v }), "Saved."), form(choices("box"), "Save", (v) => call("choose", { group: "box", ...v }), "Saved."))];
+    card("Alert choices", form(choices("alerts"), "Save", (v) => call("choose", { group: "alerts", ...v }), "Saved."))];
   },
 };
 const WHAT = { backup: "backing up", check: "checking a copy", practise: "a practice restore", tidy: "deleting old backups", restore: "restoring", drill: "a fire drill", find: "looking for your backup", mend: "making lost pieces again" };
@@ -219,8 +222,9 @@ let local = false;
 async function start() {
   const h = await call("hello"); if (h.local) { await call("enter", { tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); local = true; return draw(); }
   top_.replaceChildren(el("h1", {}, h.setUp ? h.name : `Set up ${NAME}`));
-  main.replaceChildren(card(null, h.setUp ? form([field("Password", { name: "password", type: "password", autocomplete: "current-password", required: true })], "Sign in", (v) => call("login", v))
-    : form([field("Setup code, from the container's log", { name: "code", inputMode: "numeric", autocomplete: "off", required: true }), field("A name for this box", { name: "name", value: "My box", required: true }), field("Choose a password, 10 characters or more", { name: "password", type: "password", minLength: 10, autocomplete: "new-password", required: true })], "Set up", (v) => call("setup", { ...v, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }))));
+  main.replaceChildren(card(h.setUp ? "Pair this device" : null, el("p", {}, h.setUp ? "Enter the code this box shows now: on the Settings page of a device already paired, or in the box's log. You do this once for each device." : "Enter the code in the box's log. This device is then remembered: there is no password."),
+    form([field("Code", { name: "code", inputMode: "numeric", autocomplete: "off", required: true }), !h.setUp && field("A name for this box", { name: "name", value: "My box", required: true }), field("A name for this device", { name: "device", value: navigator.userAgentData?.platform || navigator.platform || "A device", required: true })].filter(Boolean),
+      "Pair", async (v) => { await call("pair", { ...v, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); await draw(); })));
 }
 addEventListener("hashchange", () => { shown = {}; draw().catch((e) => say(e.message)); });
 // Kept fresh, but never under someone's fingers.

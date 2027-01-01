@@ -117,7 +117,8 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   and messages are written, a block as the time a price is for, how old a signed request may be, 200 pieces asked for at once.
   Or it is how machines work: time-outs, how often to look for news, what fits in memory. Shares worked out of a choice, such as looking twice within
   the days a keeper may be away, follow it. And the
-  page's own safety is not for sale: 10 characters for a password, a second for a wrong one.
+  page's own safety is not for sale: a device is paired once with a code that works once, a wrong one costs a second, and there is no password.
+  A page only its own machine can reach is open to that machine.
   An owner hires none that can be asked for a
   shorter time than it may be away: it could go silent and never be asked.
 - **Waiting has a price, and a promise not to keep one waiting is enforced.** The blocks to answer are

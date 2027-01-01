@@ -157,8 +157,9 @@ export class Backup {
     for (const id of (await ask("list", "locks")).split("\n").filter((x) => /^[0-9a-f]{64}$/.test(x))) {
       let time; try { time = Date.parse(JSON.parse(await ask("cat", "lock", id)).time); } catch (e) { if (signal?.aborted) throw e; continue; }
       if (!(Date.now() - time > DEAD)) continue;
-      if (place.kind === "disk") rmSync(join(place.path, "locks", id), { force: true });
-      else await fetch(`${this.url(place).replace(/\/*$/, "")}/locks/${id}`, { method: "DELETE", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) }).catch(() => signal?.throwIfAborted());
+      const gone = place.kind === "disk" ? (() => { try { rmSync(join(place.path, "locks", id), { force: true }); return true; } catch { return false; } })()
+        : await fetch(`${this.url(place).replace(/\/*$/, "")}/locks/${id}`, { method: "DELETE", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) }).then((x) => x.ok || x.status === 404, () => { signal?.throwIfAborted(); return false; });
+      if (!gone) throw new BackupError("locked", `A lock left at ${place.name} by a backup that was cut off could not be taken away, so nothing new can be saved there. Check that this machine may still write to it.`);
       took = true;
     }
     return took;

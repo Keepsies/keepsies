@@ -13,10 +13,9 @@ import { Count } from "./count.mjs";
 import { Keeper } from "./keeper.mjs";
 import { Ledger } from "./ledger.mjs";
 import { Network, WANTS, times, usualRate } from "./network.mjs";
+import { cost as costOf } from "./deal.mjs";
 import { BackupError } from "./backup.mjs";
 import { codeFor } from "./spread.mjs";
-import { cost as costOf } from "./deal.mjs";
-import { Work } from "./work.mjs";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 export const MARKET = process.env.MARKET ?? "Nexus/keepsies", KINDLING = process.env.KINDLING ?? "Nexus/kindling";
@@ -24,7 +23,7 @@ export const MARKET = process.env.MARKET ?? "Nexus/keepsies", KINDLING = process
 export class Storage {
   /** node: the public read address of this box's node, and read its port; files(sdk): a Pinned on that node, for public files, when there is one; open: makes a Ledger. */
   constructor({ data, settings, state, door, node, read, files = null, hearth = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", program, as, log = () => {}, open = Ledger.open, day, blockMs, every = 5000 }) {
-    Object.assign(this, { data, settings, state, door, log, every, read, files, sdk: join(hearth, "vendor/lattice-sdk.js"), make: (key) => open({ hearth, node, market: MARKET, kindling: KINDLING, key, day, blockMs }), seen: {}, at: {}, alone: new Count() });
+    Object.assign(this, { data, settings, state, door, log, every, read, files, sdk: join(hearth, "vendor/lattice-sdk.js"), make: (key) => open({ hearth, node, market: MARKET, kindling: KINDLING, key, day, blockMs }), seen: {}, at: {}, need: 0, mines: false, alone: new Count() });
     this.members = new Store(join(data, "box/network.json"), { members: {}, disputes: {}, dropped: {} });
     this.keeper = new Keeper({ dir: join(data, "keep"), settings, state: new Store(join(data, "keeper.json"), { accounts: {} }), program, as, log });
   }
@@ -62,7 +61,7 @@ export class Storage {
     await this.open(); if (!this.network || this.ticking) return; this.ticking = true;
     const part = async (name, f) => { try { await f(); delete this.seen[name]; } catch (e) { if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
     try {
-      await part("coin", () => this.#count(now)); if (this.on && this.settings.value.started) this.#work();
+      await part("coin", () => this.#count(now));
       if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now));
       // At no fixed times: a keeper that knew when it is looked at could be fast just then.
       if (Object.keys(this.publisher?.releases ?? {}).length && now >= (this.at.look ?? 0)) await part("publishing", async () => { this.at.look = now + this.settings.value.lookEvery * MINUTE * (0.5 + Math.random()); await this.publisher.round(); });
@@ -84,7 +83,7 @@ export class Storage {
     await keeper.tick(); await keeper.watch(); const web = this.host?.offer; if (web?.on || Object.keys(this.host?.accounts ?? {}).length) await this.host.tick();
     if (this.offer.on && await earner.balance() < this.offer.lend / 4 && await this.purse.balance() > 2 * this.offer.lend && now - (this.at.lent ?? 0) >= HOUR) { this.at.lent = now; await this.purse.pay([{ to: earner.address, amount: this.offer.lend }]); return; }
     const at = this.settings.value.address || this.door.ticket; if (this.offer.on && !at) throw new Error("This box is still connecting to the internet.");
-    const entry = this.offer.on ? { at, rate: this.offer.rate, free: Math.floor(keeper.free() / 1e9) * 1e9, ...keeper.promises(), ...(web?.on && web.at && { web: { at: web.at } }), ...(this.offer.work?.at && { work: { at: this.offer.work.at } }) } : null, what = JSON.stringify(entry && { ...entry, free: 0 });
+    const entry = this.offer.on ? { at, rate: this.offer.rate, free: Math.floor(keeper.free() / 1e9) * 1e9, ...keeper.promises(), ...(web?.on && web.at && { web: { at: web.at } }) } : null, what = JSON.stringify(entry && { ...entry, free: 0 });
     if (this.at.what !== what || now - this.at.listed >= HOUR) { await earner.publish(entry); this.at.what = what; this.at.listed = now; this.at.list = 0; keeper.listed = !!entry; }
     else { const to = await earner.balance() < this.offer.fees ? earner.address : this.purse.address; await keeper.collect(to); await this.host?.collect(to); }
   }
@@ -99,34 +98,23 @@ export class Storage {
     });
     this.rounding = r; return r;
   }
-  /** Coin that is missing to pay the keepers `ahead` blocks: what the backup costs a block now, or will by what it weighs and what is usual. */
-  short() {
-    const { cost = 0, credit = 0 } = this.network?.left() ?? {}, { usual, times } = this.cost(), each = cost || costOf((this.state.value.weight ?? 0) * times, usual);
-    return Math.max(0, Math.ceil(each * this.settings.value.ahead - (this.counted?.coin ?? 0) - Math.max(0, credit) - (this.working?.owed ?? 0)));
-  }
+  /** Whether this machine mines the coin its own backup is short of: it has a node (`mines`, said by the box), and its owner lets it. */
+  get earns() { return !!this.mines && this.on && this.settings.value.started && this.settings.value.workThreads > 0; }
   /**
-   * A box with too little coin earns it with work, at a sponsor that a keeper on the list names, until it has what it is short of. One that pays nothing, or does not answer,
-   * is passed by. It stops by itself: nothing is earned beyond what the backup needs.
+   * Coin to mine for, 0 when there is enough: what the last payment that failed would have taken, and enough to last as long as its owner wants to be warned before.
+   * A backup's cost is what its keepers take for a block, or will by what it weighs and what is usual.
    */
-  #work() {
-    const threads = this.settings.value.workThreads, sponsors = (this.list ?? []).filter((e) => e.work).map((e) => e.work.at); if (this.working?.busy || !threads || !sponsors.length || !this.short()) return;
-    const state = this.working = { busy: true, owed: 0, at: null, tried: 0, handed: 0 };
-    (async () => {
-      for (const at of sponsors) try {
-        const w = new Work({ at, chain: MARKET, address: this.purse.address, threads, log: this.log }); if (!(await w.terms()).pays) continue; state.at = at;
-        // What is owed and not paid out yet counts, or it would work on while the payment is on its way.
-        const look = setInterval(async () => { try { state.owed = (await w.earned()).earned; this.counted = { ...this.counted, coin: await this.purse.balance() }; } catch {} }, this.every);
-        try { await w.earn(() => { Object.assign(state, { tried: w.tried, handed: w.handed }); return this.stopped || !this.short(); }); } finally { clearInterval(look); state.owed = 0; }
-        break;
-      } catch (e) { this.log(`work at ${at}: ${e.message}`); }
-    })().finally(() => { state.busy = false; });
+  short() {
+    if (!this.earns || this.counted?.coin === undefined) return 0;
+    const { cost = 0, credit = 0 } = this.network?.left() ?? {}, { usual, times } = this.cost(), { ahead, low } = this.settings.value, each = cost || costOf((this.state.value.weight ?? 0) * times, usual);
+    return Math.max(0, this.need - this.counted.coin, Math.ceil(each * Math.max(ahead, low) - credit - this.counted.coin));
   }
   /** Before a backup: enough keepers, each paid, and each having seen it. */
   async ready(bytes, step = () => {}, { wait = this.settings.value.payWait * MINUTE, every = this.every } = {}) {
     await this.open(); const { network } = this;
     if (!Object.keys(network.members).length) { step("looking for keepers"); await this.find(); }
     // Short of coin, what was paid before still counts: a backup goes on for as long as there is credit.
-    let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; short = new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
+    this.need = 0; let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs. It then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
     step("hiring keepers"); await paying(() => this.#round(Date.now(), bytes));
     const count = Object.keys(network.members).length, { begin } = network; if (count < begin) throw new BackupError("few", `The network has ${count ? `only ${count}` : "no"} keepers for you yet. It takes ${begin} to begin.`);
     step("waiting for the payment to arrive");
@@ -157,25 +145,26 @@ export class Storage {
     const h = this.host, web = { on: false, bytes: 0, at: "", tunnel: false, ...this.settings.value.offer.web, able: !!h, releases: Object.keys(h?.releases ?? {}).length, used: Object.values(h?.releases ?? {}).reduce((n, r) => n + r.bytes, 0), accounts: Object.keys(h?.accounts ?? {}).length };
     const me = this.earner?.address, mine = this.list?.find((e) => e.id === me), k = this.keeper, burned = this.list?.reduce((n, e) => n + e.burned, 0), held = this.network ? Object.entries(this.network.members) : [];
     return {
-      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
+      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
       listed: this.list?.length, hireable: this.network && this.list?.filter((e) => this.network.suits(e)).length,
       keepers: held.map(([id, m]) => ({ id, rate: m.deal.rate, room: m.deal.room, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
       keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine,
         accounts: Object.keys(k.accounts).length, limits: this.offer.limits ?? {}, room: Object.values(k.accounts).reduce((n, a) => n + a.room, 0), used: Object.values(k.accounts).reduce((n, a) => n + a.used, 0), earned: k.earned(), web },
-      published: this.publisher?.view() ?? [], canPublish: !!this.publisher, working: this.working ? { ...this.working, short: this.short() } : null,
+      published: this.publisher?.view() ?? [], canPublish: !!this.publisher,
     };
   }
   /** What is wrong, as Backup.issues says it. */
   issues() {
-    const list = [], { credit = 0, cost = 0 } = this.network?.left() ?? {}, { low } = this.settings.value, coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);
+    const list = [], { credit = 0, cost = 0 } = this.network?.left() ?? {}, { ahead, low } = this.settings.value, coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);
     if (this.on && this.settings.value.started) {
       if (this.seen.network) list.push({ key: "network", text: `The network: ${this.seen.network}`, patient: true });
-      if (this.working?.busy) list.push({ key: "working", text: "This box is earning what its backup costs with its own work. Nothing is needed from you.", patient: true });
-      else if (cost && coin !== undefined && coin + credit < low * cost) list.push({ key: "coin", text: `Your coin pays for less than ${low.toLocaleString("en")} more blocks of backups, about ${Math.round(low / 1440)} days: ${coin} left, and 1,440 blocks cost ${Math.ceil(cost * 1440)}.` });
+      // One that earns its own keeps `low` blocks, so less than it pays ahead says that the earning does not keep up.
+      const few = this.earns ? Math.min(ahead, low) : low;
+      if (cost && coin !== undefined && coin + credit < few * cost) list.push({ key: "coin", text: `Your coin pays for less than ${few.toLocaleString("en")} more blocks of backups, about ${Math.round(few / 1440)} days: ${coin} left, and 1,440 blocks cost ${Math.ceil(cost * 1440)}.` });
     }
     if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: `Keeping for others: ${this.seen.keeping}`, patient: true });
     if (mine?.broken) list.push({ key: "broken", text: "This box did not show a piece it was asked for in time. Nobody hires it until it does." });
     return list;
   }
-  async stop() { this.stopped = true; this.server?.closeAllConnections(); this.server?.close(); await this.keeper.stop(); }
+  async stop() { this.server?.closeAllConnections(); this.server?.close(); await this.keeper.stop(); }
 }

@@ -1,4 +1,3 @@
 data/
 .env
 rules/target/
-lattice-sponsor-*.json

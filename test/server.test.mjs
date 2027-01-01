@@ -10,7 +10,7 @@ import { serve } from "../src/server.mjs";
 import { existsSync } from "node:fs";
 import { Pinned } from "../src/pinned.mjs";
 import { Release } from "../src/web/loader.mjs";
-import { sponsor, standIn, town } from "./town.mjs";
+import { standIn, town } from "./town.mjs";
 const HEARTH = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", SDK = join(HEARTH, "vendor/lattice-sdk.js"), sdk = existsSync(SDK) ? await import(SDK) : null, world = new Map(), ends = [];
 const root = mkdtempSync(join(tmpdir(), "box-")), boxes = [], net = town(root);
 // In place of the tunnel: it says where it is reached, as cloudflared does, and stays.
@@ -116,15 +116,14 @@ test("a box publishes a folder, another box's node holds and serves it for coin,
   net.books.height += 30 * 1440; await look(bob); assert.ok(!bob.node.pins.has(rel), "what is no longer paid for is let go"); assert.equal(Object.keys(bob.node.shares).length, 0);
   assert.equal((await bob.call("deliver", { on: false })).status, 200); await look(bob); assert.equal(net.books.list.get(st.earner.address).web, undefined);
 });
-test("a new box with no coin earns what its first backup costs with its own work, then stops", { skip: !sdk && "no Lattice SDK here" }, async () => {
-  const gil = await make("gil", { local: true }), st = gil.box.storage, tick = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); };
-  await Promise.all(["p", "q", "r"].map((n) => net.keeper(n))); await gil.call("enter"); const { key } = await gil.call("makeKey"); await gil.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await gil.call("useNetwork");
-  const s = await sponsor(ends, { worth: 2, easy: 20_000, count: 5_000_000, payoutAt: 4, pay: (to, coin) => net.give(to, coin) }), [k] = net.books.list.keys(); net.books.list.set(k, { ...net.books.list.get(k), work: { at: s.at } });
-  await tick(); assert.equal(st.working, undefined, "not before its owner started a backup"); await gil.call("backUp"); let v = await settled(gil); assert.equal(v.places[0].error.kind, "coin");
-  await tick(); assert.ok(st.short() > 0); assert.ok(st.working.busy); assert.match((await gil.call("status")).safety.reasons.join(), /earning what its backup costs/);
-  for (let i = 0; i < 600 && st.working.busy; i++) await new Promise((r) => setTimeout(r, 50)); assert.equal(st.working.busy, false); assert.equal(st.short(), 0); const had = net.has("m", st.purse.address); assert.ok(had > 0); assert.equal(had, s.paid[st.purse.address], "paid to its own address");
-  const asked = s.asked; await tick(); await new Promise((r) => setTimeout(r, 300)); assert.equal(s.asked, asked, "with enough it asks for no more work");
-  await gil.call("backUp"); v = await settled(gil); assert.ok(v.places[0].saved, JSON.stringify(v.places)); gil.box.settings.change((x) => { x.workThreads = 0; x.ahead *= 1000; }); await tick(); assert.ok(st.short() > 0); await new Promise((r) => setTimeout(r, 200)); assert.equal(s.asked, asked, "and ngilr when its owner said so");
+test("a machine with no coin mines what its first backup costs, and the backup then starts by itself", async () => {
+  const gil = await make("gil", { local: true }), st = gil.box.storage, tick = async () => { st.at = {}; while (st.ticking) await new Promise((r) => setTimeout(r, 10)); await st.tick(); };
+  st.mines = true; await Promise.all(["p", "q", "r"].map((n) => net.keeper(n))); await gil.call("enter"); const { key } = await gil.call("makeKey"); await gil.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await gil.call("useNetwork");
+  await tick(); assert.equal(st.short(), 0, "nothing is mined before its owner started a backup"); await gil.call("backUp"); let v = await settled(gil);
+  assert.equal(v.places[0].error.kind, "earning"); assert.match(v.safety.reasons.join(), /nothing is needed from you/); assert.ok(!/Not enough coin/.test(JSON.stringify(v.safety)), "and its owner gets no alarm");
+  await tick(); const need = st.short(); assert.ok(need > 0); await gil.box.tick(); assert.equal(gil.box.busy, null, "it is not tried again while the coin is missing");
+  net.give(st.purse.address, need); st.at = {}; await gil.box.tick(); await gil.box.tick(); assert.equal(gil.box.busy?.what, "backup", "it starts with no click once the coin is there"); v = await settled(gil); assert.ok(v.places[0].saved, JSON.stringify(v.places));
+  gil.box.settings.change((x) => { x.low *= 1e6; }); await tick(); assert.ok(st.short() > 0, "it mines again when the coin would not last as long as its owner wants"); gil.box.settings.change((x) => { x.workThreads = 0; }); assert.equal(st.short(), 0, "and never when its owner said so");
 });
 test("machines that hold the same key are one person's: each has its own number and keys, and any shows and manages any other", { skip: !sdk && "no Lattice SDK here" }, async () => {
   const key = ann.box.settings.value.recoveryKey; assert.ok(key && ann.box.settings.value.keyConfirmed); await atHome(ann);

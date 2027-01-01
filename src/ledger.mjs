@@ -16,11 +16,11 @@ export const ANSWERS = 40; // in one transaction: what they add for good stays u
 export function parseEntry(id, text) {
   try {
     if (text.length > 2048) return null; // each box reads the whole list
-    const { at, rate, free, answer = ANSWER, hold = HOLD, proof = PROOF, web = null, work = null } = JSON.parse(text);
+    const { at, rate, free, answer = ANSWER, hold = HOLD, proof = PROOF, web = null } = JSON.parse(text);
     if (!(/^[a-z0-9]{40,2000}$/.test(at) || /^https?:$/.test(URL.parse(at)?.protocol ?? "")) || !mayCost(rate) || !Number.isSafeInteger(free) || free < 0 || !mayTake(answer) || !mayTake(hold) || !mayTake(proof)) return null;
     // web: where it serves public files. One not in order takes nothing from the rest.
-    const serves = web && /^https?:$/.test(URL.parse(web.at)?.protocol ?? ""), sponsors = work && /^https?:$/.test(URL.parse(work.at)?.protocol ?? ""); // work: where its sponsor pays coin for work
-    return { id, at, rate, free, answer, hold, proof, ...(serves && { web: { at: web.at } }), ...(sponsors && { work: { at: work.at } }) };
+    const serves = web && /^https?:$/.test(URL.parse(web.at)?.protocol ?? "");
+    return { id, at, rate, free, answer, hold, proof, ...(serves && { web: { at: web.at } }) };
   } catch { return null; }
 }
 export class Ledger {
@@ -92,7 +92,7 @@ export class Ledger {
   /** Pays several at once: [{ to, amount }], in whole coin. */
   async pay(payments, chain = this.market) {
     const need = payments.reduce((n, p) => n + p.amount, Number(this.fee)), has = await this.balance(this.address, chain);
-    if (has < need) throw Object.assign(new Error(`It takes ${need} coin and there is ${has}.`), { kind: "coin" });
+    if (has < need) throw Object.assign(new Error(`It takes ${need} coin and there is ${has}.`), { kind: "coin", need });
     await this.#send({ actions: [], payments: payments.map(({ to, amount }) => ({ to, amount: BigInt(amount) })) }, chain);
   }
   /**

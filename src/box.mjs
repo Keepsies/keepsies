@@ -49,6 +49,7 @@ export class Box {
     if (this.settings.value.places.some((p) => p.kind === "friend")) this.settings.change((s) => { s.places = s.places.filter((p) => p.kind !== "friend"); });
     this.storage = new Storage({ data, settings: this.settings, state: this.state, door: this.door, node: `http://127.0.0.1:${PUBLIC_READ}`, read: PUBLIC_READ, as, log,
       files: withNode ? (sdk) => new Pinned({ url: `http://127.0.0.1:${NODE_PORT}`, authorization: () => `Bearer ${this.settings.value.nodeToken}`, sdk }) : null, program: programs.restServer, ...ledger });
+    this.storage.mines = withNode;
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
     // A box with no address of its own gets one for its public files from a tunnel. It has a new one at each start, which the node then announces.
@@ -87,13 +88,17 @@ export class Box {
     this.machines.sync().catch((e) => this.log(`machines: ${e.message}`));
     // What the page proposes to share: half of what is free. Its owner says how much.
     try { const d = await statfs(this.data); this.spare = Math.floor(d.bavail * d.bsize / 2); } catch {}
-    if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.earner?.address }); }
+    if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); 
+      const { purse, earner } = this.storage; await this.node.mine(allowed, this.chains, { [MARKET]: purse?.address, [KINDLING]: earner?.address }, this.storage.short() ? { chain: MARKET, threads: this.settings.value.workThreads, address: purse.address } : null);
+    }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
     if (!this.busy && this.storage.mend) return this.job("mend", null, () => this.storage.repair());
-    const due = !this.busy && this.backup.due(Date.now(), allowed);
+    const due = !this.busy && (this.#earned() ? { what: "backup" } : this.backup.due(Date.now(), allowed));
     if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.backup.backUp(o) : this.backup[due.what](due.place));
   }
+  /** A backup waited for coin, and what it takes is there. */
+  #earned() { const { counted, need } = this.storage; return counted?.coin >= need && this.settings.value.places.some(({ id }) => this.state.value.places[id]?.error?.kind === "earning"); }
   /** Tells the owner what is new and wrong, or fixed. Kept as told only once it was sent; else tried again next minute. */
   async alert(now = Date.now()) {
     const { alerts, boxName } = this.settings.value, st = this.state.value; if (!alerts.url || this.alerting) return;

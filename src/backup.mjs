@@ -11,15 +11,7 @@ import { findDatabases } from "./databases.mjs";
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const SNAPSHOT = join(dirname(fileURLToPath(import.meta.url)), "snapshot-sqlite.mjs");
 const CHECK = join(dirname(fileURLToPath(import.meta.url)), "check-sqlite.mjs");
-const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no I, O, 0 or 1
-
-/** 160 random bits, written to be copied by hand. */
-export const newKey = () => [...randomBytes(32)].map((b) => ALPHABET[b & 31]).join("").match(/.{4}/g).join("-");
-export function cleanKey(text) {
-  const key = String(text).toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (key.length !== 32 || [...key].some((c) => !ALPHABET.includes(c))) throw new Error("A recovery key is 8 groups of 4 letters and digits.");
-  return key.match(/.{4}/g).join("-");
-}
+export { newKey, cleanKey } from "./words.mjs";
 /** Marks a folder as a box's own data, which no box backs up as an app. */
 export const OWN = ".keepsies-data";
 const filesIn = (dir) => { try { return readdirSync(dir).length; } catch { return 0; } };

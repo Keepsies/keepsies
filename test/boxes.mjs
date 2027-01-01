@@ -15,7 +15,7 @@ await onChains(26640, async ({ root, node, HEARTH, send, until, say, ends }) => 
     const b = new Box({ data: join(dir, "data"), apps, withNode: false, log: process.env.LOUD ? (l) => say(name, l) : () => {}, ledger: { hearth: HEARTH, node, day: 40, blockMs: 40, every: 1000 } }); await b.start(); clearInterval(b.timer); clearTimeout(b.soon);
     const server = b.storage.keeper.listener().listen(0, "127.0.0.1"); await once(server, "listening"); const timer = setInterval(() => b.tick().catch((e) => say(name, e.message)), 1500);
     ends.unshift(async () => { clearInterval(timer); server.closeAllConnections(); server.close(); await b.stop(); });
-    if (key) b.api.useKey({ key }); else { const made = b.api.makeKey().key; b.api.confirmKey({ end: made.slice(-9) }); } b.api.name({ name, address: `http://127.0.0.1:${server.address().port}` }); await b.storage.open(); return b;
+    if (key) b.api.useKey({ key }); else { const made = b.api.makeKey().key; b.api.confirmKey({ end: made.split(" ").slice(-2).join(" ") }); } b.api.name({ name, address: `http://127.0.0.1:${server.address().port}` }); await b.storage.open(); return b;
   }
   const done = async (b) => { await until("the job", () => !b.busy, 80); assert.ok(b.last.ok, b.last.error); return b.api.status(); };
   const [ann, ...keepers] = await Promise.all(["ann", "k1", "k2", "k3", "k4", "k5"].map((n) => box(n))); say("six boxes run");

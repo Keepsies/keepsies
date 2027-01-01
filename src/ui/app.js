@@ -176,8 +176,8 @@ function drillCard() {
     el("p", { class: "soft" }, "It downloads everything, which can take hours. The daily backup waits until it ends."));
 }
 function keyCard() {
-  if (shown.newKey) return card("Write this down on paper", el("p", {}, "If this box is lost, this key opens your backups. Without it they are gone: nobody else has it."), el("pre", { class: "key" }, shown.newKey),
-    form([field("Type its last two groups, from the paper", { name: "end", autocomplete: "off", required: true })], "I have it on paper", async (v) => { await call("confirmKey", v); shown.newKey = null; }));
+  if (shown.newKey) return card("Write these twelve words on paper", el("p", {}, "They are your key: they open your backups, join your other machines, and open what you earn in a Lattice wallet. Nobody else has them, and nobody can make them again."), el("pre", { class: "key" }, shown.newKey),
+    form([field("Type its last two words, from the paper", { name: "end", autocomplete: "off", required: true })], "I have it on paper", async (v) => { await call("confirmKey", v); shown.newKey = null; }));
   if (shown.found) return card("Your machines", shown.found.length ? el("p", {}, "These hold that key and answer now.") : el("p", { class: "warn" }, "No other machine of yours answers. If this is your first or your only one, go on. Otherwise turn one of them on and look again: two machines must not take the same place."),
     button(shown.found.length ? "Add this machine to them" : "Go on as my first machine", async () => { await call("join", { key: shown.key2 }); shown.found = shown.key2 = null; }, { kind: "go" }),
     shown.found.map((m) => el("p", {}, button(`Take the place of ${m.name}, which is lost`, async () => { await call("join", { key: shown.key2, replace: m.n }); shown.found = shown.key2 = null; await call("useNetwork"); say("Now press Look for my backup."); }, { ask: `${m.name} must never run again with this key.` }))),

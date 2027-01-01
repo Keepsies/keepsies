@@ -68,8 +68,9 @@ Experimental: it has not run on a real card yet.
 
 ## Back up
 
-1. **Make your recovery key** and write it on paper. It is the only way back if the
-   box is lost, and everything else comes from it: your coin, and your key at each keeper.
+1. **Make your key** and write it on paper: twelve words, as a wallet's are. It is the only
+   way back if the box is lost, and everything else comes from it: your coin, your key at each
+   keeper, and your other machines. The same words in a Lattice wallet show what each machine earned.
 2. **Use the network**, and send some of the network's coin to the address it shows. A box
    that mines or keeps for others earns its own.
 3. **Look at what it will send and what it costs**, leave out what you could get

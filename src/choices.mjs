@@ -29,6 +29,7 @@ export const CHOICES = {
     askMost: [640, "Fee to offer at most for it, times the usual", 1, MANY],
     payWait: [15, "Minutes a backup waits for its payment to arrive", 1, MANY],
     low: [21 * DAY, "Say so when the coin lasts fewer blocks than", 0, BLOCKS],
+    workThreads: [1, "Processor threads that earn coin with work while there is too little (0: never)", 0, 255],
   },
   /** What a keeper promises, and how it runs its business. The first three are on its public entry. */
   keeper: {

@@ -328,3 +328,21 @@ which is what the backup is for.
 - How often two homes connect directly, and how fast iroh's public relays are when
   they do not. They are free and promise nothing; a relay of our own is the way out.
 - How a phone fares with the three apps over weeks.
+
+## A box with no coin pays with work
+
+Decided 2027-01-01. A new box has no coin, and a backup costs coin. It earns its first with work, and nobody gives it any.
+
+lattice-sponsor, which an operator runs beside a node, is already a pay-per-share pool: it hands out a part of its node's next block to try, counts each
+near miss at its chance of being the block times the block's reward, and pays an address in coin once it has earned the sponsor's `--payout-at`. The sponsor
+gains the blocks on every chain its node mines; the box gets what its own work was worth on this one. So there is no grant to abuse and no credit to lose.
+
+- A keeper's list entry may have `work: { at }`: where its sponsor takes work. Boxes that do not know it pass it by.
+- A box that has started a backup and is short of what `ahead` blocks cost works at the first sponsor on the list that pays, with `workThreads` threads (1 to begin with, 0 for never), and stops once it has enough.
+- The chain's rules, the keepers and the deals need no change: coin arrives at the box's own address, and is paid as any other.
+
+`test/work.test.mjs` has the rules and `test/server.test.mjs` a box from nothing to its first backup. `test/work.mjs` runs a real sponsor on private chains: it takes and
+credits the work every time, but its payout arrived in one run of five. On those chains every share is itself a block, and most are refused as past, so the sponsor owes more than it
+earns; whether that is all of it is not settled. Not to be relied on before that test passes every time, on a chain whose blocks take more work than a share.
+Not built: a keeper's box running a sponsor itself (lattice-sponsor has no ARM build for Linux), and kindling earned the same way for a new keeper's name.
+

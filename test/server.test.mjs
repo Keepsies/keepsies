@@ -10,7 +10,7 @@ import { serve } from "../src/server.mjs";
 import { existsSync } from "node:fs";
 import { Pinned } from "../src/pinned.mjs";
 import { Release } from "../src/web/loader.mjs";
-import { standIn, town } from "./town.mjs";
+import { sponsor, standIn, town } from "./town.mjs";
 const HEARTH = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", SDK = join(HEARTH, "vendor/lattice-sdk.js"), sdk = existsSync(SDK) ? await import(SDK) : null, world = new Map(), ends = [];
 const root = mkdtempSync(join(tmpdir(), "box-")), boxes = [], net = town(root);
 async function make(name) {
@@ -92,6 +92,16 @@ test("a box publishes a folder, another box's node holds and serves it for coin,
   assert.equal((await ann.call("withdraw", { root: rel })).status, 200); assert.ok(!ann.node.pins.has(rel)); assert.deepEqual((await ann.call("status")).storage.published, []);
   net.books.height += 30 * 1440; await look(bob); assert.ok(!bob.node.pins.has(rel), "what is no longer paid for is let go"); assert.equal(Object.keys(bob.node.shares).length, 0);
   assert.equal((await bob.call("deliver", { on: false })).status, 200); await look(bob); assert.equal(net.books.list.get(st.earner.address).web, undefined);
+});
+test("a new box with no coin earns what its first backup costs with its own work, then stops", async () => {
+  const eve = await make("eve"), st = eve.box.storage, tick = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); };
+  await Promise.all(["p", "q", "r"].map((n) => net.keeper(n))); await eve.call("setup", { code: eve.box.code, password: "a long password" }); const { key } = await eve.call("makeKey"); await eve.call("confirmKey", { end: key.slice(-9) }); await eve.call("useNetwork");
+  const s = await sponsor(ends, { worth: 2, easy: 20_000, count: 5_000_000, payoutAt: 4, pay: (to, coin) => net.give(to, coin) }), [k] = net.books.list.keys(); net.books.list.set(k, { ...net.books.list.get(k), work: { at: s.at } });
+  await tick(); assert.equal(st.working, undefined, "not before its owner started a backup"); await eve.call("backUp"); let v = await settled(eve); assert.equal(v.places[0].error.kind, "coin");
+  await tick(); assert.ok(st.short() > 0); assert.ok(st.working.busy); assert.match((await eve.call("status")).safety.reasons.join(), /earning what its backup costs/);
+  for (let i = 0; i < 600 && st.working.busy; i++) await new Promise((r) => setTimeout(r, 50)); assert.equal(st.working.busy, false); assert.equal(st.short(), 0); const had = net.has("m", st.purse.address); assert.ok(had > 0); assert.equal(had, s.paid[st.purse.address], "paid to its own address");
+  const asked = s.asked; await tick(); await new Promise((r) => setTimeout(r, 300)); assert.equal(s.asked, asked, "with enough it asks for no more work");
+  await eve.call("backUp"); v = await settled(eve); assert.ok(v.places[0].saved, JSON.stringify(v.places)); eve.box.settings.change((x) => { x.workThreads = 0; x.ahead *= 1000; }); await tick(); assert.ok(st.short() > 0); await new Promise((r) => setTimeout(r, 200)); assert.equal(s.asked, asked, "and never when its owner said so");
 });
 test("Docker volumes are apps too, and a box never backs itself up", async () => {
   const volumes = join(root, "volumes"), own = join(root, "ann/apps/keepsies/data");

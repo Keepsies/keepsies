@@ -1,5 +1,5 @@
 // A town for the tests: a ledger with no chain under it, and keepers with room.
-import { createHash } from "node:crypto";
+import { createHash, createHash as hashOf, randomBytes as random } from "node:crypto";
 import { once } from "node:events";
 import http from "node:http";
 import { mkdtempSync } from "node:fs";
@@ -46,3 +46,26 @@ export async function standIn(sdk, world, ends, old = false) {
   it.read = await listen(async (q, r) => { const cid = /^\/volumes\/(\w+)$/.exec(q.url)?.[1], bytes = pins.get(cid); if (!bytes) return r.writeHead(404, { "access-control-allow-origin": "*" }).end(); r.writeHead(200, { "access-control-allow-origin": "*", "content-type": "application/vnd.lattice.volume" }).end(sdk.encodeVolumeArchive({ rootCID: cid, entries: [{ cid, bytes }] })); });
   return it;
 }
+/** A sponsor: each share is worth `worth` coin to the address its work named. easy: one nonce in how many is a share. */
+export async function sponsor(ends, { worth = 1, easy = 4096, count = 50_000, payoutAt = 5, pay = () => {} } = {}) {
+  const it = { owed: {}, paid: {}, work: new Map(), seen: new Set(), refuse: [], asked: 0, tokens: new Set(["c0"]) }, target = (2n ** 256n / BigInt(easy)).toString(16).padStart(64, "0");
+  const s = http.createServer(async (q, r) => {
+    let text = ""; for await (const c of q) text += c; const body = text ? JSON.parse(text) : {}, say = (o, status = 200, headers = {}) => r.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(o)), no = (name, status = 400, h) => say({ error: { message: name } }, status, h), url = new URL(q.url, "http://x");
+    if (url.pathname === "/terms") return say({ address: "sponsor", depth: "6", ...(payoutAt && { payoutAt: String(payoutAt) }) });
+    if (url.pathname === "/earnings") return say({ earned: String(Math.floor(it.owed[url.searchParams.get("address")] ?? 0)), payoutAt: String(payoutAt), paying: false });
+    if (url.pathname === "/work") {
+      it.asked++; if (it.refuse.length) { const name = it.refuse.shift(); return no(name, 503, { "retry-after": "7" }); } if (body.client && !it.tokens.has(body.client)) return no('draft("unknown client token")');
+      const assignment = `a${it.work.size}`, prefix = random(40); it.work.set(assignment, { prefix, start: 1000n * BigInt(it.work.size), payTo: body.payTo, chain: body.chain });
+      return say({ client: body.client ?? "c0", assignment, prefixHex: prefix.toString("hex"), shareTarget: target, startNonce: String(1000n * BigInt(it.work.size - 1)), count: String(count), fee: "0", pay: "0", sharesForFee: "0", expiresInMilliseconds: "3600000" });
+    }
+    if (url.pathname === "/shares") {
+      const w = it.work.get(body.assignment); if (!w || w.stale) return no(w ? "expired" : "unknownAssignment"); const n = BigInt(body.nonce), start = w.start - 1000n, key = `${body.assignment} ${n}`;
+      if (n < start || n >= start + BigInt(count)) return no("outsideRange"); const input = Buffer.concat([w.prefix, Buffer.alloc(8)]); input.writeBigUInt64BE(n, 40);
+      if (hashOf("sha256").update(input).digest("hex") > target) return no("missesShareTarget"); if (it.seen.has(key)) return no("duplicateShare"); it.seen.add(key);
+      it.owed[w.payTo] = (it.owed[w.payTo] ?? 0) + worth; if (it.owed[w.payTo] >= payoutAt) { const whole = Math.floor(it.owed[w.payTo]); it.paid[w.payTo] = (it.paid[w.payTo] ?? 0) + whole; it.owed[w.payTo] -= whole; pay(w.payTo, whole); }
+      return say({ credit: String(Math.floor(it.owed[w.payTo])) });
+    }
+    no("draft", 404);
+  }).listen(0, "127.0.0.1"); await once(s, "listening"); ends.push(() => { s.closeAllConnections(); s.close(); }); it.at = `http://127.0.0.1:${s.address().port}`; return it;
+}
+

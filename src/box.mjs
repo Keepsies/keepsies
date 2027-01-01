@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { Store } from "./files.mjs";
 import { SETTINGS, STATE } from "./defaults.mjs";
 import { Door } from "./door.mjs";
+import { Machines, homeKey } from "./machines.mjs";
+import { serve } from "./server.mjs";
 import { Backup, OWN, cleanKey, newKey } from "./backup.mjs";
 import { Node, NODE_PORT, PUBLIC_READ } from "./node.mjs";
 import { Pinned } from "./pinned.mjs";
@@ -24,7 +26,7 @@ const zone = (tz) => { try { return typeof tz === "string" && !!new Intl.DateTim
 export const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 
 export class Box {
-  constructor({ data, apps, volumes, disk, folders = [], local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger }) {
+  constructor({ data, apps, volumes, disk, folders = [], local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger, reach }) {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, OWN), "");
     Object.assign(this, { data, disk, local, keepPort, webPort, log, withNode, busy: null, });
@@ -33,6 +35,10 @@ export class Box {
     const as = runAs(), root = join(data, "node");
     this.useZone();
     this.door = new Door({ settings: this.settings, as, log, program: programs.dumbpipe });
+    // The person's other machines: a door of its own to this one's page, which only a holder of the key is let through.
+    this.homeDoor = new Door({ settings: this.settings, as, log, program: programs.dumbpipe });
+    this.machines = new Machines({ settings: this.settings, log, reach: reach ?? (async (n, key) => this.homeDoor.way(await this.homeDoor.ticketOf(homeKey(key, n).toString("hex")))) });
+    this.outside = !reach;
     this.backup = new Backup({ url: (place) => place.url ?? this.storage.url, ready: async (place, bytes, step) => { if (place.kind === "network") await this.storage.ready(bytes, step); }, settings: this.settings, state: this.state, log, restic: programs.restic, dirs: {
       // Its settings and its keys, not the chains: the network has those.
       apps, volumes, folders, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
@@ -60,13 +66,23 @@ export class Box {
     }
     this.#tunnel();
     this.#code();
+    await this.home();
     this.timer = setInterval(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 60_000);
     this.soon = setTimeout(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 5_000);
+  }
+  /** Keeps ways open to the machines known, and to no number that was only tried. */
+  async #tidy() { if (!this.outside) return; const key = this.machines.key; this.homeDoor.only(key ? await Promise.all(Object.keys(this.machines.list()).map((n) => this.homeDoor.ticketOf(homeKey(key, Number(n)).toString("hex")))) : []); }
+  /** Opens this machine to the person's others, once it has the key. */
+  async home() {
+    if (!this.machines.key || this.homeServer) return;
+    const server = this.homeServer = serve(this, { home: true }); await new Promise((r) => server.listen(0, "127.0.0.1", r)); this.homeURL = `http://127.0.0.1:${server.address().port}`;
+    if (this.outside) this.homeDoor.open(server.address().port, homeKey(this.machines.key, this.machines.n).toString("hex"));
   }
   /** The owner's time zone, for the backup hour and the cheap hours: TZ, or the browser's at setup. */
   useZone() { if (this.settings.value.tz) process.env.TZ = this.settings.value.tz; }
   async tick() {
     const { allowed } = mayWork(this.settings.value.power, new Date(), this.settings.value);
+    this.machines.sync().catch((e) => this.log(`machines: ${e.message}`));
     // What the page proposes to share: half of what is free. Its owner says how much.
     try { const d = await statfs(this.data); this.spare = Math.floor(d.bavail * d.bsize / 2); } catch {}
     if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.earner?.address }); }
@@ -95,7 +111,7 @@ export class Box {
     const busy = this.busy, stopper = this.stopper = new AbortController();
     work({ signal: stopper.signal, step: (text) => { busy.step = text; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
   }
-  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); await Promise.all([this.storage.stop(), this.door.stop(), this.node.stop(), this.tunnel.stop()]); }
+  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); this.homeServer?.closeAllConnections(); this.homeServer?.close(); await Promise.all([this.storage.stop(), this.door.stop(), this.homeDoor.stop(), this.node.stop(), this.tunnel.stop()]); }
 
   /**
    * A device is paired once, with the code this box shows, and is then known by a secret only it holds. Nobody chooses or types a password.
@@ -129,7 +145,7 @@ export class Box {
     status: () => {
       const s = this.settings.value, st = this.state.value, power = mayWork(s.power, new Date(), s);
       return {
-        name: s.boxName, address: s.address, devices: (s.devices ?? []).map(({ id, name, at }) => ({ id, name, at })), keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
+        name: s.boxName, address: s.address, machine: this.machines.n, machines: Object.entries(this.machines.list()).map(([n, m]) => ({ n: Number(n), name: m.name })), devices: (s.devices ?? []).map(({ id, name, at }) => ({ id, name, at })), keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
         safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
         apps: this.backup.apps().map((name) => ({ name, on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })),
         alerts: { ...s.alerts, error: st.alertError },
@@ -152,8 +168,26 @@ export class Box {
       const key = this.settings.value.recoveryKey;
       if (!key || String(end ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "") !== key.replaceAll("-", "").slice(-8)) throw new Error("Those are not its last two groups.");
       this.settings.change((s) => { s.keyConfirmed = true; });
+      return this.home();
     },
-    useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); },
+    /** The machines that hold a key and answer now, before this one takes it. */
+    lookFor: async ({ key }) => { const found = await this.machines.lookFor(cleanKey(key)); await this.#tidy(); return { machines: Object.entries(found).map(([n, m]) => ({ n: Number(n), name: m.name })) }; },
+    /**
+     * Takes the key a person's other machines hold, and with it a number: the next one, or that of a machine it takes the place of.
+     * With no other machine answering it is the first.
+     */
+    join: async ({ key, replace }) => {
+      if (this.settings.value.keyConfirmed) throw new Error("This machine has a key.");
+      const clean = cleanKey(key), found = await this.machines.lookFor(clean), numbers = Object.keys(found).map(Number);
+      if (replace !== undefined && !numbers.includes(replace)) throw new Error("No machine of yours has that number.");
+      const machine = replace ?? (numbers.length ? Math.max(...numbers) + 1 : 0);
+      this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; s.machine = machine; s.machines = Object.fromEntries(Object.entries(found).filter(([n]) => Number(n) !== machine)); });
+      await this.home(); await this.machines.sync(); await this.#tidy();
+      return { machine, first: !numbers.length };
+    },
+    /** One machine tells another which it knows, and hears which that one knows. */
+    machines: ({ machines } = {}) => { this.machines.learn(machines); return { machines: this.machines.list() }; },
+    useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); return this.home(); },
     showKey: () => ({ key: this.settings.value.recoveryKey }),
     /** The code the next device is paired with, for a device already paired to read out. */
     pairCode: () => ({ code: this.code }),

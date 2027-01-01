@@ -52,6 +52,12 @@ It brings everything it runs, each part checked against a known hash, keeps it a
 this Mac can reach and so asks for no code. It backs up Documents, Desktop and Pictures unless you leave one out; macOS asks
 once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
 
+### More than one machine
+
+Install it on each, and on the second choose "Already have one?" and give the key of the first. Machines
+that hold the same key are yours: each finds the others by itself, from behind any router, and any of them
+shows and manages all of them.
+
 A Mac that sleeps cannot keep its promises to others: offer room only on one that stays awake.
 
 A Lattice node starts with it and stays on: the network's list, its payments and its

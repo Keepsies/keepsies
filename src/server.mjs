@@ -5,7 +5,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NAME } from "./product.mjs";
 import { NODE_PORT } from "./node.mjs";
-import { proxy } from "./proxy.mjs";
+import { pass, proxy } from "./proxy.mjs";
 import { same } from "./box.mjs";
 
 const UI = join(dirname(fileURLToPath(import.meta.url)), "ui");
@@ -17,7 +17,11 @@ async function body(req) {
   let text = ""; for await (const d of req) { text += d; if (text.length > 65536) throw Object.assign(new Error("too long"), { status: 413 }); }
   const value = JSON.parse(text || "{}"); if (!value || typeof value !== "object") throw new Error("send an object"); return value;
 }
-export function serve(box, { dashboard = "/usr/share/keepsies-dashboard" } = {}) {
+/**
+ * The page. With `home`, the same page as the person's other machines are let in to: every request must show
+ * what only a holder of the key can make, and nothing else is asked.
+ */
+export function serve(box, { dashboard = "/usr/share/keepsies-dashboard", home = false } = {}) {
   const send = (res, status, value, headers = {}) => res.writeHead(status, { ...SAFE, "content-type": "application/json", ...headers }).end(JSON.stringify(value ?? {}));
   const file = (res, root, path) => {
     const name = normalize(path === "" ? "index.html" : path), full = join(root, name);
@@ -26,14 +30,15 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard" } = {})
   };
   return http.createServer(async (req, res) => {
     try {
-      const path = decodeURIComponent(new URL(req.url, "http://x").pathname), own = (!req.headers.origin || URL.parse(req.headers.origin)?.host === req.headers.host)
+      if (home && !same(req.headers.authorization ?? "", `Bearer ${box.machines.token}`)) return send(res, 401, { error: "not one of this person's machines" });
+      const path = decodeURIComponent(new URL(req.url, "http://x").pathname), own = home || ((!req.headers.origin || URL.parse(req.headers.origin)?.host === req.headers.host)
         // A box open to its own machine answers only to that machine's own name: another site's name pointed here is not it.
-        && (!box.local || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? ""));
+        && (!box.local || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "")));
       if (path === "/api/power/switch" && req.method === "POST") {
         if (!same(req.headers.authorization ?? "", `Bearer ${box.settings.value.power.switchToken}`)) return send(res, 401, { error: "give the switch's token" });
         return send(res, 200, box.flip((await body(req)).on));
       }
-      const session = /(?:^|;\s*)box=([\w-]+)/.exec(req.headers.cookie ?? "")?.[1], signedIn = box.signedIn(session);
+      const session = /(?:^|;\s*)box=([\w-]+)/.exec(req.headers.cookie ?? "")?.[1], signedIn = home || box.signedIn(session);
       if (path.startsWith("/api/")) {
         if (req.method !== "POST") return send(res, 405, { error: "POST" });
         if (!own) return send(res, 403, { error: "another site's page asked" });
@@ -42,6 +47,14 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard" } = {})
         if (!open && !signedIn) return send(res, 401, { error: "sign in" });
         const { session: made, ...answer } = (await call(await body(req))) ?? {};
         return send(res, 200, answer, made ? { "set-cookie": `box=${made}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000` } : {});
+      }
+      // Another of the person's machines, as if its page were this one's.
+      const other = !home && /^\/m\/(\d{1,3})(\/.*)$/.exec(path);
+      if (other) {
+        if (!signedIn || !own) return send(res, 401, { error: "sign in" });
+        if (!(Number(other[1]) in box.machines.list())) return send(res, 404, { error: "no such machine" });
+        const { origin, cookie, host, ...headers } = req.headers;
+        return pass(req, res, `${await box.machines.reach(Number(other[1]), box.machines.key)}${other[2]}`, { ...headers, authorization: `Bearer ${box.machines.token}` });
       }
       if (path.startsWith("/node/")) {
         if (!signedIn || !own) return send(res, 401, { error: "sign in" });

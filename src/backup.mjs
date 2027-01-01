@@ -38,8 +38,9 @@ export class Backup {
     const found = new Map(), list = (dir) => { try { return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort(); } catch { return []; } };
     const add = (name, path) => { if (![path, ...list(path).map((x) => join(path, x))].some((d) => existsSync(join(d, OWN)))) found.set(found.has(name) ? `${name} (volume)` : name, path); };
     for (const name of list(this.dirs.apps)) add(name, join(this.dirs.apps, name));
-    // Folders named one by one, where there is no folder of apps: a person's Documents, say.
-    for (const path of this.dirs.folders ?? []) if (existsSync(path)) add(basename(path), path);
+    // Folders named one by one, where there is no folder of apps: a person's Documents, say. Not looked into here: a Mac asks its owner before
+    // a program first reads one, and holds the program still until they answer. That question belongs to the first backup, not to every page.
+    for (const path of this.dirs.folders ?? []) if (existsSync(path)) found.set(basename(path), path);
     // A volume nobody named is a leftover.
     if (this.dirs.volumes) for (const name of list(this.dirs.volumes)) if (!/^[0-9a-f]{64}$/.test(name) && list(join(this.dirs.volumes, name, "_data")).length + filesIn(join(this.dirs.volumes, name, "_data"))) add(name, join(this.dirs.volumes, name, "_data"));
     return found;

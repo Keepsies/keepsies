@@ -94,7 +94,7 @@ export class Storage {
   #round(now = Date.now(), bytes) {
     const r = (this.rounding ?? Promise.resolve()).catch(() => {}).then(async () => {
       const { network } = this, before = Object.keys(network.members).sort().join(); this.at.round = now; this.wants(); network.bytes = this.#size(bytes); await network.connect(this.list);
-      await network.round(); this.door.only([...Object.values(network.members).map((m) => m.at)]);
+      const { paid } = await network.round(); if (paid?.length) this.at.paid = now; this.door.only([...Object.values(network.members).map((m) => m.at)]);
       if (before && before !== Object.keys(network.members).sort().join()) this.mend = true;
     });
     this.rounding = r; return r;
@@ -113,12 +113,15 @@ export class Storage {
   /** Whether a backup waits for coin that is being earned. */
   get #waits() { return this.settings.value.places.some(({ id }) => this.state.value.places[id]?.error?.kind === "earning"); }
   /**
-   * How long it has been short, kept over restarts. Looked at last in a tick: before the height is known, what the keepers were paid seems not used up yet.
-   * With no backup waiting, coin that comes in starts it again: a reserve may take its time to fill.
+   * How long it has been short, and by how little at best, kept over restarts. Looked at last in a tick: before the height is known, what the keepers were paid
+   * seems not used up yet. And not while a payment is on its way: it is with the keepers already and not yet gone from the purse.
+   * With no backup waiting, being short by less than ever starts it again: a reserve may take its time to fill. Coin that comes in slower than it goes does not.
    */
   #clock(now) {
-    const { shortSince } = this.state.value, { coin } = this.counted ?? {}, grew = !this.#waits && coin > this.had, since = this.short() ? (grew ? now : shortSince ?? now) : null; this.had = coin;
-    if (since !== (shortSince ?? null)) this.state.change((s) => { s.shortSince = since; });
+    if (now - (this.at.paid ?? -Infinity) < this.settings.value.payWait * MINUTE) return;
+    const { shortSince = null, shortLeast = null } = this.state.value, n = this.short(), better = !this.#waits && shortLeast !== null && n < shortLeast;
+    const since = n ? (better ? now : shortSince ?? now) : null, least = n ? Math.min(n, shortLeast ?? n) : null;
+    if (since !== shortSince || least !== shortLeast) this.state.change((s) => { s.shortSince = since; s.shortLeast = least; });
   }
   /** It has been short for longer than its owner lets a trouble that may pass go untold. */
   late(now = Date.now()) { const { shortSince } = this.state.value; return this.earns && !!shortSince && now - shortSince >= this.settings.value.tellAfter * 24 * HOUR; }

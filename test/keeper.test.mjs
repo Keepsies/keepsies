@@ -5,9 +5,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { newKey } from "../src/backup.mjs";
+import { newKey, cleanKey } from "../src/backup.mjs";
+import { createPrivateKey, createPublicKey } from "node:crypto";
 import { asker, bill, dealText, mark, settle, signed } from "../src/deal.mjs";
-import { coinKey, keeperKey } from "../src/identity.mjs";
+import { coinKey, homeKey, keeperKey, setToken } from "../src/identity.mjs";
 import { Keeper } from "../src/keeper.mjs";
 import { Spread } from "../src/spread.mjs";
 import { who, word } from "./town.mjs";
@@ -28,8 +29,17 @@ const piece = (n = 1e6) => { const b = randomBytes(n); return [createHash("sha25
 /** The rest-server of a new account takes a moment. */
 const ready = async (c) => { for (let i = 0; ; i++) try { await c.create(); return; } catch (e) { if (i > 100) throw e; await new Promise((r) => setTimeout(r, 50)); } };
 
-test("the recovery key alone gives the coin, and a keeper's name that does not show whose it is", () => {
-  const key = newKey(); assert.deepEqual(coinKey(key), coinKey(key.replaceAll("-", ""))); assert.equal(coinKey(key).length, 32); assert.notDeepEqual(coinKey(key), keeperKey(key)); assert.notDeepEqual(coinKey(key), coinKey(newKey()));
+test("the key alone gives the coin, and a keeper's name that does not show whose it is", () => {
+  const key = newKey(); assert.equal(key.split(" ").length, 12); assert.deepEqual(coinKey(key), coinKey(cleanKey(key.toUpperCase()))); assert.equal(coinKey(key).length, 32); assert.notDeepEqual(coinKey(key), keeperKey(key)); assert.notDeepEqual(coinKey(key), coinKey(newKey()));
+  assert.notDeepEqual(coinKey(key, 1), coinKey(key)); assert.notDeepEqual(keeperKey(key, 1), keeperKey(key)); assert.notDeepEqual(homeKey(key, 1), homeKey(key, 0)); assert.equal(setToken(key), setToken(key)); assert.notEqual(setToken(key), setToken(newKey()));
+  for (const bad of [key.split(" ").slice(1).join(" "), key.split(" ").reverse().join(" "), key.replace(/\w+$/, "keepsies"), ""]) if (bad !== key) assert.throws(() => cleanKey(bad), /12 words/);
+});
+// Frozen in the Lattice wallet (Selfhold, test/accounts.test.ts): the same words there and here are the same accounts.
+// Changing any of these moves every person's coin: never update them to make a test pass.
+test("a machine is the account of its number in the person's Lattice wallet, on m/44'/7878'/n'", () => {
+  const words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+  const publicKey = (k) => createPublicKey(createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), k]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+  assert.deepEqual([0, 1, 2].map((n) => publicKey(coinKey(words, n))), ["f3b9bbfa402794936f6fd24c4261a8a91b40e38401141a6b3bae73ab69131b00", "aabd075c75ea727335a9903e74123cff1b7514c9ff9cfe6316ea7bd523d5cc89", "233301b4896e29082ba004136a08d2eaf2d6a857a2f8cdbbc4bd6b178163a690"]);
 });
 test("an offer is signed and nothing is remembered of it; paid and shown again it is a deal, and its bill begins then", async () => {
   const { k, chain, ask, paid } = await keeper(), a = who("a"), { deal, held } = await ask(a, "/open", { room: 2e9 }); assert.equal(held, false); assert.deepEqual([deal.room, deal.rate, deal.at], [2e9, 1000, 1000]); assert.ok(word().vouched("HOST", dealText("HOST", deal), deal.sig)); assert.deepEqual(k.accounts, {}); assert.equal(k.free(), 5e9);

@@ -163,10 +163,10 @@ export class Box {
       this.settings.change((s) => { s.boxName = text(name, "a name", 60); s.address = url; });
     },
     makeKey: () => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); if (!this.settings.value.recoveryKey) this.settings.change((s) => { s.recoveryKey = newKey(); }); return { key: this.settings.value.recoveryKey }; },
-    /** The last two groups, typed back from paper. */
+    /** The last two words, typed back from paper. */
     confirmKey: ({ end }) => {
       const key = this.settings.value.recoveryKey;
-      if (!key || String(end ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "") !== key.replaceAll("-", "").slice(-8)) throw new Error("Those are not its last two groups.");
+      if (!key || String(end ?? "").toLowerCase().split(/[^a-z]+/).filter(Boolean).join(" ") !== key.split(" ").slice(-2).join(" ")) throw new Error("Those are not its last two words.");
       this.settings.change((s) => { s.keyConfirmed = true; });
       return this.home();
     },

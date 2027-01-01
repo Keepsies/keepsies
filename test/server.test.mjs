@@ -65,8 +65,8 @@ test("another site's page cannot act, and no file outside the page is served", a
 });
 test("a backup to the network, a restore and a fire drill, all from the page", async () => {
   assert.match((await ann.call("useNetwork")).error, /recovery key/);
-  const { key } = await ann.call("makeKey"); assert.match((await ann.call("confirmKey", { end: "AAAA-AAAA" })).error, /last two/);
-  assert.equal((await ann.call("confirmKey", { end: key.slice(-9) })).status, 200); assert.equal((await ann.call("useNetwork")).status, 200); assert.match((await ann.call("useNetwork", { ahead: 0 })).error, /at least 1/); assert.match((await ann.call("useNetwork", { kept: null })).error, /whole number/); assert.equal((await ann.call("useNetwork", { ahead: 90000 })).status, 200); await ann.call("useNetwork"); assert.equal((await ann.call("status")).storage.ahead, 90000, "kept unless changed"); assert.equal((await ann.call("useNetwork", { away: 5000, lateDays: 0, kept: 30 })).status, 200); assert.equal(ann.box.storage.network.away, 5000); assert.equal(ann.box.storage.network.lateDays, 0); await ann.box.tick();
+  const { key } = await ann.call("makeKey"); assert.match((await ann.call("confirmKey", { end: "zoo zoo" })).error, /last two/);
+  assert.equal((await ann.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") })).status, 200); assert.equal((await ann.call("useNetwork")).status, 200); assert.match((await ann.call("useNetwork", { ahead: 0 })).error, /at least 1/); assert.match((await ann.call("useNetwork", { kept: null })).error, /whole number/); assert.equal((await ann.call("useNetwork", { ahead: 90000 })).status, 200); await ann.call("useNetwork"); assert.equal((await ann.call("status")).storage.ahead, 90000, "kept unless changed"); assert.equal((await ann.call("useNetwork", { away: 5000, lateDays: 0, kept: 30 })).status, 200); assert.equal(ann.box.storage.network.away, 5000); assert.equal(ann.box.storage.network.lateDays, 0); await ann.box.tick();
   let s = await ann.call("status"); assert.equal(s.places[0].saved, undefined, "nothing is sent before it is started"); assert.equal(ann.box.backup.due(), null); assert.equal(s.storage.hireable, 3);
   await ann.call("backUp"); s = await settled(ann); assert.equal(s.places[0].error.kind, "coin"); assert.equal(s.safety.level, "trouble"); assert.match(s.safety.reasons.join(), /Not enough coin/);
   net.give(s.storage.address, 1000); await ann.call("backUp"); s = await settled(ann); assert.ok(s.places[0].saved, JSON.stringify(s.places)); assert.equal(s.safety.level, "started"); assert.equal(s.storage.keepers.length, 3);
@@ -76,8 +76,9 @@ test("a backup to the network, a restore and a fire drill, all from the page", a
   for (const x of snapshots) { await ann.call("restore", { id: s.places[0].id, snapshot: x.id }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
     const files = readdirSync(s.last.result.path, { recursive: true }); assert.ok(files.some((f) => f.endsWith(x.app === "notes" ? "a.txt" : "settings.json")), files.join()); }
   assert.equal(readFileSync(join(root, "ann/apps/notes/a.txt"), "utf8"), "remember");
-  assert.match((await ann.call("drill", { id: s.places[0].id, key: key.replace(/^./, (c) => c === "A" ? "B" : "A") })).error, /not this box's recovery key/);
-  await ann.call("drill", { id: s.places[0].id, key: key.toLowerCase() }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
+  assert.match((await ann.call("drill", { id: s.places[0].id, key: "legal winner thank year wave sausage worth useful legal winner thank yellow" })).error, /not this box's recovery key/);
+  assert.match((await ann.call("drill", { id: s.places[0].id, key: key.replace(/^\w+/, "keepsies") })).error, /12 words/, "a misspelt word is said to be one");
+  await ann.call("drill", { id: s.places[0].id, key: key.toUpperCase() }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
   assert.deepEqual([s.places[0].drill.apps.sort(), s.places[0].drill.failed, s.places[0].drill.gaps], [["This box's settings", "notes"], [], []]);
 });
 test("a lost box comes back from the network with only the key on paper", async () => {
@@ -86,7 +87,7 @@ test("a lost box comes back from the network with only the key on paper", async 
   const id = s.places[0].id, { snapshots } = await fresh.call("snapshots", { id }); await fresh.call("restore", { id, snapshot: snapshots.find((x) => x.app === "notes").id }); s = await settled(fresh); assert.equal(readFileSync(join(s.last.result.path, "a.txt"), "utf8"), "remember");
 });
 test("a box offers room, burns kindling for its name, is hired, and what it earns reaches its owner", async () => {
-  const { key } = await bob.call("makeKey"); await bob.call("confirmKey", { end: key.slice(-9) }); await bob.call("name", { name: "Bob", address: bob.keepURL });
+  const { key } = await bob.call("makeKey"); await bob.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await bob.call("name", { name: "Bob", address: bob.keepURL });
   assert.match((await bob.call("offer", { on: true, gigabytes: 1e9, rate: 1 })).error, /at most/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, answer: 1.5 })).error, /Blocks this box.*whole number/); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, owed: -1 })).error, /at least 0/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, collect: 25 })).status, 200); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.equal((await bob.call("status")).choices.keeper.find((c) => c.name === "collect").value, 25, "kept unless changed");
   const st = bob.box.storage, tick = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); }; await tick(); net.give(st.purse.address, 100); await tick(); await tick();
   assert.equal(net.has("m", st.earner.address), 20, "it is lent coin for its fees"); assert.ok(net.books.list.has(st.earner.address));
@@ -118,7 +119,7 @@ test("a box publishes a folder, another box's node holds and serves it for coin,
 test("machines that hold the same key are one person's: each has its own number and keys, and any shows and manages any other", { skip: !sdk && "no Lattice SDK here" }, async () => {
   const key = ann.box.settings.value.recoveryKey; assert.ok(key && ann.box.settings.value.keyConfirmed); await atHome(ann);
   const eve = await make("eve", { local: true }); await eve.call("name", { name: "Eve's Mac", address: "" });
-  assert.deepEqual((await eve.call("lookFor", { key: "AAAA-".repeat(7) + "AAAA" })).machines, [], "another key finds nobody");
+  assert.deepEqual((await eve.call("lookFor", { key: "legal winner thank year wave sausage worth useful legal winner thank yellow" })).machines, [], "another key finds nobody");
   assert.deepEqual((await eve.call("lookFor", { key })).machines, [{ n: 0, name: "Ann" }]);
   assert.deepEqual(await eve.call("join", { key }).then(({ machine, first }) => [machine, first]), [1, false]); await atHome(eve); await eve.box.machines.sync();
   const both = [{ n: 0, name: "Ann" }, { n: 1, name: "Eve's Mac" }]; assert.deepEqual((await eve.call("status")).machines, both); assert.deepEqual((await ann.call("status")).machines, both, "the first heard of the second from it");
@@ -135,7 +136,7 @@ test("machines that hold the same key are one person's: each has its own number 
   assert.equal((await ann.call("status")).machines.length, 2); await ann.box.machines.sync(); assert.deepEqual((await ann.call("status")).machines.map((m) => m.name), ["Ann", "The Mac", "Zed"], "and the first hears of it from the second");
   const lost = await make("eve2", { local: true }); assert.match((await lost.call("join", { key, replace: 5 })).error, /that number/);
   assert.equal((await lost.call("join", { key, replace: 1 })).machine, 1, "a machine takes the place of a lost one, with its keys"); await lost.call("useNetwork"); assert.equal(lost.box.storage.purse.address, eve.box.storage.purse.address);
-  const alone = await make("sol", { local: true }); assert.deepEqual(await alone.call("join", { key: "BBBB-".repeat(7) + "BBBB" }).then(({ machine, first }) => [machine, first]), [0, true]);
+  const alone = await make("sol", { local: true }); assert.deepEqual(await alone.call("join", { key: "letter advice cage absurd amount doctor acoustic avoid letter advice cage above" }).then(({ machine, first }) => [machine, first]), [0, true]);
 });
 test("folders named one by one are backed up as apps are, and one that is not there is passed by", async () => {
   mkdirSync(join(root, "Papers")); writeFileSync(join(root, "Papers/will.txt"), "mine"); const cal = await make("cal", { folders: [join(root, "Papers"), join(root, "nowhere")] });

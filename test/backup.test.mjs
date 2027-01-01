@@ -56,7 +56,7 @@ test("a backup is safe once the network has it and it was checked; one on a disk
 test("a lost box comes back from the network with the key alone", async () => {
   const key = ann.settings.value.recoveryKey;
   const fresh = owner("Ann2", join(root, "none"));
-  fresh.settings.change((s) => { s.recoveryKey = cleanKey(key.toLowerCase().replaceAll("-", " ")); s.keyConfirmed = true; });
+  fresh.settings.change((s) => { s.recoveryKey = cleanKey(key.toUpperCase().replaceAll(" ", ",  ")); s.keyConfirmed = true; });
   const again = await away(fresh.settings.value.recoveryKey, "b");
   const list = await fresh.backup.snapshots(again);
   assert.deepEqual(new Set(list.map((x) => x.app)), new Set(["photos", "passwords"]));

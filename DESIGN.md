@@ -335,9 +335,14 @@ which is what the backup is for.
 A person's machines are those that hold the same key. Nothing else joins them: there is no account, no
 pairing between machines and no list kept anywhere but on the machines themselves.
 
+- **The key is twelve words**, as every wallet writes one (BIP-39), and a machine is an account of it on the
+  Lattice wallet's own path, `m/44'/7878'/n'` (SLIP-0010 for ed25519; `src/words.mjs`). The same words in
+  the Selfhold wallet show each machine as an account, so what a machine earns is spent from the wallet
+  with nothing exported. The wallet's frozen test accounts are frozen here too (`test/keeper.test.mjs`).
 - **A number each.** The first machine is 0. Each later one takes the next number, or the number of a lost
-  machine it takes the place of. From the key and the number come that machine's own coin, keeper name and
-  seal (`src/identity.mjs`), so two machines never sign as one, and any machine can work out any other's.
+  machine it takes the place of. Its coin is that account; its keeper name, seal and door are made from
+  the account's key (`src/identity.mjs`), so the wallet sees one account a machine, two machines never
+  sign as one, and any machine can work out any other's.
 - **Finding each other.** The key and a number also give the door that machine answers at (`homeKey`). A
   new machine tries the first numbers, and whichever answers tells it of the rest (`src/machines.mjs`).
   Every minute each tells the others what it knows, so one that was off hears of a newcomer from any.
@@ -347,7 +352,7 @@ pairing between machines and no list kept anywhere but on the machines themselve
 - **What it costs.** The key is everything: a machine that is stolen holds it, and the only way to put a
   machine out is a new key on the others. A machine joining while none of the others is on would take a
   number already taken; the page says so and asks.
-- **Not built.** Coin is per machine and is not moved between them by itself. A phone has no client and
+- **Not built.** Coin is per machine: the wallet moves it between them, the machines do not. A phone has no client and
   pairs with a box through its page.
 
 `test/server.test.mjs` has three machines on one key. Two boxes were also joined on one Mac through real

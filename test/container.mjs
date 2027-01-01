@@ -23,7 +23,7 @@ try {
   const users = docker("exec", "boxtest-ann", "ps", "-eo", "user:20,args").split("\n");
   for (const l of users.filter((l) => /lattice-node|rest-server|lattice up/.test(l))) assert.match(l, /^lattice/, l);
   assert.equal((await ann("status")).zone, "America/Chicago");
-  const { key } = await ann("makeKey"); await ann("confirmKey", { end: key.slice(-9) }); await ann("useDisk");
+  const { key } = await ann("makeKey"); await ann("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await ann("useDisk");
   await until("the network's chains", async () => { const { chains } = (await ann("status")).node; return ["Nexus/keepsies", "Nexus/kindling"].every((p) => chains.some((c) => c.path === p)); }, 240); console.log("hosts the network's chains");
   await until("a door", () => docker("exec", "boxtest-ann", "sh", "-c", "ps -eo args | grep 'dumbpipe listen-tcp' | grep -v grep"));
   await ann("backUp"); let s = await settled(); assert.ok(s.places[0].saved, JSON.stringify(s.places)); assert.deepEqual(s.safety.reasons, []);

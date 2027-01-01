@@ -216,6 +216,8 @@ export class Backup {
     const { bytes, apps: weights } = await this.weigh(); this.state.change((st) => { st.weight = bytes; });
     for (const [i, place] of s.places.entries()) {
       let before = i * bytes; // what is through already, of everything to every place: a place that failed is passed by
+      // What it waited for is there, or is said again.
+      if (this.state.value.places[place.id]?.error?.kind === "earning") this.#note(place, (p) => { delete p.error; });
       try {
         await this.ready(place, bytes, step); await this.#open(place);
         for (const job of jobs) {

@@ -68,7 +68,7 @@ export class Storage {
       if (this.on && this.settings.value.started) await part("network", async () => {
         await this.network.show();
         if (Object.keys(this.members.value.disputes).length) await this.network.press();
-        if (now - (this.at.round ?? 0) >= HOUR && Object.keys(this.network.members).length) await this.#round(now);
+        if (now - (this.at.round ?? 0) >= HOUR && Object.keys(this.network.members).length) try { await this.#round(now); } catch (e) { if (e.kind !== "coin" || !this.earns) throw e; this.need = e.need ?? 0; } // it is being earned
       });
     } finally { this.ticking = false; }
   }
@@ -114,7 +114,7 @@ export class Storage {
     await this.open(); const { network } = this;
     if (!Object.keys(network.members).length) { step("looking for keepers"); await this.find(); }
     // Short of coin, what was paid before still counts: a backup goes on for as long as there is credit.
-    this.need = 0; let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs. It then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
+    this.need = 0; let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs, with a little work of its own. You pay nothing. It often takes minutes, and can take hours when many earn at once. The backup then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
     step("hiring keepers"); await paying(() => this.#round(Date.now(), bytes));
     const count = Object.keys(network.members).length, { begin } = network; if (count < begin) throw new BackupError("few", `The network has ${count ? `only ${count}` : "no"} keepers for you yet. It takes ${begin} to begin.`);
     step("waiting for the payment to arrive");
@@ -160,7 +160,8 @@ export class Storage {
       if (this.seen.network) list.push({ key: "network", text: `The network: ${this.seen.network}`, patient: true });
       // One that earns its own keeps `low` blocks, so less than it pays ahead says that the earning does not keep up.
       const few = this.earns ? Math.min(ahead, low) : low;
-      if (cost && coin !== undefined && coin + credit < few * cost) list.push({ key: "coin", text: `Your coin pays for less than ${few.toLocaleString("en")} more blocks of backups, about ${Math.round(few / 1440)} days: ${coin} left, and 1,440 blocks cost ${Math.ceil(cost * 1440)}.` });
+      const waits = this.settings.value.places.some(({ id }) => this.state.value.places[id]?.error?.kind === "earning"); // and says so itself
+      if (!waits && cost && coin !== undefined && coin + credit < few * cost) list.push({ key: "coin", text: `Your coin pays for less than ${few.toLocaleString("en")} more blocks of backups, about ${Math.round(few / 1440)} days: ${coin} left, and 1,440 blocks cost ${Math.ceil(cost * 1440)}.` });
     }
     if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: `Keeping for others: ${this.seen.keeping}`, patient: true });
     if (mine?.broken) list.push({ key: "broken", text: "This box did not show a piece it was asked for in time. Nobody hires it until it does." });

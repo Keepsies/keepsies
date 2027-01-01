@@ -46,6 +46,22 @@ backup format and no cryptography.
 - **Check, do not trust.** Keepers are asked for blocks at random every hour, which costs
   almost nothing to send. Each week restic checks its index, and of a disk at home it
   reads an eighth back.
+- **One file back.** What a person loses is a file, so the page finds one by a part of its
+  name in every backup, since a lost file is missing from the newest. It can also be looked
+  for by folder and date. It goes where its owner says, by the machine's own folder dialog or
+  as a download. Nothing is replaced: the date is put behind a name that is taken, because
+  the one that is there may be the better one. Reading takes no lock, so it never waits for a
+  backup. Every place is looked
+  in, since one may have what another never had, and one that does not answer is named. The box's own settings hold the key and are not in any of this. No previews, no
+  putting back over the original, no search inside files.
+- **Locks of the dead.** A machine that is switched off while it clears old backups leaves a
+  lock, and every later backup would fail. A backup that is kept out takes away the locks
+  older than half an hour, each by its name, and tries once more: a restic that runs renews its own every five
+  minutes. Younger ones are left, though restic would take some for dead: it judges by this
+  machine's name and processes, and two machines of one name on one disk would lose a backup.
+- **A silent place.** Once one place has answered, the others get ten seconds more and are
+  then named as slow, and *Keep looking* waits for them. With nothing found yet they are
+  waited for anyway.
 - **Practise restoring.** Each month it restores a few files and compares them.
 - **The fire drill.** The owner starts it, with the key typed from paper. It uses no
   cache and nothing else kept here: it finds the keepers on the list with that key, as a
@@ -117,7 +133,8 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   and messages are written, a block as the time a price is for, how old a signed request may be, 200 pieces asked for at once.
   Or it is how machines work: time-outs, how often to look for news, what fits in memory. Shares worked out of a choice, such as looking twice within
   the days a keeper may be away, follow it. And the
-  page's own safety is not for sale: 10 characters for a password, a second for a wrong one.
+  page's own safety is not for sale: a device is paired once with a code that works once, a wrong one costs a second, and there is no password.
+  A page only its own machine can reach is open to that machine.
   An owner hires none that can be asked for a
   shorter time than it may be away: it could go silent and never be asked.
 - **Waiting has a price, and a promise not to keep one waiting is enforced.** The blocks to answer are
@@ -328,6 +345,34 @@ which is what the backup is for.
 - How often two homes connect directly, and how fast iroh's public relays are when
   they do not. They are free and promise nothing; a relay of our own is the way out.
 - How a phone fares with the three apps over weeks.
+
+## One key, many machines
+
+A person's machines are those that hold the same key. Nothing else joins them: there is no account, no
+pairing between machines and no list kept anywhere but on the machines themselves.
+
+- **The key is twelve words**, as every wallet writes one (BIP-39), and a machine is an account of it on the
+  Lattice wallet's own path, `m/44'/7878'/n'` (SLIP-0010 for ed25519; `src/words.mjs`). The same words in
+  the Selfhold wallet show each machine as an account, so what a machine earns is spent from the wallet
+  with nothing exported. The wallet's frozen test accounts are frozen here too (`test/keeper.test.mjs`).
+- **A number each.** The first machine is 0. Each later one takes the next number, or the number of a lost
+  machine it takes the place of. Its coin is that account; its keeper name, seal and door are made from
+  the account's key (`src/identity.mjs`), so the wallet sees one account a machine, two machines never
+  sign as one, and any machine can work out any other's.
+- **Finding each other.** The key and a number also give the door that machine answers at (`homeKey`). A
+  new machine tries the first numbers, and whichever answers tells it of the rest (`src/machines.mjs`).
+  Every minute each tells the others what it knows, so one that was off hears of a newcomer from any.
+- **Any shows any.** Through that door a machine serves its own page to whoever shows the token only a
+  holder of the key can make. The page of one machine reaches another's at `/m/<number>/`, so every
+  machine is managed from any, with nothing written twice.
+- **What it costs.** The key is everything: a machine that is stolen holds it, and the only way to put a
+  machine out is a new key on the others. A machine joining while none of the others is on would take a
+  number already taken; the page says so and asks.
+- **Not built.** Coin is per machine: the wallet moves it between them, the machines do not. A phone has no client and
+  pairs with a box through its page.
+
+`test/server.test.mjs` has three machines on one key. Two boxes were also joined on one Mac through real
+doors, by hand.
 
 ## A box with no coin pays with work
 

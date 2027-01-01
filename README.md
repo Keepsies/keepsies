@@ -31,10 +31,34 @@ You need Docker on a Linux machine: a mini PC, a NAS or a Raspberry Pi will do.
    container's log:
 
    ```bash
-   docker compose up -d && sleep 5 && docker compose logs | grep "Setup code"
+   docker compose up -d && sleep 5 && docker compose logs | grep "Pairing code"
    ```
 
+   That pairs the phone or computer you are on, which is then remembered: there is no
+   password. Another device is added from the Settings page.
+
 No domain, no VPN, no forwarded port.
+
+### On a Mac
+
+On a Mac with Apple silicon there is no Docker to set up:
+
+```bash
+curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/install.sh && sh install.sh
+```
+
+It brings everything it runs, each part checked against a known hash, keeps it all in
+`~/Library/Application Support/Keepsies`, starts when you log in, and opens its page, which only
+this Mac can reach and so asks for no code. Its first screen shows Documents, Desktop and Pictures with what each comes to, all on: switch one off, add any
+other folder with "Add a folder", and press "Protect these". macOS asks once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
+
+### More than one machine
+
+Install it on each, and on the second choose "Already have one?" and give the key of the first. Machines
+that hold the same key are yours: each finds the others by itself, from behind any router, and any of them
+shows and manages all of them.
+
+A Mac that sleeps cannot keep its promises to others: offer room only on one that stays awake.
 
 A Lattice node starts with it and stays on: the network's list, its payments and its
 proofs are on chains it reads itself. It does not mine or host apps until you turn that on.
@@ -44,8 +68,9 @@ Experimental: it has not run on a real card yet.
 
 ## Back up
 
-1. **Make your recovery key** and write it on paper. It is the only way back if the
-   box is lost, and everything else comes from it: your coin, and your key at each keeper.
+1. **Make your key** and write it on paper: twelve words, as a wallet's are. It is the only
+   way back if the box is lost, and everything else comes from it: your coin, your key at each
+   keeper, and your other machines. The same words in a Lattice wallet show what each machine earned.
 2. **Use the network**, and send some of the network's coin to the address it shows. A box
    that mines or keeps for others earns its own.
 3. **Look at what it will send and what it costs**, leave out what you could get
@@ -92,9 +117,14 @@ webhook such as Home Assistant's, which gets `{"title", "message", "ok"}` as JSO
 Damage, too few keepers or too little coin is told at once; keepers that do not answer,
 after a day. **A box that has died cannot say so**: nobody tells you yet.
 
+**Get a file back.** Type a part of its name. It is looked for in every backup, also those
+from before you deleted it. Pick the date, press *Get it back*, and say where it should
+go; from a phone or another computer it is downloaded. Nothing you have is replaced. You can
+also look through a backup folder by folder, and get a whole folder back.
+
 **If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
 key, wait for the node to catch up, and press *Look for my backup*. Your pieces can be
-read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Restore…** puts each app in a new folder under `restore`
+read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Whole backups…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.
 

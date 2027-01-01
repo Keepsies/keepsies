@@ -15,15 +15,15 @@ try {
     docker("run", "--rm", "-v", `${dir}:/w`, "--entrypoint", "sh", image, "-c", "mkdir -p /w/apps/notes /w/data /w/disk && echo remember > /w/apps/notes/a.txt && chown 33:33 /w/apps/notes/a.txt && chmod 600 /w/apps/notes/a.txt");
     docker("run", "-d", "--name", `boxtest-${name}`, "-p", `127.0.0.1:${port}:8088`, "-v", `${dir}/data:/data`, "-v", `${dir}/apps:/apps:ro`, "-v", `${dir}/disk:/disk`, image);
     let cookie = ""; const call = async (path, args = {}) => { const r = await fetch(`http://127.0.0.1:${port}/api/${path}`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(args) }); cookie = r.headers.get("set-cookie")?.split(";")[0] ?? cookie; const v = await r.json(); if (!r.ok) throw new Error(`${path}: ${v.error}`); return v; };
-    const code = await until("setup code", () => /Setup code: (\d+)/.exec(docker("logs", `boxtest-${name}`))?.[1]);
-    await until("the page", () => call("hello")); await call("setup", { code, password: "container test", name, tz: "America/Chicago" }); ann = call;
+    const code = await until("pairing code", () => /Pairing code: (\d+)/.exec(docker("logs", `boxtest-${name}`))?.[1]);
+    await until("the page", () => call("hello")); await call("pair", { code, name, tz: "America/Chicago" }); ann = call;
   }
   const settled = () => until("the job", async () => { const s = await ann("status"); return !s.busy && s; }, 180);
   await until("the node's chains", async () => (await ann("status")).node.chains.length);
   const users = docker("exec", "boxtest-ann", "ps", "-eo", "user:20,args").split("\n");
   for (const l of users.filter((l) => /lattice-node|rest-server|lattice up/.test(l))) assert.match(l, /^lattice/, l);
   assert.equal((await ann("status")).zone, "America/Chicago");
-  const { key } = await ann("makeKey"); await ann("confirmKey", { end: key.slice(-9) }); await ann("useDisk");
+  const { key } = await ann("makeKey"); await ann("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await ann("useDisk");
   await until("the network's chains", async () => { const { chains } = (await ann("status")).node; return ["Nexus/keepsies", "Nexus/kindling"].every((p) => chains.some((c) => c.path === p)); }, 240); console.log("hosts the network's chains");
   await until("a door", () => docker("exec", "boxtest-ann", "sh", "-c", "ps -eo args | grep 'dumbpipe listen-tcp' | grep -v grep"));
   await ann("backUp"); let s = await settled(); assert.ok(s.places[0].saved, JSON.stringify(s.places)); assert.deepEqual(s.safety.reasons, []);

@@ -1,14 +1,15 @@
 // The box: its settings, its parts, and what each does by itself every minute.
-import { chosen, listed } from "./choices.mjs";
-import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
+import { chosen, listed, start } from "./choices.mjs";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { Store } from "./files.mjs";
 import { SETTINGS, STATE } from "./defaults.mjs";
 import { Door } from "./door.mjs";
+import { Machines, homeKey } from "./machines.mjs";
+import { serve } from "./server.mjs";
 import { Backup, OWN, cleanKey, newKey } from "./backup.mjs";
 import { Node, NODE_PORT, PUBLIC_READ } from "./node.mjs";
 import { Pinned } from "./pinned.mjs";
@@ -16,35 +17,47 @@ import { filesIn } from "./publisher.mjs";
 import { mayCost } from "./shelf.mjs";
 import { KINDLING, MARKET, Storage } from "./storage.mjs";
 import { news, send } from "./alerts.mjs";
+import { Back } from "./back.mjs";
 import { checkWindows, mayWork } from "./power.mjs";
-import { runAs } from "./process.mjs";
+import { Kept, runAs } from "./process.mjs";
 
-const hash = promisify(scrypt);
+const sha = (x) => createHash("sha256").update(String(x)).digest("hex");
 const text = (v, what, max = 200) => { const t = String(v ?? "").trim(); if (!t || t.length > max) throw new Error(`Give ${what}.`); return t; };
 const zone = (tz) => { try { return typeof tz === "string" && !!new Intl.DateTimeFormat("en", { timeZone: tz }); } catch { return false; } };
 export const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 
 export class Box {
-  constructor({ data, apps, volumes, disk, keepPort, log = console.log, programs = {}, withNode = true, ledger }) {
+  constructor({ data, apps, volumes, disk, folders = [], browse, chooser, local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger, reach }) {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, OWN), "");
-    Object.assign(this, { data, disk, keepPort, log, withNode, busy: null, sessions: new Map(), code: String(randomInt(1e8)).padStart(8, "0") });
+    Object.assign(this, { data, disk, local, keepPort, webPort, log, withNode, busy: null, });
     this.settings = new Store(join(data, "box/settings.json"), SETTINGS);
     this.state = new Store(join(data, "state.json"), STATE);
     const as = runAs(), root = join(data, "node");
     this.useZone();
     this.door = new Door({ settings: this.settings, as, log, program: programs.dumbpipe });
+    // The person's other machines: a door of its own to this one's page, which only a holder of the key is let through.
+    this.homeDoor = new Door({ settings: this.settings, as, log, program: programs.dumbpipe });
+    this.machines = new Machines({ settings: this.settings, log, reach: reach ?? (async (n, key) => this.homeDoor.way(await this.homeDoor.ticketOf(homeKey(key, n).toString("hex")))) });
+    this.outside = !reach;
     this.backup = new Backup({ url: (place) => place.url ?? this.storage.url, ready: async (place, bytes, step) => { if (place.kind === "network") await this.storage.ready(bytes, step); }, settings: this.settings, state: this.state, log, restic: programs.restic, dirs: {
       // Its settings and its keys, not the chains: the network has those.
-      apps, volumes, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
+      apps, volumes, folders, start: browse, chooser, data, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
       staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore"), drill: join(data, "drill") } });
+    this.back = new Back({ backup: this.backup, dir: join(data, "back"), log });
     // Friends' boxes were places once. There is one network now.
     if (this.settings.value.places.some((p) => p.kind === "friend")) this.settings.change((s) => { s.places = s.places.filter((p) => p.kind !== "friend"); });
     this.storage = new Storage({ data, settings: this.settings, state: this.state, door: this.door, node: `http://127.0.0.1:${PUBLIC_READ}`, read: PUBLIC_READ, as, log,
       files: withNode ? (sdk) => new Pinned({ url: `http://127.0.0.1:${NODE_PORT}`, authorization: () => `Bearer ${this.settings.value.nodeToken}`, sdk }) : null, program: programs.restServer, ...ledger });
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
+    // A box with no address of its own gets one for its public files from a tunnel. It has a new one at each start, which the node then announces.
+    this.tunnel = new Kept("tunnel", { grace: 10_000, command: () => ({ program: programs.cloudflared ?? "cloudflared", args: ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${webPort}`], ...as }), log: (line) => {
+      const at = /https:\/\/[\w-]+\.trycloudflare\.com/.exec(line)?.[0]; if (!at || at === this.settings.value.offer.web?.at || !this.settings.value.offer.web?.tunnel) return;
+      this.settings.change((s) => { s.offer.web.at = at; }); log(`public files are reached at ${at}`); if (this.withNode && this.node.node.running) this.node.restart().catch((e) => log(`node: ${e.message}`)); this.#soon();
+    } });
   }
+  #tunnel() { const { on, tunnel } = this.settings.value.offer.web ?? {}; if (on && tunnel && this.webPort) this.tunnel.start(); else if (this.tunnel.wanted) return this.tunnel.stop(); }
   async start() {
     if (!this.settings.value.power.switchToken) this.settings.change((s) => { s.power.switchToken = randomBytes(24).toString("base64url"); });
     if (this.keepPort) this.door.open(this.keepPort);
@@ -53,14 +66,27 @@ export class Box {
       await this.node.prepare(); this.node.node.start();
       if (this.settings.value.hosting.state !== "off") this.node.seller.start();
     }
-    if (!this.settings.value.login) this.log(`\n  Setup code: ${this.code}\n  Open this machine's port 8088 in a browser and enter it.\n`);
+    this.#tunnel();
+    this.#code();
+    await this.home();
     this.timer = setInterval(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 60_000);
     this.soon = setTimeout(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 5_000);
+  }
+  /** Keeps ways open to the machines known, and to no number that was only tried. */
+  async #tidy() { if (!this.outside) return; const key = this.machines.key; this.homeDoor.only(key ? await Promise.all(Object.keys(this.machines.list()).map((n) => this.homeDoor.ticketOf(homeKey(key, Number(n)).toString("hex")))) : []); }
+  /** Opens this machine to the person's others, once it has the key. */
+  async home() {
+    if (!this.machines.key || this.homeServer) return;
+    const server = this.homeServer = serve(this, { home: true }); await new Promise((r) => server.listen(0, "127.0.0.1", r)); this.homeURL = `http://127.0.0.1:${server.address().port}`;
+    if (this.outside) this.homeDoor.open(server.address().port, homeKey(this.machines.key, this.machines.n).toString("hex"));
   }
   /** The owner's time zone, for the backup hour and the cheap hours: TZ, or the browser's at setup. */
   useZone() { if (this.settings.value.tz) process.env.TZ = this.settings.value.tz; }
   async tick() {
     const { allowed } = mayWork(this.settings.value.power, new Date(), this.settings.value);
+    this.machines.sync().catch((e) => this.log(`machines: ${e.message}`));
+    // What the page proposes to share: half of what is free. Its owner says how much.
+    try { const d = await statfs(this.data); this.spare = Math.floor(d.bavail * d.bsize / 2); } catch {}
     if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.earner?.address }); }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
@@ -85,33 +111,35 @@ export class Box {
     if (this.busy) throw new Error("It is busy with something else. Try again when that is done.");
     this.busy = { what, place: place?.name, since: Date.now() };
     const busy = this.busy, stopper = this.stopper = new AbortController();
-    work({ signal: stopper.signal, step: (text) => { busy.step = text; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
+    work({ signal: stopper.signal, step: (text) => { busy.step = text; }, sent: ({ done, total }) => { busy.sent = { done, total, since: busy.sent?.since ?? Date.now() }; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
   }
-  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); await Promise.all([this.storage.stop(), this.door.stop(), this.node.stop()]); }
+  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); this.homeServer?.closeAllConnections(); this.homeServer?.close(); await Promise.all([this.back.stop(), this.storage.stop(), this.door.stop(), this.homeDoor.stop(), this.node.stop(), this.tunnel.stop()]); }
 
-  async #password(password) { const salt = randomBytes(16); return { salt: salt.toString("hex"), hash: (await hash(password, salt, 32)).toString("hex") }; }
-  #session() { const id = randomBytes(32).toString("base64url"); this.sessions.set(id, Date.now() + this.settings.value.signedIn * 24 * 3600_000); return { session: id }; }
-  signedIn(id) { return id && this.sessions.get(id) > Date.now(); }
+  /**
+   * A device is paired once, with the code this box shows, and is then known by a secret only it holds. Nobody chooses or types a password.
+   * The page of a box only its own machine can reach is open to that machine: whoever is signed in to it is its owner.
+   */
+  #code() { this.code = String(randomInt(1e8)).padStart(8, "0"); if (!this.local) this.log(`\n  Pairing code: ${this.code}\n  Open this machine's port 8088 in a browser and enter it.\n`); }
+  #device(token) { const t = String(token ?? ""), d = (this.settings.value.devices ?? []).find((x) => x.id === t.slice(0, 16)); return d && same(sha(t.slice(16)), d.hash) ? d : null; }
+  signedIn(token) { return this.local || !!this.#device(token); }
   /** One try at a time, and a wrong one costs a second. */
   async #guarded(ok) { const mine = (this.trying ?? Promise.resolve()).then(async () => { const good = await ok(); if (!good) await new Promise((r) => setTimeout(r, 1000)); return good; }); this.trying = mine.catch(() => {}); return mine; }
 
   /** What needs no sign-in. */
   open = {
-    hello: () => ({ name: this.settings.value.boxName, setUp: !!this.settings.value.login }),
-    setup: async ({ code, password, name, tz }) => {
-      if (this.settings.value.login) throw new Error("This box is already set up.");
-      if (!(await this.#guarded(() => same(code, this.code)))) throw new Error("That is not the setup code. It is in the container's log.");
-      if (String(password ?? "").length < 10) throw new Error("Choose a password of at least 10 characters.");
-      const login = await this.#password(password);
-      this.settings.change((s) => { if (s.login) throw new Error("This box is already set up."); s.login = login; if (name) s.boxName = text(name, "a name", 60); if (!process.env.TZ && zone(tz)) s.tz = tz; });
-      this.useZone();
-      return this.#session();
+    hello: () => ({ name: this.settings.value.boxName, setUp: !!this.settings.value.login, local: this.local }),
+    /** The page of a box only its own machine can reach: nothing to enter, it only brings the time zone the first time. */
+    enter: ({ tz } = {}) => {
+      if (!this.local) throw Object.assign(new Error("Pair this device."), { status: 401 });
+      if (!this.settings.value.login) { this.settings.change((s) => { s.login ??= { local: true }; if (!process.env.TZ && zone(tz)) s.tz = tz; }); this.useZone(); }
     },
-    login: async ({ password }) => {
-      const { login } = this.settings.value;
-      const good = await this.#guarded(async () => login && same((await hash(String(password ?? ""), Buffer.from(login.salt, "hex"), 32)).toString("hex"), login.hash));
-      if (!good) throw Object.assign(new Error("That is not the password."), { status: 401 });
-      return this.#session();
+    /** One device, once: the code is used up by it, and the next device needs the next code. */
+    pair: async ({ code, device, name, tz }) => {
+      if (!(await this.#guarded(() => same(String(code ?? ""), this.code)))) throw Object.assign(new Error("That is not the code this box shows now. It is in its log, and on the page of a device already paired."), { status: 401 });
+      const id = randomBytes(8).toString("hex"), secret = randomBytes(32).toString("base64url"), first = !this.settings.value.login;
+      this.settings.change((s) => { (s.devices ??= []).push({ id, name: text(device || "A device", "a name", 60), at: Date.now(), hash: sha(secret) }); s.login ??= { paired: true }; if (first && name) s.boxName = text(name, "a name", 60); if (first && !process.env.TZ && zone(tz)) s.tz = tz; });
+      this.useZone(); this.#code();
+      return { session: id + secret };
     },
   };
   /** What the page asks for once signed in. */
@@ -119,12 +147,12 @@ export class Box {
     status: () => {
       const s = this.settings.value, st = this.state.value, power = mayWork(s.power, new Date(), s);
       return {
-        name: s.boxName, address: s.address, keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
-        safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
-        apps: this.backup.apps().map((name) => ({ name, on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })),
+        name: s.boxName, address: s.address, machine: this.machines.n, machines: Object.entries(this.machines.list()).map(([n, m]) => ({ n: Number(n), name: m.name })), devices: (s.devices ?? []).map(({ id, name, at }) => ({ id, name, at })), keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
+        back: this.back.view(), safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
+        apps: ((named) => this.backup.apps().map((name) => ({ name, ...named.get(name), on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })))(this.backup.named()), home: this.backup.dirs.start ?? null, dialog: !!this.backup.dirs.chooser,
         alerts: { ...s.alerts, error: st.alertError },
         places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, ...st.places[p.id] })),
-        storage: this.storage.view(),
+        storage: { ...this.storage.view(), spare: this.spare },
         power: { ...power, windows: s.power.windows, always: s.power.always, switchToken: s.power.switchToken, flip: s.power.flip },
         mining: { ...s.mining, running: this.node.miner.running, cores: cpus().length, gpuImage: this.node.programs.miner !== "lattice", lines: this.node.miner.lines.slice(-8) },
         hosting: { ...s.hosting, running: this.node.seller.running, canSell: process.arch === "x64" || process.platform === "darwin", lines: this.node.seller.lines.slice(-12) },
@@ -137,14 +165,35 @@ export class Box {
       this.settings.change((s) => { s.boxName = text(name, "a name", 60); s.address = url; });
     },
     makeKey: () => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); if (!this.settings.value.recoveryKey) this.settings.change((s) => { s.recoveryKey = newKey(); }); return { key: this.settings.value.recoveryKey }; },
-    /** The last two groups, typed back from paper. */
+    /** The last two words, typed back from paper. */
     confirmKey: ({ end }) => {
       const key = this.settings.value.recoveryKey;
-      if (!key || String(end ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "") !== key.replaceAll("-", "").slice(-8)) throw new Error("Those are not its last two groups.");
+      if (!key || String(end ?? "").toLowerCase().split(/[^a-z]+/).filter(Boolean).join(" ") !== key.split(" ").slice(-2).join(" ")) throw new Error("Those are not its last two words.");
       this.settings.change((s) => { s.keyConfirmed = true; });
+      return this.home();
     },
-    useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); },
-    showKey: async ({ password }) => { await this.open.login({ password }); return { key: this.settings.value.recoveryKey }; },
+    /** The machines that hold a key and answer now, before this one takes it. */
+    lookFor: async ({ key }) => { const found = await this.machines.lookFor(cleanKey(key)); await this.#tidy(); return { machines: Object.entries(found).map(([n, m]) => ({ n: Number(n), name: m.name })) }; },
+    /**
+     * Takes the key a person's other machines hold, and with it a number: the next one, or that of a machine it takes the place of.
+     * With no other machine answering it is the first.
+     */
+    join: async ({ key, replace }) => {
+      if (this.settings.value.keyConfirmed) throw new Error("This machine has a key.");
+      const clean = cleanKey(key), found = await this.machines.lookFor(clean), numbers = Object.keys(found).map(Number);
+      if (replace !== undefined && !numbers.includes(replace)) throw new Error("No machine of yours has that number.");
+      const machine = replace ?? (numbers.length ? Math.max(...numbers) + 1 : 0);
+      this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; s.machine = machine; s.machines = Object.fromEntries(Object.entries(found).filter(([n]) => Number(n) !== machine)); });
+      await this.home(); await this.machines.sync(); await this.#tidy();
+      return { machine, first: !numbers.length };
+    },
+    /** One machine tells another which it knows, and hears which that one knows. */
+    machines: ({ machines } = {}) => { this.machines.learn(machines); return { machines: this.machines.list() }; },
+    useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); return this.home(); },
+    showKey: () => ({ key: this.settings.value.recoveryKey }),
+    /** The code the next device is paired with, for a device already paired to read out. */
+    pairCode: () => ({ code: this.code }),
+    unpair: ({ id }) => { this.settings.change((s) => { s.devices = (s.devices ?? []).filter((d) => d.id !== id); }); },
     /** Uses the network. On a new box with an old key, it looks for what is there. */
     useNetwork: async ({ maxRate, ...wants }) => {
       if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");
@@ -177,11 +226,13 @@ export class Box {
       if (on) {
         if (!s.offer.on) throw new Error("Offer room first: public files are kept at the same price.");
         if (!this.storage.host) throw new Error("This box has no node to hold public files with.");
-        if (!/^https?:$/.test(URL.parse(at)?.protocol ?? "")) throw new Error("Give the address this box's web port is reached at. It starts with https://");
+        if (at && !/^https?:$/.test(URL.parse(at)?.protocol ?? "")) throw new Error("Give the address this box's web port is reached at, starting with https://, or leave it empty for one from a tunnel.");
         const disk = await statfs(this.data), free = disk.bavail * disk.bsize + this.storage.view().keep.web.used; if (!(gigabytes >= 1) || gigabytes * 1e9 > free) throw new Error(`Give at least 1 GB. This disk has ${Math.floor(free / 1e9)} GB to give at most.`);
       }
-      this.settings.change((x) => { x.offer.web = on ? { ...was, on: true, bytes: Math.round(gigabytes * 1e9), at } : { ...was, on: false }; });
-      if (this.withNode && this.node.node.running && (on ? at : "") !== (was.on ? was.at : "")) await this.node.restart();
+      // With no address given a tunnel gives one, which is known only once it runs.
+      this.settings.change((x) => { x.offer.web = on ? { ...was, on: true, bytes: Math.round(gigabytes * 1e9), tunnel: !at, at: at || (was.tunnel ? was.at : "") } : { ...was, on: false }; });
+      await this.#tunnel(); const now = this.settings.value.offer.web;
+      if (this.withNode && this.node.node.running && (now.on ? now.at : "") !== (was.on ? was.at : "")) await this.node.restart();
       this.#soon();
     },
     /** Makes a release of an app's folder, or of one inside it, and hires keepers to serve it. budget: coin a block for all of them together. */
@@ -192,11 +243,26 @@ export class Box {
       this.job("publish", null, async (o) => { o.step("reading the files"); const root = await this.storage.publisher.publish(name, filesIn(dir), budget); this.storage.at.look = 0; this.#soon(); return { root }; });
     },
     withdraw: async ({ root }) => { if (!this.storage.publisher) throw new Error("No such release."); await this.storage.publisher.withdraw(String(root)); },
+    /**
+     * One switch for both: room for others' backups and for apps' public files, at the usual price unless one was set, reached through a tunnel unless an address was given.
+     * Off, nobody new is taken: what is kept stays until it is no longer paid for.
+     */
+    share: async ({ on, gigabytes }) => {
+      if (!on) { await this.api.deliver({ on: false }); return this.api.offer({ on: false }); }
+      if (!(gigabytes >= 1)) throw new Error("Give at least 1 GB."); const s = this.settings.value, part = s.offer.servePart ?? start("keeper").servePart, serve = Math.floor(gigabytes * part / 100), was = s.offer.web ?? {};
+      await this.api.offer({ on: true, gigabytes: gigabytes - serve, rate: s.offer.on ? s.offer.rate : this.storage.cost().usual || s.offer.rate });
+      if (serve >= 1 && this.storage.host) await this.api.deliver({ on: true, gigabytes: serve, address: was.tunnel === false ? was.at : "" }); else if (was.on) await this.api.deliver({ on: false });
+    },
     /** What one other server may owe, by its name on the list; null for what anyone may. */
     trust: ({ id, coin }) => { if (!/^[a-z0-9]{1,200}$/.test(id)) throw new Error("Give its name on the list."); if (coin !== null && !(Number.isSafeInteger(coin) && coin >= 0)) throw new Error("Give a whole number of coin."); this.settings.change((s) => { const l = (s.offer.limits ??= {}); if (coin === null) delete l[id]; else l[id] = coin; }); },
     burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },
     removePlace: async ({ id }) => { this.#place(id); this.settings.change((s) => { s.places = s.places.filter((p) => p.id !== id); }); this.state.change((s) => { delete s.places[id]; }); },
     chooseApp: ({ name, on }) => { if (!this.backup.apps().includes(name)) throw new Error("No such app."); this.settings.change((s) => { s.skipApps = s.skipApps.filter((a) => a !== name); if (!on) s.skipApps.push(name); }); },
+    /** Choosing a folder to add: the folders in one, then the one that is added. Where the box sees its owner's own folders, not in a container. */
+    browse: ({ path } = {}) => this.backup.browse(path),
+    pickFolder: async () => ({ name: await this.backup.pickFolder() }),
+    addFolder: ({ path }) => ({ name: this.backup.addFolder(path) }),
+    removeFolder: ({ name }) => this.backup.removeFolder(name),
     folders: async ({ app, path }) => ({ folders: await this.backup.folders(app, path) }),
     chooseFolder: ({ app, path, on }) => this.backup.chooseFolder(app, path, !!on),
     /** Tries the address first, so one that does not work is never saved. */
@@ -226,6 +292,15 @@ export class Box {
     },
     stopDrill: () => { if (this.busy?.what === "drill") this.stopper.abort(); },
     tidy: ({ id }) => { const p = this.#place(id); this.job("tidy", p, () => this.backup.tidy(p)); },
+    /** Getting one thing back: finding it by name, looking through a backup, the dates there are of it, and getting it. None of these waits for a backup that runs. */
+    seek: ({ name, patient }) => this.back.seek(name, patient === true),
+    look: (what) => this.back.look(what),
+    versions: (what) => this.back.versions(what),
+    getBack: ({ ask, ...what }) => {
+      if (ask && !this.backup.dirs.chooser) throw new Error("This machine has no folder dialog to open.");
+      this.back.get(what, ask ? (name, signal) => this.backup.ask(`Choose where to put ${name}`, signal) : null);
+    },
+    stopBack: () => this.back.cancel(),
     snapshots: async ({ id }) => ({ snapshots: await this.backup.snapshots(this.#place(id)) }),
     restore: ({ id, snapshot }) => { const p = this.#place(id); if (!/^[0-9a-f]{64}$/.test(snapshot)) throw new Error("No such backup."); this.job("restore", p, () => this.backup.restore(p, snapshot)); },
     timetable: async ({ windows, always }) => { const clean = checkWindows(windows); this.settings.change((s) => { s.power.windows = clean; s.power.always = !!always; }); this.#soon(); },

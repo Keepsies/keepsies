@@ -44,6 +44,7 @@ export const CHOICES = {
     hurry: [512, "Fee to offer at most for an answer whose time runs out, times the usual", 1, MANY],
     largest: [256, "Largest file to take, in MB (it is read into memory whole)", 1, 2000], // what can be read at once
     proving: [2, "Owners to show pieces to at the same time (more: more memory)", 1, MANY],
+    servePart: [25, "Part of the room you share that is for apps' public files, in percent (0: backups only)", 0, 100],
     roots: [4, "Promises to sign for one owner in a day (an owner's box wants up to 4)", 1, MANY],
   },
   /** What an owner wants of the keepers that serve what it publishes. */
@@ -75,7 +76,6 @@ export const CHOICES = {
     tellAgain: [7, "Days until it says the same again", 1, DAYS],
   },
   power: { switchHours: [1, "Hours the switch rules after other software set it", 0.1, MANY, "any"] },
-  box: { signedIn: [30, "Days you stay signed in", 1, DAYS] },
 };
 /** What each of a group starts with. */
 export const start = (group) => Object.fromEntries(Object.entries(CHOICES[group]).map(([k, [v]]) => [k, v]));

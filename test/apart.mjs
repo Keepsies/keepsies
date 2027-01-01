@@ -27,8 +27,8 @@ await onChains(26740, async ({ root, node, HEARTH, send, until, say, ends }) => 
     const port = 18181 + i, c = `boxtest-${name}`; let cookie = "";
     await there("docker", "run", "-d", "--name", c, ...small, "--network", `container:${all[0]}`, "-e", `PORT=${port}`, "-e", `KEEP_PORT=${18191 + i}`, "-e", "NODE=off", "-e", `MARKET=${market}`, "-e", `KINDLING=${kindling}`, IMAGE);
     const call = async (path, args = {}) => { const r = await fetch(`http://127.0.0.1:${port}/api/${path}`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(args) }); cookie = r.headers.get("set-cookie")?.split(";")[0] ?? cookie; const v = await r.json(); if (!r.ok) throw new Error(`${path}: ${v.error}`); return v; };
-    const code = await until("the setup code", async () => /Setup code: (\d+)/.exec(await there("docker", "logs", c))?.[1]); await until("its page", () => call("hello"));
-    await call("setup", { code, password: "two machines", name, tz: "America/Chicago" }); const { key } = await call("makeKey"); await call("confirmKey", { end: key.slice(-9) });
+    const code = await until("the pairing code", async () => /Pairing code: (\d+)/.exec(await there("docker", "logs", c))?.[1]); await until("its page", () => call("hello"));
+    await call("pair", { code, name, tz: "America/Chicago" }); const { key } = await call("makeKey"); await call("confirmKey", { end: key.split(" ").slice(-2).join(" ") });
     return { name, c, key, call };
   }
   /** A box here, with a door of its own. */
@@ -37,7 +37,7 @@ await onChains(26740, async ({ root, node, HEARTH, send, until, say, ends }) => 
     const b = new Box({ data: join(dir, "data"), apps, withNode: false, log: process.env.LOUD ? (l) => say(name, l) : () => {}, programs: { dumbpipe: DUMBPIPE }, ledger: { hearth: HEARTH, node } }); await b.start(); clearInterval(b.timer); clearTimeout(b.soon);
     const server = b.storage.keeper.listener().listen(0, "127.0.0.1"); await once(server, "listening"); b.door.open(server.address().port); const timer = setInterval(() => b.tick().catch((e) => say(name, e.message)), 3000);
     ends.unshift(async () => { clearInterval(timer); server.closeAllConnections(); server.close(); await b.stop(); });
-    const { key } = await b.api.makeKey(); await b.api.confirmKey({ end: key.slice(-9) }); return { name, key, call: async (path, args = {}) => b.api[path](args) };
+    const { key } = await b.api.makeKey(); await b.api.confirmKey({ end: key.split(" ").slice(-2).join(" ") }); return { name, key, call: async (path, args = {}) => b.api[path](args) };
   }
   const [k1, k2, ann, k3, k4, bob] = await Promise.all([near("k1"), near("k2"), near("ann"), ...names.map(far)]), keepers = [k1, k2, k3, k4]; say("three boxes here, three there");
   await there("docker", "exec", bob.c, "sh", "-c", "mkdir -p /apps/notes && head -c 8000000 /dev/urandom > /apps/notes/a");

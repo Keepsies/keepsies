@@ -62,6 +62,12 @@ test("a node is told each app's weight, which is what it pays for serving a bloc
   hit.patron.budget *= 3; await hit.round(); await a.look(); p = parts(a); near(p[good.made.root], p[hit.made.root], 0.01);
   for (const k in a.node.shares) delete a.node.shares[k]; await a.look(); assert.equal(Object.keys(a.node.shares).length, 2, "a node that started again is told again"); a.node.shares.other = { weight: 5, volumes: [] }; s.clock.now += 40 * DAY; await a.look(); assert.deepEqual(Object.keys(a.node.shares), ["other"], "and it lets go of its own alone");
 });
+test("a keeper whose address changed, as behind a tunnel, is followed to where its list entry says it is now", { skip }, async (t) => {
+  const s = await scene(t, { names: ["a"] }), a = s.hosts.a, app = await s.app("app", { wanted: 1 }); await app.round(); await app.round(); assert.ok(app.member("a").speed > 0);
+  const was = a.at, l = http.createServer((q, r) => a.way(q, r)).listen(0, "127.0.0.1"); await once(l, "listening"); t.after(() => { l.closeAllConnections(); l.close(); }); a.at = `http://127.0.0.1:${l.address().port}`;
+  a.way = ((way) => (q, r) => (q.socket.localPort === l.address().port ? way(q, r) : r.destroy()))(a.way); // the old address answers no more
+  s.net.books.list.set(a.id, { ...s.net.books.list.get(a.id), web: { at: a.at } }); await app.round(); assert.equal(app.member("a").url, a.at); assert.notEqual(a.at, was); assert.ok(app.member("a").speed > 0, "and is paid on, not let go");
+});
 test("with an older node, that knows no shares, files are held and served all the same", { skip }, async (t) => {
   const s = await scene(t, { names: [] }); await s.add("a", 1, true); const app = await s.app("app", { wanted: 1 }); await app.round(); await app.round(); await app.read(); assert.ok(app.member("a").speed > 0); s.clock.now += 40 * DAY; await s.hosts.a.look(); assert.equal(s.hosts.a.node.pins.size, 0);
 });

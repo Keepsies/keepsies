@@ -46,7 +46,9 @@ test("nothing is backed up before the key is written down", async () => {
   assert.equal(ann.backup.due().what, "backup");
 });
 test("a backup is safe once the network has it and it was checked; one on a disk at home does not count", async () => {
-  await ann.backup.backUp();
+  assert.equal(ann.backup.safety().level, "none", "a place to keep it is not yet a backup"); const seen = [];
+  await ann.backup.backUp({ sent: (x) => seen.push(x) });
+  assert.ok(seen.length, "it says how far it is"); for (const [i, { done, total }] of seen.entries()) assert.ok(done <= total && done >= (seen[i - 1]?.done ?? 0) && total === seen[0].total, JSON.stringify(seen)); assert.ok(seen.at(-1).done > seen[0].total / 2, "and its second place counts on from the first");
   assert.equal(existsSync(join(ann.dirs.staging, "passwords")), false);
   assert.deepEqual(ann.backup.safety(), { level: "started", reasons: [] });
   await ann.backup.check(near); assert.equal(ann.backup.safety().level, "started"); await ann.backup.check(far);
@@ -56,7 +58,7 @@ test("a backup is safe once the network has it and it was checked; one on a disk
 test("a lost box comes back from the network with the key alone", async () => {
   const key = ann.settings.value.recoveryKey;
   const fresh = owner("Ann2", join(root, "none"));
-  fresh.settings.change((s) => { s.recoveryKey = cleanKey(key.toLowerCase().replaceAll("-", " ")); s.keyConfirmed = true; });
+  fresh.settings.change((s) => { s.recoveryKey = cleanKey(key.toUpperCase().replaceAll(" ", ",  ")); s.keyConfirmed = true; });
   const again = await away(fresh.settings.value.recoveryKey, "b");
   const list = await fresh.backup.snapshots(again);
   assert.deepEqual(new Set(list.map((x) => x.app)), new Set(["photos", "passwords"]));

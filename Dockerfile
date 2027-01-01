@@ -18,12 +18,20 @@ FROM node:22-bookworm-slim AS dumbpipe
 COPY --from=dumbpipe-archive /dumbpipe.tar.gz /tmp/
 RUN mkdir /tmp/d && tar -xzf /tmp/dumbpipe.tar.gz -C /tmp/d && install -m 755 "$(find /tmp/d -type f -name dumbpipe)" /dumbpipe
 
+# Gives a box behind a router an address for the public files it serves.
+FROM scratch AS cloudflared-amd64
+ADD --checksum=sha256:1f99fb518b83dec2ba8d870a7cc991d82a77e6196295a3d2754ba17ab9f91872 --chmod=755 https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-linux-amd64 /cloudflared
+FROM scratch AS cloudflared-arm64
+ADD --checksum=sha256:3df43aedc9ff291d1735b5cb576cb97e0b157488796db2e32b28aecabb445775 --chmod=755 https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-linux-arm64 /cloudflared
+FROM cloudflared-${TARGETARCH} AS cloudflared
+
 FROM ghcr.io/0xlattice/lattice-node:7.2.1 AS node
 
 FROM scratch AS parts
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 COPY --from=rest-server /usr/bin/rest-server /usr/local/bin/rest-server
 COPY --from=dumbpipe /dumbpipe /usr/local/bin/dumbpipe
+COPY --from=cloudflared /cloudflared /usr/local/bin/cloudflared
 COPY --from=hearth /usr/local/bin/node /usr/local/bin/node
 COPY --from=hearth /usr/local/lib/node_modules/@hearthnet /usr/local/lib/node_modules/@hearthnet
 ADD https://github.com/keepsies/keepsies-dashboard.git#82def4627a75b1a5d7a23ee5be46ac35cbbde004 /usr/share/keepsies-dashboard

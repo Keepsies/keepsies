@@ -1,8 +1,8 @@
 // Backs up the apps' folders to other places with restic, checks the copies,
 // and restores them. restic encrypts everything before it leaves.
 import { randomBytes } from "node:crypto";
-import { rm, statfs } from "node:fs/promises";
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readdir, rm, statfs } from "node:fs/promises";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "./process.mjs";
@@ -15,6 +15,8 @@ export { newKey, cleanKey } from "./words.mjs";
 /** Marks a folder as a box's own data, which no box backs up as an app. */
 export const OWN = ".keepsies-data";
 const filesIn = (dir) => { try { return readdirSync(dir).length; } catch { return 0; } };
+/** One folder is another, or in it. */
+const within = (a, b) => a === b || a.startsWith(b.replace(/\/*$/, "/"));
 const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
@@ -32,21 +34,53 @@ export class Backup {
     for (const name of list(this.dirs.apps)) add(name, join(this.dirs.apps, name));
     // Folders named one by one, where there is no folder of apps: a person's Documents, say. Not looked into here: a Mac asks its owner before
     // a program first reads one, and holds the program still until they answer. That question belongs to the first backup, not to every page.
-    for (const path of this.dirs.folders ?? []) if (existsSync(path)) found.set(basename(path), path);
+    for (const [name, { path }] of this.named()) if (existsSync(path)) found.set(name, path);
     // A volume nobody named is a leftover.
     if (this.dirs.volumes) for (const name of list(this.dirs.volumes)) if (!/^[0-9a-f]{64}$/.test(name) && list(join(this.dirs.volumes, name, "_data")).length + filesIn(join(this.dirs.volumes, name, "_data"))) add(name, join(this.dirs.volumes, name, "_data"));
     return found;
   }
+  /** The folders named one by one, by name: { path, added }. Those the box was started with, and those its owner added on the page. */
+  named() {
+    const found = new Map(); for (const path of this.dirs.folders ?? []) found.set(basename(path), { path });
+    for (const f of this.settings.value.folders ?? []) found.set(f.name, { path: f.path, added: true });
+    return found;
+  }
+  /** The folders in one, for choosing one to add: { path, parent, folders: [names] }. With no path, where its owner's folders begin. */
+  async browse(path) {
+    if (!this.dirs.start) throw new Error("This box sees only the folders it was given. Add one in its Compose file.");
+    const dir = normalize(String(path || this.dirs.start)); if (!isAbsolute(dir)) throw new Error("No such folder.");
+    let list; try { list = await readdir(dir, { withFileTypes: true }); } catch (e) { throw new Error(["EPERM", "EACCES"].includes(e.code) ? "This machine does not let Keepsies look into that folder." : "No such folder."); }
+    return { path: dir, parent: dirname(dir) === dir ? null : dirname(dir), folders: list.filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort((a, b) => a.localeCompare(b)) };
+  }
+  /** Adds a folder to what is backed up, under its own name, and says that name. */
+  addFolder(path) {
+    if (!this.dirs.start) throw new Error("This box sees only the folders it was given. Add one in its Compose file.");
+    const dir = normalize(String(path ?? "")); if (!isAbsolute(dir) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("No such folder.");
+    const real = realpathSync(dir), own = realpathSync(this.dirs.data), sources = this.sources();
+    if (within(own, real) || within(real, own)) throw new Error("That is where Keepsies keeps its own files. Choose another folder, or the folders beside them that you want.");
+    for (const [name, at] of sources) { const there = realpathSync(at); if (within(real, there)) throw new Error(real === there ? `${name} is on the list already.` : `That folder is in ${name}, which is on the list already.`); }
+    let name = basename(real) || "Disk"; for (let n = 2; sources.has(name) || this.named().has(name) || name === "_box"; n++) name = `${basename(real) || "Disk"} ${n}`;
+    this.settings.change((s) => { (s.folders ??= []).push({ name, path: real }); s.skipApps = s.skipApps.filter((a) => a !== name); delete s.skipFolders[name]; });
+    return name;
+  }
+  /** Takes one its owner added off the list. What was backed up of it stays where it is. */
+  removeFolder(name) {
+    if (!(this.settings.value.folders ?? []).some((f) => f.name === name)) throw new Error("No such folder.");
+    this.settings.change((s) => { s.folders = s.folders.filter((f) => f.name !== name); s.skipApps = s.skipApps.filter((a) => a !== name); delete s.skipFolders[name]; });
+  }
   apps() { return [...this.sources().keys()]; }
   #source(app) { const path = this.sources().get(app); if (!path) throw new Error("No such app."); return realpathSync(path); }
-  /** What a first backup would send: { bytes, apps: { name: bytes } }, before restic makes it smaller. */
+  /** What there is, before restic makes it smaller: { bytes, apps: { name: bytes }, closed: [names] }. bytes: of what is chosen. closed: what this machine did not let it read. */
   async weigh() {
-    const du = async (path) => Number(/^\d+/.exec((await run("du", ["-sk", path])).out)?.[0] ?? 0) * 1024, apps = {};
-    for (const app of this.chosen()) {
-      const root = this.#source(app); apps[app] = await du(root);
-      for (const x of this.settings.value.skipFolders[app] ?? []) if (existsSync(join(root, x))) apps[app] -= await du(join(root, x));
-    }
-    return { bytes: Object.values(apps).reduce((a, b) => a + b, 0), apps };
+    const du = async (path) => { const r = await run("du", ["-sk", path]); return { bytes: Number(/^\d+/.exec(r.out)?.[0] ?? 0) * 1024, closed: r.code !== 0 && r.err.includes(`du: ${path}: `) }; };
+    const names = this.apps(), on = this.chosen(), closed = [];
+    const sizes = await Promise.all(names.map(async (app) => {
+      const root = this.#source(app), all = await du(root); if (all.closed) closed.push(app);
+      const left = await Promise.all((this.settings.value.skipFolders[app] ?? []).filter((x) => existsSync(join(root, x))).map((x) => du(join(root, x))));
+      return Math.max(0, all.bytes - left.reduce((n, x) => n + x.bytes, 0));
+    }));
+    const apps = Object.fromEntries(names.map((name, i) => [name, sizes[i]]));
+    return { bytes: on.reduce((n, a) => n + apps[a], 0), apps, closed };
   }
   chosen() { return this.apps().filter((a) => !this.settings.value.skipApps.includes(a)); }
   /** An app's folder, or one inside it, never outside. */

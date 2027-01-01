@@ -55,15 +55,11 @@ const pages = {
       s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this box's data folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
       s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every ${s.backupEvery > 1 ? `${s.backupEvery} days` : "day"} at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
     if (!s.keyConfirmed) { out.push(keyCard()); return out; }
-    if (!s.started && s.places.length) out.push(startCard());
-    out.push(networkCard());
+    out.push(protectCard());
+    if (s.started || s.places.length) out.push(networkCard());
     if (s.places.length || s.disk) out.push(card("Your copies", el("ul", {}, s.places.map(placeRow)),
       s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("useDisk")))));
     if (s.places.some((p) => p.saved)) out.push(drillCard());
-    out.push(card("What is backed up", s.apps.length ? el("ul", {}, s.apps.map((a) => el("li", {}, check(a.name, a.name, a.on, async (e) => { try { await call("chooseApp", { name: a.name, on: e.target.checked }); await draw(); } catch (x) { say(x.message); } }), a.problems.map((p) => el("p", { class: "bad" }, p)), a.on && a.skipped.length > 0 && el("p", { class: "warn" }, `Not backed up: ${a.skipped.join(", ")}`),
-        a.on && button(shown[`app ${a.name}`] ? "Close folders" : "Choose folders…", async () => { shown[`app ${a.name}`] = !shown[`app ${a.name}`]; if (shown[`app ${a.name}`]) await openFolder(a.name, ""); }), shown[`app ${a.name}`] && folderList(a.name, "")))) : el("p", {}, "No apps were found. In the Compose file, put the folder that holds your apps' data in front of :/apps:ro."),
-      el("p", { class: "soft" }, "Leave out what you could get again, such as films, or footage: you pay for every GB."),
-      el("p", { class: "soft" }, "This box's own settings and keys are backed up too.")));
     out.push(card("Recovery key", el("p", {}, "The only way to open your backups if this box is lost. Nobody can make it again."),
       shown.key ? el("pre", { class: "key" }, shown.key) : form([], "Show", async (v) => { shown.key = (await call("showKey", v)).key; setTimeout(() => { shown.key = null; draw(); }, 60000); })));
     return out;
@@ -155,13 +151,33 @@ const pages = {
 };
 const WHAT = { backup: "backing up", check: "checking a copy", practise: "a practice restore", tidy: "deleting old backups", restore: "restoring", drill: "a fire drill", find: "looking for your backup", mend: "making lost pieces again" };
 const lasted = (ms) => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} seconds` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3600_000).toFixed(1)} hours`;
-/** The first backup waits for this: what it will send, and whether it fits. */
-function startCard() {
-  if (!shown.weight) { shown.weight = "asked"; call("weigh").then((w) => { shown.weight = w; draw(); }, (e) => { shown.weight = null; say(e.message); }); }
-  if (shown.weight === "asked") return card("Ready to start", el("p", {}, "Adding up what there is…"));
-  const paid = s.storage.on && s.storage.usual * shown.weight.bytes * s.storage.times / 1e9, big = Object.entries(shown.weight.apps).sort((a, b) => b[1] - a[1]).slice(0, 3).filter(([, n]) => n);
-  return card("Ready to start", el("p", {}, `The first backup sends about ${size(shown.weight.bytes)}. After that, only what changed.`), big.length > 0 && el("p", { class: "soft" }, `Largest: ${big.map(([n, b]) => `${n} ${size(b)}`).join(", ")}. Leave out below what you could get again.`),
-    paid > 0 && el("p", { class: s.storage.coin >= paid * s.storage.ahead / 7 ? "" : "warn" }, `On the network that costs about ${number(Math.ceil(paid))} coin a week. You have ${number(s.storage.coin)}. Each keeper is paid about once a week, up to ${s.storage.ahead} days ahead.`), button("Start", () => call("backUp"), { kind: "go" }), " ", button("Add up again", async () => { shown.weight = null; }));
+/** Adds up what there is, behind the page; the sizes it had stay until the new ones are in. */
+function weigh() { if (shown.weighing) return; shown.weighing = true; call("weigh").then((w) => { shown.weight = w; }, (e) => { shown.weight ??= { apps: {}, closed: [] }; say(e.message); }).then(() => { shown.weighing = false; return draw(); }).catch(() => {}); }
+/** A folder as its owner knows it: from their own folder on. */
+const short = (path) => s.home && (path === s.home || path.startsWith(`${s.home}/`)) ? `~${path.slice(s.home.length)}` : path;
+const toggle = (label, checked, onchange) => el("label", { class: "check" }, el("input", { type: "checkbox", role: "switch", checked, onchange }), label);
+/** What is protected: all that was found, on unless its owner switched it off, and what it comes to. Before the first backup this is the whole first step. */
+function protectCard() {
+  if (!shown.weight) weigh();
+  const w = shown.weight, n = s.storage, bytes = (a) => w?.apps[a.name], total = s.apps.reduce((sum, a) => sum + (a.on ? bytes(a) ?? 0 : 0), 0), again = async (work) => { try { await work(); await draw(); weigh(); } catch (x) { say(x.message); } };
+  // What all of it would cost for the blocks paid ahead, against what this machine has: said as whether it can, never as a price.
+  const needs = n.on && n.usual && n.coin !== undefined && w ? n.usual * total / 1e12 * n.times * n.ahead : null, pick = shown.pick;
+  return card(s.started ? "What is protected" : "What to protect", !s.started && el("p", {}, s.apps.length ? "This is what was found, and all of it is on. Switch off what you do not want." : ""),
+    s.apps.length ? el("ul", {}, [...s.apps].sort((a, b) => (bytes(b) ?? 0) - (bytes(a) ?? 0)).map((a) => el("li", {}, el("div", { class: "row" }, toggle(a.name, a.on, (e) => again(() => call("chooseApp", { name: a.name, on: e.target.checked }))), el("span", { class: "soft" }, bytes(a) === undefined ? "adding up…" : size(bytes(a)))),
+      w?.closed.includes(a.name) && el("p", { class: "warn" }, "This machine did not let Keepsies read it. If it asked you and you said no, allow it under Privacy & Security, Files and Folders, in System Settings."),
+      a.problems.map((p) => el("p", { class: "bad" }, p)), a.on && a.skipped.length > 0 && el("p", { class: "warn" }, `Left out: ${a.skipped.join(", ")}`),
+      el("div", { class: "row" }, el("span", { class: "soft path" }, a.path ? short(a.path) : ""), a.on && button(shown[`app ${a.name}`] ? "Close" : "Choose what is in it…", async () => { shown[`app ${a.name}`] = !shown[`app ${a.name}`]; if (shown[`app ${a.name}`]) await openFolder(a.name, ""); }),
+        a.added && button("Remove", () => again(() => call("removeFolder", { name: a.name })), { ask: "It is no longer backed up. What was backed up of it stays." })),
+      shown[`app ${a.name}`] && folderList(a.name, "")))) : !s.home && el("p", {}, "Nothing was found. In the Compose file, put the folder that holds your apps' data in front of :/apps:ro."),
+    s.home && (pick ? el("div", { class: "pick" }, el("h3", {}, "Add a folder"), el("p", { class: "soft path" }, short(pick.path)),
+      el("ul", {}, pick.parent && el("li", {}, button("↑ Up", async () => { shown.pick = await call("browse", { path: pick.parent }); })),
+        pick.folders.map((name) => { const path = `${pick.path.replace(/\/$/, "")}/${name}`; return el("li", { class: "row" }, button(name, async () => { shown.pick = await call("browse", { path }); }, { kind: "link" }), s.apps.some((a) => a.path === path) ? el("span", { class: "soft" }, "On the list") : button("Protect", () => again(async () => { await call("addFolder", { path }); shown.pick = null; }))); }),
+        !pick.folders.length && el("li", { class: "soft" }, "No folders in here.")),
+      el("div", { class: "row" }, el("span"), button("Cancel", async () => { shown.pick = null; }), button("Protect this folder", () => again(async () => { await call("addFolder", { path: pick.path }); shown.pick = null; }), { kind: "go" })))
+      : el("p", {}, button("Add a folder", async () => { shown.pick = await call("browse"); }))),
+    el("p", { class: "total" }, w ? `${size(total)} to protect.` : "Adding up what there is…", needs !== null && total > 0 && (n.coin + (n.credit ?? 0) >= needs ? " This machine has what that takes." : [" This machine has not earned what that takes yet. ", el("a", { href: "#earn" }, "Share its spare space"), " and it does."])),
+    !s.started && el("p", {}, button("Protect these", async () => { if (!s.places.length) await call("useNetwork"); await call("backUp"); }, { kind: "go", done: "Started. After this first time, only what changed is sent." })),
+    el("p", { class: "soft" }, "Leave out what you could get again, such as films. This machine's own settings and keys are always backed up."));
 }
 /** Proof that everything comes back, and how long it takes. */
 function drillCard() {
@@ -188,7 +204,7 @@ function keyCard() {
 const openFolder = async (app, path) => { shown[`in ${app}/${path}`] = (await call("folders", { app, path })).folders; };
 /** An app's folders, opened one level at a time. */
 function folderList(app, path) {
-  const list = shown[`in ${app}/${path}`] ?? [], again = async (f) => { try { await f(); await openFolder(app, path); await draw(); } catch (x) { say(x.message); } };
+  const list = shown[`in ${app}/${path}`] ?? [], again = async (f) => { try { await f(); await openFolder(app, path); await draw(); weigh(); } catch (x) { say(x.message); } };
   if (!list.length) return el("p", { class: "soft" }, "No folders in here.");
   return el("ul", { class: "in" }, list.map((f) => { const key = `in ${app}/${f.path}`; return el("li", {}, el("div", { class: "row" }, check(`${f.path.split("/").pop()} (${size(f.bytes)}${f.partly ? ", in part" : ""})`, "", f.on, (e) => again(() => call("chooseFolder", { app, path: f.path, on: e.target.checked }))),
     f.on && button(shown[key] ? "Close" : "Open", async () => { if (shown[key]) shown[key] = null; else await openFolder(app, f.path); })), f.on && shown[key] && folderList(app, f.path)); }));
@@ -223,7 +239,7 @@ async function draw() {
   s = await call("status"); const page = pages[location.hash.slice(1)] ? location.hash.slice(1) : "backup";
   if (!at) mine = s.machine;
   const others = s.machines.length > 1 && el("select", { "aria-label": "Machine", onchange: (e) => { at = Number(e.target.value) === mine ? "" : `m/${e.target.value}/`; shown = {}; draw().catch((x) => { at = ""; say(x.message); draw(); }); } }, s.machines.map((m) => el("option", { value: m.n, selected: m.n === s.machine }, m.n === mine ? `${m.name} (this machine)` : m.name)));
-  top_.replaceChildren(el("h1", {}, s.name), others, el("nav", {}, Object.entries({ backup: "Backup", earn: "Earn", publish: "Publish", power: "Power and mining", hosting: "Hosting", node: "Node", settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === page && "page" }, v))));
+  top_.replaceChildren(el("h1", {}, s.name), others || "", el("nav", {}, Object.entries({ backup: "Backup", earn: "Earn", publish: "Publish", power: "Power and mining", hosting: "Hosting", node: "Node", settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === page && "page" }, v))));
   main.replaceChildren(...pages[page]().flat().filter(Boolean));
 }
 let local = false;

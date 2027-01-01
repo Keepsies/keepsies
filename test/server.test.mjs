@@ -144,6 +144,7 @@ test("how long coin has been short outlives a restart, and a machine whose chain
   have(1e5); await tick(); await tick(); have(0); far.books.height += 1e6; await tick(); hal.box.settings.change((x) => { x.low = Math.ceil((st.need + 1) / st.network.left().cost); });
   have(st.need); st.at = { round: Date.now() }; await st.tick(); const due = st.short(); assert.ok(due > 0); began(due); st.at = {}; await st.tick(); assert.ok(coin() < 3, "its keepers are paid"); assert.equal(st.short(), 0, "for now it looks as if there were enough"); assert.equal(since(), was, "the clock goes on");
   await tick(); const left = st.short(); assert.ok(left > 0); began(left); far.books.height += 1e6; have(coin() + 1); await tick(); assert.ok(st.short() > left); assert.equal(since(), was, "coin that comes in slower than it goes does not help");
+  have(coin() - 1); await tick(); const worse = st.short(); have(coin() + 1); await tick(); assert.ok(st.short() < worse && st.short() > left, `${left} ${st.short()} ${worse}`); assert.equal(since(), was, "nor does a little less than at its worst");
   began(st.short()); have(coin() + 1); await tick(); assert.ok(st.short() > 0); assert.ok(since() > was, "being short by less than ever does");
 });
 test("machines that hold the same key are one person's: each has its own number and keys, and any shows and manages any other", { skip: !sdk && "no Lattice SDK here" }, async () => {

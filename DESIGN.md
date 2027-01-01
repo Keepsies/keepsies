@@ -382,7 +382,8 @@ the storage chain's coin comes from its blocks. Nobody gives it any, so there is
 - While a started backup is short of coin the miner runs with `workThreads` threads (1 to begin with, 0 for never) at the lowest priority, whatever the cheap
   hours say: a late backup is a lost one. Short is less than the last payment that failed would have taken, or less than lasts `low` blocks (or `ahead`, when that is more). Then it stops.
 - A backup that waits for coin says so, without an alarm, and starts by itself when the coin is there. One clock, kept over restarts and retries, says how long it has
-  been short. After `tellAfter` days its owner is told, with the reason: the node is behind, the miner stops, or it is only slow.
+  been short. Coin that comes in slower than it goes does not turn it back, and a payment on its way
+  changes nothing. After `tellAfter` days its owner is told, with the reason: the node is behind, the miner stops, or it is only slow.
 - What else it finds on the way, a Nexus block too, is paid to the same wallet.
 
 Measured 2027-01-01 at block 7,983 of the storage chain: a block takes 1.8e8 tries and pays 1,000 coin, so one processor thread needs about 20 seconds to two

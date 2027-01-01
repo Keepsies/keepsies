@@ -174,7 +174,11 @@ function protectCard() {
         pick.folders.map((name) => { const path = `${pick.path.replace(/\/$/, "")}/${name}`; return el("li", { class: "row" }, button(name, async () => { shown.pick = await call("browse", { path }); }, { kind: "link" }), s.apps.some((a) => a.path === path) ? el("span", { class: "soft" }, "On the list") : button("Protect", () => again(async () => { await call("addFolder", { path }); shown.pick = null; }))); }),
         !pick.folders.length && el("li", { class: "soft" }, "No folders in here.")),
       el("div", { class: "row" }, el("span"), button("Cancel", async () => { shown.pick = null; }), button("Protect this folder", () => again(async () => { await call("addFolder", { path: pick.path }); shown.pick = null; }), { kind: "go" })))
-      : el("p", {}, button("Add a folder", async () => { shown.pick = await call("browse"); }))),
+      : el("p", {}, button("Add a folder", async () => {
+        // On the machine itself its own folder dialog opens. Seen from another machine, or where there is none, the folders are listed here.
+        if (!s.dialog || at) { shown.pick = await call("browse"); return; }
+        say("Choose the folder in the window that opened. It may be behind this one."); const { name } = await call("pickFolder"); if (name) { say(`${name} is protected.`); weigh(); }
+      }))),
     el("p", { class: "total" }, w ? `${size(total)} to protect.` : "Adding up what there is…", needs !== null && total > 0 && (n.coin + (n.credit ?? 0) >= needs ? " This machine has what that takes." : [" This machine has not earned what that takes yet. ", el("a", { href: "#earn" }, "Share its spare space"), " and it does."])),
     !s.started && el("p", {}, button("Protect these", async () => { if (!s.places.length) await call("useNetwork"); await call("backUp"); }, { kind: "go", done: "Started. After this first time, only what changed is sent." })),
     el("p", { class: "soft" }, "Leave out what you could get again, such as films. This machine's own settings and keys are always backed up."));

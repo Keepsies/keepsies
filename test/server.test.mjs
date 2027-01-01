@@ -159,6 +159,11 @@ test("what is found is on from the start and weighed, a folder is added by choos
   assert.match((await ann.call("browse")).error, /Compose file/, "a box in a container sees only what it was given"); assert.match((await ann.call("addFolder", { path: home })).error, /Compose file/); assert.equal((await ann.call("status")).home, null);
   const { key } = await fay.call("makeKey"); await fay.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await fay.call("useDisk"); await fay.call("backUp"); s = await settled(fay); assert.equal(s.last.ok, true, s.last.error);
   assert.deepEqual([...new Set((await fay.call("snapshots", { id: s.places[0].id })).snapshots.map((x) => x.app))].sort(), ["Papers", "Photos", "Photos 2", "_box", "notes"], "what was added is backed up, and what was switched off is not");
+  // In place of the machine's folder dialog: it says the folder chosen, or nothing when it was closed.
+  const dialog = join(root, "dialog"), says = (text) => { writeFileSync(dialog, `#!/bin/sh\n${text}\n`); chmodSync(dialog, 0o755); }; fay.box.backup.dirs.chooser = [dialog];
+  says(`echo "${join(home, "Other")}/"`); assert.equal((await fay.call("pickFolder")).name, "Other", "the folder chosen in the machine's own dialog is added"); assert.equal((await fay.call("status")).apps.find((a) => a.name === "Other").added, true);
+  says("exit 1"); assert.deepEqual(await fay.call("pickFolder"), { status: 200, name: null }, "a dialog that was closed adds nothing"); says(`echo "${fay.box.data}"`); assert.match((await fay.call("pickFolder")).error, /its own files/);
+  assert.match((await ann.call("pickFolder")).error, /no folder dialog/); assert.equal((await ann.call("status")).dialog, false);
   assert.match((await fay.call("removeFolder", { name: "Papers" })).error, /No such folder/, "only what its owner added is taken off"); assert.equal((await fay.call("removeFolder", { name: "Photos 2" })).status, 200); assert.ok(!(await fay.call("status")).apps.some((a) => a.name === "Photos 2"));
 });
 test("a box with no address of its own gets one for its public files from a tunnel, and gives it up with them", { skip: !sdk && "no Lattice SDK here" }, async () => {

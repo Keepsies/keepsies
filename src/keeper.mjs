@@ -39,7 +39,9 @@ export class Keeper {
   credit(peer) { return Object.entries(this.accounts).reduce((n, [id, a]) => n + (a.peer === peer ? this.#left(id) : 0), 0); }
   rate(peer) { return Object.values(this.accounts).reduce((n, a) => n + (a.peer === peer ? per(a) : 0), 0); }
   #good(id) { const { peer } = this.accounts[id]; return peer ? this.count.good(peer) : this.#left(id) > -this.limit(id); }
-  async start() { mkdirSync(this.dir, { recursive: true }); if (this.as.uid) chownSync(this.dir, this.as.uid, this.as.gid); for (const id of Object.keys(this.accounts)) await this.#serve(id); }
+  async start() { mkdirSync(this.dir, { recursive: true }); if (this.as.uid) chownSync(this.dir, this.as.uid, this.as.gid); await this.#all(); }
+  /** Opens what is not open: at the start, and later what could not be. */
+  async #all() { for (const id of Object.keys(this.accounts)) if (!this.over && !this.servers.has(id) && this.accounts[id]) await this.#serve(id).catch((e) => this.log(`${id}: ${e.message}`)); }
   async #serve(id) {
     const folder = this.#folder(id), word = randomBytes(24).toString("base64url"); mkdirSync(folder, { recursive: true }); if (this.as.uid) chownSync(folder, this.as.uid, this.as.gid);
     // Only this program may ask it: whoever else is on this machine has no word for it.
@@ -49,8 +51,8 @@ export class Keeper {
     it.kept = new Kept(`keeper ${id.slice(-7)}`, { log: this.log, grace: 10_000, command: () => ({ program: this.program, ...this.as,
       args: ["--listen", `127.0.0.1:${it.port}`, "--path", folder, "--htpasswd-file", join(folder, ".htpasswd"), "--append-only", "--no-verify-upload"] }) });
     // Known at once: whoever is told that the deal stands may ask for a file before there is a port, and then waits for it.
-    it.placed = freePort().then((port) => { it.port = port; it.kept.start(); }); it.up = it.placed.then(() => listening(it.port)); it.up.catch(() => {});
-    this.servers.set(id, it); await it.placed;
+    it.placed = freePort().then((port) => { it.port = port; if (!this.over) it.kept.start(); }); it.up = it.placed.then(() => listening(it.port)); it.up.catch(() => {});
+    this.servers.set(id, it); try { await it.placed; } catch (e) { if (this.servers.get(id) === it) this.servers.delete(id); throw e; }
   }
   async #end(it) { await it?.placed.catch(() => {}); await it?.kept.stop(); }
   /** Signs a deal: from `at` on it is this one. */
@@ -89,6 +91,7 @@ export class Keeper {
   }
   /** Reads what came in. One whose credit ended `hold` blocks ago, and that no promise is still good for, is closed. */
   async tick() {
+    await this.#all();
     const height = await this.#now();
     for (const [id, a] of Object.entries(this.accounts)) {
       let received; try { received = await income(this, id); } catch (e) { this.log(`payments: ${e.message}`); continue; }
@@ -162,5 +165,5 @@ export class Keeper {
     // A large file on a slow line may take as long as it needs, while it moves.
     server.requestTimeout = 0; server.setTimeout(5 * 60_000); return server;
   }
-  async stop() { await Promise.all([...this.servers.values()].map((s) => this.#end(s))); }
+  async stop() { this.over = true; await Promise.all([...this.servers.values()].map((s) => this.#end(s))); }
 }

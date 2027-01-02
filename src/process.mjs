@@ -54,11 +54,11 @@ export class Kept {
     const child = this.child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], detached: true, ...options, env: { ...process.env, ...options.env } });
     // Whole lines only: output arrives in pieces of any size.
     for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on("line", (line) => this.#note(line));
-    let ended = false;
+    let ended = false, left; this.gone = new Promise((r) => { left = r; });
     const end = (code) => {
       if (ended) return; ended = true;
       this.#signal(child, "SIGKILL", true);
-      this.child = null; this.lastExit = code; this.ended?.();
+      this.child = null; this.lastExit = code; left();
       if (!this.wanted) return;
       const next = this.after(code);
       if (next === "stay") { this.wanted = false; return; }
@@ -74,7 +74,7 @@ export class Kept {
     this.wanted = false; clearTimeout(this.timer); this.timer = null;
     const child = this.child;
     if (!child) return;
-    const gone = new Promise((r) => { this.ended = r; });
+    const { gone } = this;
     this.#signal(child, "SIGTERM", false);
     const kill = setTimeout(() => this.#signal(child, "SIGKILL", true), this.grace);
     await gone; clearTimeout(kill);

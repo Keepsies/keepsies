@@ -52,6 +52,7 @@ test("how many may fail is told once counted; what is really lost is found by it
   // An index that reached one keeper before the line broke: the next backup goes through at once.
   const { spread } = st.network, { name } = (await spread.list("index"))[0], body = Buffer.from(await spread.get("index", name)), { keepers } = spread, all = spread.keepers();
   for (const k of five) for (const e of readdirSync(k.dir, { recursive: true, withFileTypes: true })) if (e.name === name) rmSync(join(e.parentPath, name));
+  st.members.change((m) => { for (const x of Object.values(m.members)) { x.held = null; delete x.look; } }); // it never came, so nobody signed for it
   spread.keepers = () => all.map((k, i) => (i ? { ...k, url: "http://127.0.0.1:9" } : k)); await assert.rejects(spread.put("index", name, body)); spread.keepers = keepers; spread.silent.clear();
   await mia.call("backUp"); s = await settled(mia); assert.ok(!s.busy, "it still waits"); assert.equal(s.last.ok, true, s.last.error); assert.ok(!s.places[0].error, JSON.stringify(s.places[0].error));
   // A practice restore that fails again and again holds no repair up.

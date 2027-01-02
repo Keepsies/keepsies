@@ -1,7 +1,7 @@
 // What was lost is sent again, and what is said of it meanwhile.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ends, make, root, settled } from "./pages.mjs";
@@ -28,6 +28,13 @@ for (const all of [false, true]) test(`what the network lost and this machine st
   // A machine with the key alone, to which nobody tells what was put right, gets all of it back.
   const heir = await make(`heir${all}`, { local: true, net: books }); await heir.call("join", { key }); await heir.box.storage.tick(); await heir.box.storage.find(); const there = heir.box.settings.value.places.find((p) => p.kind === "network"), newest = (await heir.box.backup.snapshots(there)).find((x) => x.app === "notes"), to = await heir.box.backup.restore(there, newest.id);
   const back = readdirSync(typeof to === "string" ? to : join(heir.box.data, "restore"), { recursive: true, withFileTypes: true }).filter((e) => e.name === "kept.bin"); assert.equal(back.length, 1); assert.ok(readFileSync(join(back[0].parentPath, "kept.bin")).equals(kept)); assert.equal(heir.box.state.value.places[there.id]?.partly, all || undefined, "it says so when some cannot be read");
+  if (!all) {
+    // Older versions are lost for good, so a check of the whole always fails: that is no new trouble when a keeper that is well is away.
+    const { spread } = st.network, { keepers } = spread; spread.keepers = () => keepers().map((k, i) => (i ? k : { ...k, url: "http://127.0.0.1:9" })); await ivy.box.backup.check(place); spread.keepers = keepers; spread.silent.clear();
+    assert.equal(now().damage, undefined, JSON.stringify(now())); assert.ok(now().lost); assert.equal(ivy.box.backup.safety().level, "safe");
+    // A second loss has its own date.
+    ivy.box.state.change((x) => { Object.assign(x.places[place.id], { lost: { at: 1 }, damage: { message: "x", at: 5, proven: true, done: true } }); }); await ivy.box.backup.check(place); assert.deepEqual(now().lost, { at: 5 });
+  }
   if (all) {
     // What is gone stays aside when a keeper that is well is away.
     const { spread } = st.network, { keepers } = spread, n = (await spread.list("snapshots")).length; spread.keepers = () => keepers().map((k, i) => (i ? k : { ...k, url: "http://127.0.0.1:9" })); assert.equal((await spread.list("snapshots")).length, n); spread.keepers = keepers; spread.silent.clear();
@@ -79,4 +86,9 @@ test("a check that is good only if a keeper that is away has the rest ends no wa
   const restic = backup.restic; backup.restic = async (at, args, ...more) => { if (args[0] !== "check") return restic.call(backup, at, args, ...more); await spread.list("data"); return { code: 0, out: "" }; };
   await backup.check(place); assert.ok(now().damage?.proven); assert.ok(now().look); spread.keepers = keepers; spread.silent.clear(); delete spread.get; delete backup.restic;
   box.state.change((x) => { const p = x.places[place.id]; p.damage = { message: "x", at: 1 }; delete p.look; }); assert.match(backup.issues().map((x) => x.text).join(), /^Part of your backup on the network can no longer be read/); assert.equal(backup.due(Date.now() + 7 * 3.6e6)?.what, "check");
+});
+test("what broke off while it was sent, and no backup needs, makes no check doubtful while a keeper is away", async () => {
+  const { box, place, spread, st, now } = await twice("half"), { keepers } = spread, body = randomBytes(1e5), name = createHash("sha256").update(body).digest("hex"); st.network.round = async () => ({ paid: [], dropped: {} }); st.network.show = async () => {};
+  const but = (n) => () => keepers().map((k, i) => (n(i) ? { ...k, url: "http://127.0.0.1:9" } : k)); spread.keepers = but((i) => i > 0); await assert.rejects(spread.put("data", name, body)); rmSync(join(box.data, "unsent"), { recursive: true, force: true }); spread.silent.clear();
+  spread.keepers = but((i) => i === 1); const began = Date.now(); await box.backup.check(place); assert.ok(spread.assumed.has(name), "the half file is there"); assert.ok(now().checked >= began, JSON.stringify(now())); assert.equal(now().look, undefined); spread.keepers = keepers;
 });

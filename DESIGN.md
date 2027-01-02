@@ -199,7 +199,7 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   new backup ends it, and it is told like any trouble that lasts; checks, not
   backups, look into it again, for each backup stays and costs. A
   check that is good only if a keeper that is away has what the others lack is
-  no good check. Nothing is deleted, and a proof can be
+  no good check. What no index names is left out of that. Nothing is deleted, and a proof can be
   wrong: a file that can be made whole again counts again, and when more keepers
   are found all that was set aside is looked at anew. `restic repair index`
   would read much of the backup to learn the same. Where an index is lost and

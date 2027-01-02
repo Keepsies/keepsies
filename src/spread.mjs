@@ -41,7 +41,7 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 
 export class Spread {
   /** known: how many keepers were ever known, those let go too. keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, missed: 0, assumed: 0, aside: () => ({ old: [], gone: [] }), busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
+  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, missed: 0, assumed: new Map(), aside: () => ({ old: [], gone: [] }), busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
   /** Where files of READ_ALL stay until enough keepers have them: one folder for each key, for what one key locked is nothing to another. */
   keepUnsent(folder) { this.unsent = join(folder, sha256(Buffer.concat([Buffer.from("unsent "), this.seal])).slice(0, 16)); }
   #unsentAt(path) { return this.unsent && READ_ALL.test(path) ? join(this.unsent, path.replace("/", "-")) : null; }
@@ -170,7 +170,7 @@ export class Spread {
       // Fewer than are always enough: which parts they have decides, for a file may be cut in two ways.
       const parts = new Map(), whole = async (more = away.length) => { for (const k of has.get(name)) try { const { i, m } = await this.#peek(k, path); if (!parts.has(m)) parts.set(m, new Set()); if (parts.get(m).add(i).size + more >= m) return true; } catch {} return false; };
       if (type !== "data" || has.get(name).length + away.length >= need || await whole()) there.set(name, length);
-      if (type === "data" && away.length && there.has(name) && has.get(name).length < need && !await whole(0)) this.assumed = Date.now(); // there only if those away have it
+      if (type === "data" && away.length && there.has(name) && has.get(name).length < need && !await whole(0)) this.assumed.set(name, Date.now()); // there only if those away have it
     } }));
     if (there.size < names.length) this.missed = Date.now();
     // Set aside after a loss: what was written anew, and what is gone for as long as it is. One that can be made whole again is back.

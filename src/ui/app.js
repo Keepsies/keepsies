@@ -173,7 +173,7 @@ const pages = {
       el("p", { class: "soft" }, "Says when something needs you, and when it is solved. Messages name your apps; anyone who knows an ntfy.sh address can read them.")),
     card("When to back up", form([choices("backup").slice(0, 2), more(choices("backup").slice(2))], "Save", (v) => call("choose", { group: "backup", ...v }), "Saved.")),
     card("Alert choices", form(choices("alerts"), "Save", (v) => call("choose", { group: "alerts", ...v }), "Saved.")),
-    card("Advanced", el("p", { class: "soft" }, "Most people never need these."), el("ul", {}, Object.entries(ADVANCED).map(([k, [name, what]]) => el("li", {}, el("a", { href: `#${k}` }, name), el("span", { class: "soft" }, ` ${what}`)))))];
+    card("Advanced", el("p", { class: "soft" }, "Most people never need these."), el("ul", {}, Object.entries(ADVANCED).map(([k, [name, what]]) => el("li", {}, el("a", { href: `#${k}` }, name), el("span", { class: "soft" }, ` ${what}`)))), s.places.some((p) => p.saved) && ownFold())];
   },
 };
 const WHAT = { backup: "backing up", check: "checking a copy", practise: "a practice restore", tidy: "deleting old backups", restore: "restoring", drill: "a fire drill", publish: "publishing", find: "looking for your backup", mend: "making lost pieces again" };
@@ -260,6 +260,12 @@ function backCard() {
       l.backup && el("p", {}, button(here ? "Get this whole folder back" : "Get this whole folder, to save it here", () => get({ app: h.args.app, path: h.args.path ?? "" }, l.backup.id)))),
     el("p", { class: "soft" }, "Nothing you have is replaced: if the name is taken, the date is put behind it."));
 }
+/** What this program itself wrote down goes with every backup. It holds keys, so it is not among the files that are looked through. */
+function ownFold() {
+  return fold(`The settings of ${NAME} itself, from a backup`, el("p", {}, `Not your files: those are under My files. This is what ${NAME} keeps about ${s.name}, such as its name, your choices and its keys. Getting it back puts a copy in a new folder there and changes nothing. Whoever can read that folder can read the keys.`),
+    s.places.filter((p) => p.saved).map((p) => { const list = shown[`own ${p.id}`]; return [el("p", {}, button(s.places.length > 1 ? `Show those on ${p.name}` : "Show them", async () => { shown[`own ${p.id}`] = (await call("snapshots", { id: p.id })).snapshots.filter((x) => x.app === "_box"); })),
+      list && el("ul", {}, list.length ? list.slice(0, 60).map((x) => el("li", { class: "row" }, el("span", {}, moment(x.time)), button("Get it back", () => call("restore", { id: p.id, snapshot: x.id }), { done: "My files says where it is, when it is there." }))) : el("li", {}, "None there yet."))]; }));
+}
 /** Proof that everything comes back, and how long it takes. */
 function drillCard() {
   const from = s.places.filter((p) => p.saved);
@@ -321,12 +327,10 @@ function networkCard() {
       s.started && look));
 }
 function placeRow(p) {
-  const list = shown[`list${p.id}`];
   return el("li", {}, el("h3", {}, p.name), el("p", { class: "soft" }, !p.saved && old()?.backups && p.kind === "network" ? "Holds your earlier backup, and nothing of this machine yet." : `Saved ${ago(p.saved)}. Checked ${ago(p.checked)}. Practice restore ${ago(p.practised)}.`),
     p.damage && el("p", { class: "bad" }, "Damaged."), el("div", { class: "acts" },
-      button("Check", () => call("check", { id: p.id })), button("Whole backups…", async () => { shown[`list${p.id}`] = list ? null : (await call("snapshots", { id: p.id })).snapshots; }),
+      button("Check", () => call("check", { id: p.id })),
       p.kind === "disk" && button("Delete old backups", () => call("tidy", { id: p.id }), { ask: "Keeps 7 daily, 4 weekly and 12 monthly backups. Go on?" })),
-    list && el("ul", {}, list.length ? list.slice(0, 60).map((x) => el("li", { class: "row" }, el("span", {}, `${x.app === "_box" ? "This machine's settings and keys" : x.app}, ${new Date(x.time).toLocaleString()}`), button("Restore", () => call("restore", { id: p.id, snapshot: x.id }), { done: "Restoring into a new folder. Nothing you have is changed." }))) : el("li", {}, "No backups there yet.")),
     // Folded away: a thumb that looks for a backup must not find this, and who looks for it reads first what it does.
     fold(p.kind === "disk" ? `Stop using ${p.name}` : "Stop keeping it on the network", el("p", {}, p.kind === "disk" ? "This machine writes nothing more to it. The copy stays on the disk, and your files here are not touched." : "This machine stops paying. The machines that keep it delete it once what was paid and what they promised have run out, after about two weeks at least. Your files here are not touched.", s.places.length === 1 && " It is the only copy, so nothing is backed up after that."),
       button("Stop", () => call("removePlace", { id: p.id }), { kind: "danger", ask: p.kind === "disk" ? "Stop using this disk?" : "Stop keeping your backup on the network?" })));

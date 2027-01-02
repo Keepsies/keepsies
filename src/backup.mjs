@@ -130,7 +130,7 @@ export class Backup {
   #env(place) {
     return {
       RESTIC_REPOSITORY: place.kind === "disk" ? place.path : `rest:${this.url(place).replace(/\/*$/, "/")}`,
-      RESTIC_PASSWORD: this.settings.value.recoveryKey, RESTIC_CACHE_DIR: this.dirs.cache, RESTIC_PROGRESS_FPS: "1",
+      RESTIC_PASSWORD: this.settings.value.recoveryKey, RESTIC_CACHE_DIR: place.kind === "before" ? `${this.dirs.cache}-before` : this.dirs.cache, RESTIC_PROGRESS_FPS: "1",
     };
   }
   async restic(place, args, options = {}) {

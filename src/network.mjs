@@ -99,11 +99,13 @@ export class Network {
     this.count.heard(id, a, now - (this.members[id].sent ?? -Infinity) > FRESH); return a;
   }
   #signed(id, d) { return this.ledger.vouched(id, dealText(id, d), d.sig ?? {}); }
+  /** Whether a keeper says it holds nothing of this owner's. Asked so that nothing changes there: to ask for room would make an old account's larger, and use up what was paid for it. */
+  async #isNew(e) { try { await this.#connect(e.id, e.at); await this.ask(e.id, `/${this.#who(e.id).id}/account`); return false; } catch (x) { return x.status === 404; } finally { if (!this.members[e.id]) this.urls.delete(e.id); } }
   /** Makes a deal with one on the list. It begins once it is paid, or at once with one that owes this box as much. */
   async #add(e, room) {
     await this.#connect(e.id, e.at);
     try {
-      const a = await this.ask(e.id, "/open", { room, ...this.count.vouch(e.id, this.#who(e.id).id) }), d = a.deal; if (a.held) { if (this.apart?.()) throw new Error("keeps an earlier backup, which is left as it is"); return await this.#take(e, a, Infinity); }
+      const a = await this.ask(e.id, "/open", { room, ...this.count.vouch(e.id, this.#who(e.id).id) }), d = a.deal; if (a.held) return await this.#take(e, a, Infinity);
       if (!this.#payable(d.address)) throw new Error("gave no address of its own"); if (!(d.rate >= 0 && d.rate <= e.rate)) throw new Error("asks more than it lists"); if (!mayTake(d.answer) || d.answer > e.answer || !mayTake(d.hold) || d.hold < e.hold || !mayTake(d.proof) || d.proof > e.proof) throw new Error("promises less than it lists");
       if (d.id !== this.#who(e.id).id || d.room !== room || !this.#signed(e.id, d)) throw new Error("signed something else");
       this.state.change((s) => { s.members[e.id] = { at: e.at, deal: { ...plain(d), billed: 0, on: false }, since: this.height, paid: 0, bytes: 0, seen: this.height }; });
@@ -130,7 +132,8 @@ export class Network {
    * Returns the bytes there is no room for.
    */
   async fill(all) {
-    all ??= await this.#list(); const most = this.#most(all), drawn = draw(this.#hireable(all)), first = this.fast ? drawn.filter((e) => this.#quick(e)).slice(0, this.short()) : [];
+    all ??= await this.#list(); let free = this.#hireable(all); if (this.apart?.()) { const fresh = await Promise.all(free.map((e) => this.#isNew(e))); free = free.filter((_, i) => fresh[i]); }
+    const most = this.#most(all), drawn = draw(free), first = this.fast ? drawn.filter((e) => this.#quick(e)).slice(0, this.short()) : [];
     // The quick ones first; past those, one is hired for what it costs beside the slow.
     const list = [...first, ...drawn.filter((e) => !first.includes(e) && e.rate <= most(e, false))];
     const count = () => Object.keys(this.members).length, many = Math.min(this.wanted, count() + list.length), left = () => this.bytes * this.#spare * this.times(Math.max(many, count())) - this.room();
@@ -260,8 +263,8 @@ export class Network {
   }
   /** A new box with only the paper: asks every keeper on the list whether it holds this owner's pieces. */
   async recover() {
-    const all = await this.#list(), most = this.#most(all); await this.#now();
-    await Promise.all(all.filter((e) => !this.not.includes(e.id) && !this.members[e.id]).map(async (e) => {
+    const all = await this.#list(), most = this.#most(all), own = this.apart?.() && this.begun?.(); await this.#now(); // one that began anew takes back only those that were its own
+    await Promise.all(all.filter((e) => !this.not.includes(e.id) && (!own || this.state.value.dropped[e.id]) && !this.members[e.id]).map(async (e) => {
       try { await this.#connect(e.id, e.at); await this.#take(e, await this.ask(e.id, `/${this.#who(e.id).id}/account`), most(e)); } catch { this.urls.delete(e.id); }
     }));
     return Object.keys(this.members).length;

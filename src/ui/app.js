@@ -183,7 +183,7 @@ const lasted = (ms) => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} seco
 const typing = () => main.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea, select") || !s.keyConfirmed && [...main.querySelectorAll("input[name=key], input[name=end]")].some((x) => x.value);
 /** Whether all that is chosen is known to hold nothing. What could not be read or asked is not known. */
 const empty = () => { const w = shown.weight, on = s.apps.filter((a) => a.on); return !!w && on.length > 0 && on.every((a) => w.apps[a.name] === 0 && !w.closed.includes(a.name)); };
-function weigh() { if (shown.weighing) return; shown.weighing = true; call("weigh").then((w) => { shown.weight = w; shown.weighed = Date.now(); }, (e) => { shown.weight ??= { apps: {}, closed: [] }; say(e.message); }).then(() => { shown.weighing = false; if (!typing()) return draw(); }).catch(() => {}); }
+function weigh() { if (shown.weighing) return; shown.weighing = true; call("weigh").then((w) => { shown.weight = w; shown.weighed = Date.now(); }, (e) => { shown.weight ??= { apps: {}, closed: [] }; say(e.message); }).then(() => { shown.weighing = false; if (!typing()) return draw({ idle: true }); }).catch(() => {}); }
 /** A folder as its owner knows it: from their own folder on. */
 const short = (path) => s.home && (path === s.home || path.startsWith(`${s.home}/`)) ? `~${path.slice(s.home.length)}` : path;
 const toggle = (label, checked, onchange) => el("label", { class: "check" }, el("input", { type: "checkbox", role: "switch", checked, onchange }), label);
@@ -253,7 +253,7 @@ function backCard() {
     el("p", {}, button("Or look through your backups", () => show({}))),
     h?.found && (h.found.length ? el("ul", {}, h.found.map((x) => row(x, x.versions, x.gone))) : el("p", {}, `Nothing called "${h.name}" was found. Try a shorter part of the name.`)), (h?.missed ?? l?.missed)?.length > 0 && el("p", { class: "warn" }, `Not everywhere was looked in. ${(h.missed ?? l.missed).join(" ")} `, h.found && button("Keep looking", async () => { say("Looking everywhere, however long it takes…"); const name = h.name; shown.hunt = { name, ...(await call("seek", { name, patient: true })) }; say(""); })), h?.more > 0 && el("p", { class: "warn" }, `And ${number(h.more)} more. Type more of the name.`),
     l && el("div", { class: "pick" }, crumbs && el("p", {}, button("All", () => show({}), { kind: "link" }), crumbs.map((c, i) => [" › ", button(c, () => show({ ...h.args, path: crumbs.slice(1, i + 1).join("/") }), { kind: "link" })])),
-      l.backup && el("label", {}, "As it was on", el("select", { onchange: (e) => { const id = e.target.value; show({ ...h.args, id }).then(draw, (x) => { say(x.message); return draw(); }); } }, l.backups.map((v) => el("option", { value: v.id, selected: v.id === l.backup.id }, `${moment(v.time)}${v.place ? `, ${v.place}` : ""}`)))),
+      l.backup && el("label", {}, "As it was on", el("select", { onchange: (e) => { const id = e.target.value; show({ ...h.args, id }).then(() => draw(), (x) => { say(x.message); return draw(); }); } }, l.backups.map((v) => el("option", { value: v.id, selected: v.id === l.backup.id }, `${moment(v.time)}${v.place ? `, ${v.place}` : ""}`)))),
       el("ul", {}, l.things.map((x) => { const name = x.path.split("/").pop() || x.app; return el("li", { class: "row" }, x.folder ? button(`${name} ›`, () => show({ app: x.app, path: x.path, id: l.backup?.id }), { kind: "link" }) : el("span", {}, name, " ", el("span", { class: "soft" }, `${size(x.bytes)}, changed ${on(x.changed)}`)),
         !x.folder && button("Other dates", async () => { const v = await call("versions", { app: x.app, path: x.path }); shown.hunt = { name: name, found: [v], more: 0, missed: v.missed }; }), l.backup && button("Get it back", () => get(x, l.backup.id))); }), !l.things.length && el("li", { class: "soft" }, l.backups?.length > 1 ? "Nothing in here on this date. Choose an earlier one above." : "Nothing in here.")),
       l.backup && el("p", {}, button("Get all of this folder back", () => get({ app: h.args.app, path: h.args.path ?? "" }, l.backup.id)))),
@@ -330,8 +330,19 @@ function placeRow(p) {
     fold(p.kind === "disk" ? `Stop using ${p.name}` : "Stop keeping it on the network", el("p", {}, p.kind === "disk" ? "This machine writes nothing more to it. The copy stays on the disk, and your files here are not touched." : "This machine stops paying. The machines that keep it delete it once what was paid and what they promised have run out, after about two weeks at least. Your files here are not touched.", s.places.length === 1 && " It is the only copy, so nothing is backed up after that."),
       button("Stop", () => call("removePlace", { id: p.id }), { kind: "danger", ask: p.kind === "disk" ? "Stop using this disk?" : "Stop keeping your backup on the network?" })));
 }
-async function draw() {
-  s = await call("status"); const page = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "files", deep = Object.hasOwn(ADVANCED, page);
+// A button that is drawn anew under a finger loses the press, or another one gets it: drawing waits for the click, which a touch screen sends
+// some time after the finger is lifted. No click may come at all, so it never waits for long.
+let pressed = null, lift = () => {}, limit;
+const hold = (ms) => { clearTimeout(limit); pressed ??= new Promise((r) => { lift = () => { clearTimeout(limit); pressed = null; r(); }; }); limit = setTimeout(() => lift(), ms); };
+addEventListener("pointerdown", () => hold(2000), true);
+addEventListener("pointerup", () => pressed && hold(300), true);
+addEventListener("pointercancel", () => lift(), true);
+addEventListener("click", () => setTimeout(() => lift()), true);
+addEventListener("keydown", (e) => { if (!e.repeat && [" ", "Enter"].includes(e.key) && e.target.matches?.("button, summary, [type=checkbox]")) hold(2000); }, true);
+addEventListener("keyup", () => setTimeout(() => lift()), true);
+/** Shows how things are now. `idle`: nobody asked for it, so it gives way to someone who began to type meanwhile. */
+async function draw({ idle } = {}) {
+  s = await call("status"); while (pressed) await pressed; if (idle && typing()) return; const page = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "files", deep = Object.hasOwn(ADVANCED, page);
   if (!at) { mine = s.machine; loaded ??= s.page; }
   const others = s.machines.length > 1 && el("select", { "aria-label": "Machine", onchange: (e) => { at = Number(e.target.value) === mine ? "" : `m/${e.target.value}/`; shown = {}; draw().catch((x) => { at = ""; say(x.message); draw(); }); } }, s.machines.map((m) => el("option", { value: m.n, selected: m.n === s.machine }, m.n === mine ? `${m.name} (this machine)` : m.name)));
   top_.replaceChildren(el("h1", {}, s.name), others || "", el("nav", {}, Object.entries({ files: "My files", share: ["Share space", s.storage.keep.trouble && el("span", { class: "warn", title: "Needs a look" }, " ●")], settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === (deep ? "settings" : page) && "page" }, ...[v].flat()))));
@@ -346,5 +357,5 @@ async function start() {
 }
 addEventListener("hashchange", () => { shown = {}; draw().catch((e) => say(e.message)); });
 // Kept fresh, and sooner while something runs, but never under someone's fingers.
-let next; function later() { clearTimeout(next); next = setTimeout(() => { later(); if (s && !document.hidden && !main.contains(document.activeElement) && !typing() && !shown.windows?.length) draw().then(() => { if (!at && s.page !== loaded && !shown.newKey && !typing()) location.reload(); }).catch(() => {}); }, s?.busy || ["asking", "getting"].includes(s?.back?.state) ? 1500 : 10000); }
+let next; function later() { clearTimeout(next); next = setTimeout(() => { later(); if (s && !document.hidden && !main.contains(document.activeElement) && !typing() && !shown.windows?.length) draw({ idle: true }).then(() => { if (!at && s.page !== loaded && !shown.newKey && !typing()) location.reload(); }).catch(() => {}); }, s?.busy || ["asking", "getting"].includes(s?.back?.state) ? 1500 : 10000); }
 draw().catch(() => start().catch((e) => say(e.message)));

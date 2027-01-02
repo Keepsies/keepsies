@@ -51,3 +51,11 @@ test("a backup that is gone is begun anew only when its owner says so, and gone 
   renameSync(`${path}-old`, path); assert.equal((await ann.call("beginAnew", { id })).error, undefined); await ann.idle(); assert.equal((await now()).error, undefined); assert.ok((await ann.call("seek", { name: "letter" })).found[0].versions.length >= old, "the old one was there after all");
   renameSync(path, `${path}-old`); await again(); await ann.call("beginAnew", { id }); await ann.idle(); const p = await now(); assert.ok(p.saved); assert.equal(p.error, undefined); assert.equal((await ann.call("seek", { name: "letter" })).found[0].versions.length, 1); rmSync(path, { recursive: true }); renameSync(`${path}-old`, path);
 });
+test("a disk that is not connected is not called gone, and what is left of an old backup is set aside, not written into", async () => {
+  const { id, path } = ann.box.settings.value.places[0], p = async () => (await ann.call("status")).places.find((x) => x.id === id), again = async () => { await ann.call("backUp"); await ann.idle(); }; await again(); assert.equal((await p()).error, undefined);
+  // As when only the folder it is connected at is left: that one is on this machine's own disk.
+  renameSync(path, `${path}-away`); ann.box.state.change((s) => { s.places[id].apart = true; }); await again(); assert.equal((await p()).error.kind, "unreachable"); assert.match((await p()).error.message, /not connected/); assert.match((await ann.call("beginAnew", { id })).error, /is not gone/); assert.equal(existsSync(path), false);
+  ann.box.state.change((s) => { delete s.places[id].apart; }); renameSync(`${path}-away`, path); rmSync(join(path, "config")); await again(); assert.equal((await p()).error.kind, "gone"); const kept = readdirSync(join(path, "snapshots")).length;
+  assert.equal((await ann.call("beginAnew", { id })).error, undefined); await ann.idle(); const now = await p(); assert.equal(now.error, undefined); assert.equal(now.anew, "new"); assert.equal(readdirSync(join(path, "..", now.aside, "snapshots")).length, kept, "nothing of it is deleted");
+  await again(); assert.equal((await p()).anew, undefined, "said until the next backup");
+});

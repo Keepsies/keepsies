@@ -97,5 +97,11 @@ test("a backup that every keeper has lost whole is begun anew on the same networ
   for (const k of five) for (const e of readdirSync(k.dir, { recursive: true, withFileTypes: true })) if (e.isFile()) rmSync(join(e.parentPath, e.name));
   spread.recent.clear(); rmSync(join(box.data, "cache"), { recursive: true, force: true });
   await box.backup.backUp().catch(() => {}); assert.equal(now().error?.kind, "gone", JSON.stringify(now()));
-  box.backup.giveUp(place); await box.backup.backUp(); assert.ok(now().saved, JSON.stringify(now())); assert.equal(now().error, undefined); await box.backup.check(place); assert.ok(now().checked, JSON.stringify(now())); assert.equal((await box.backup.snapshots(place)).length > 0, true);
+  await box.backup.giveUp(place); await box.backup.backUp(); assert.ok(now().saved, JSON.stringify(now())); assert.equal(now().error, undefined); await box.backup.check(place); assert.ok(now().checked, JSON.stringify(now())); assert.equal((await box.backup.snapshots(place)).length > 0, true);
+});
+test("a backup that only other keepers than those known now still hold is looked for before it is called gone", async () => {
+  const { box, five, place, books, st, now } = await twice("others"), list = five.map((k) => [k.id, books.books.list.get(k.id)]); st.network.round = async () => ({ paid: [], dropped: {} }); st.network.show = async () => {};
+  for (const [id] of list) books.books.list.delete(id); st.members.change((m) => { for (const [id] of list) { delete m.members[id]; m.dropped[id] = "gone"; } }); await Promise.all(["o1", "o2", "o3", "o4", "o5"].map((n) => books.keeper(n)));
+  await st.network.fill(); await st.network.pay(1e8); for (const [id, x] of list) books.books.list.set(id, x); st.network.spread.recent.clear();
+  await box.backup.backUp(); assert.equal(now().error, undefined, JSON.stringify(now())); assert.ok(now().saved); assert.ok((await box.backup.snapshots(place)).length >= 3, "the old versions are there");
 });

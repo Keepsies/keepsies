@@ -21,6 +21,7 @@ export async function make(name, more = {}) {
   const page = serve(box), keep = box.storage.keeper.listener(), web = box.storage.web(); ends.push(() => { web.closeAllConnections(); web.close(); }); await Promise.all([page, keep, web].map((x) => new Promise((r) => x.listen(0, "127.0.0.1", r))));
   const url = `http://127.0.0.1:${page.address().port}`; let cookie = "";
   const call = async (path, args = {}, headers = {}) => { const r = await fetch(`${url}/api/${path}`, { method: "POST", headers: { "content-type": "application/json", cookie, ...headers }, body: JSON.stringify(args) }); if (r.headers.get("set-cookie")) cookie = r.headers.get("set-cookie").split(";")[0]; return { status: r.status, ...(await r.json()) }; };
+  box.settings.change((s) => { s.backupHour = new Date().getHours(); }); // the nightly backup is a day away, whatever the time is now
   clearInterval(box.timer); clearTimeout(box.soon); // a test says when a box looks for work: one that did so by the clock while all is being stopped would wait a quarter of an hour for keepers that are gone
   boxes.push({ box, page, keep }); return { box, call, url, node, said, webURL: `http://127.0.0.1:${web.address().port}`, keepURL: `http://127.0.0.1:${keep.address().port}` };
 }

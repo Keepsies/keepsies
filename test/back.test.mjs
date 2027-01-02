@@ -61,7 +61,7 @@ test("a dialog that is closed gets nothing, and what cannot be written is said w
   const shut = join(root, "shut-dir"); mkdirSync(shut, { mode: 0o500 }); says(`echo "${shut}"`); const b = await ann.got(args); if (process.getuid()) { assert.equal(b.state, "failed"); assert.match(b.error, /Choose another folder/); assert.deepEqual(readdirSync(shut), []); } chmodSync(shut, 0o700);
 });
 test("a file comes back while a backup runs, and on a new machine with the key alone", async () => {
-  let free; const wait = new Promise((r) => { free = r; }); while (ann.box.busy) await new Promise((r) => setTimeout(r, 20)); /* what it began by itself */ ann.box.job("backup", null, () => wait); says(`echo "${join(root, "new")}"`); mkdirSync(join(root, "new"));
+  let free; const wait = new Promise((r) => { free = r; }); ann.box.job("backup", null, () => wait); says(`echo "${join(root, "new")}"`); mkdirSync(join(root, "new"));
   const [x] = (await ann.call("seek", { name: "Tax.pdf" })).found; assert.equal((await ann.got({ app: x.app, path: x.path, id: x.versions[0].id, ask: true })).state, "done"); free();
   const eve = await make("eve", []); await eve.call("enter"); await eve.call("useKey", { key }); await eve.call("useDisk"); const [y] = (await eve.call("seek", { name: "Tax.pdf" })).found; assert.equal((await eve.got({ app: y.app, path: y.path, id: y.versions[0].id, ask: true })).state, "done"); assert.equal(readdirSync(join(root, "new")).length, 2);
   rmSync(disk, { recursive: true }); assert.match((await ann.call("seek", { name: "Tax" })).error, /not connected/);

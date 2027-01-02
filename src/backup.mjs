@@ -29,7 +29,7 @@ function means(place, { kind, message, raw = kind === "failed" }) { // those of 
   const disk = place.kind === "disk", again = "It is tried again by itself.";
   const more = {
     unreachable: disk ? "Nothing new is backed up there. Connect it, and the rest goes by itself." : null,
-    gone: disk ? "If another disk than usual is connected, connect the right one. If the folder was moved, put it back. If neither, begin a new backup in Keepsies." : "None of the machines that can be found has it. You can begin a new backup in Keepsies.",
+    gone: disk ? "If another disk than usual is connected, connect the right one. If the folder was moved, put it back. If neither, begin a new backup in Acorndrop." : "None of the machines that can be found has it. You can begin a new backup in Acorndrop.",
     wrongKey: "This machine cannot use it. If you have another paper with twelve words, those open it.",
     full: disk ? "Nothing new is backed up there, until you make room on it or use a bigger one." : "Others are looked for by itself.",
     locked: `Nothing new is saved there.${disk ? " Check that you can still save a file on that disk." : ""}`,
@@ -37,7 +37,7 @@ function means(place, { kind, message, raw = kind === "failed" }) { // those of 
     few: "More are looked for by itself.", unpaid: `${again} You need do nothing.`,
   };
   if (kind === "unreachable" && !disk) return `Too few of the machines that keep your backup can be reached, so nothing new is backed up there. If this machine is online, you need do nothing. ${again}`;
-  if (kind === "coin") return "Your backup on the network is not paid for, so nothing new is backed up there. It takes no card and no bank: open Keepsies, Settings, Earnings.";
+  if (kind === "coin") return "Your backup on the network is not paid for, so nothing new is backed up there. It takes no card and no bank: open Acorndrop, Settings, Earnings.";
   if (raw && /no space left|ENOSPC/i.test(message)) return "This machine's own disk is full, so nothing can be backed up. Make room on it.";
   if (raw) return `The last backup ${at(place)} stopped with an error. ${again}`;
   return more[kind] ? `${message} ${more[kind]}` : kind === "failed" || kind === "unfound" ? message : `The last backup ${at(place)} stopped with an error. ${again}`;
@@ -80,7 +80,7 @@ export class Backup {
   async browse(path) {
     if (!this.dirs.start) throw new Error("This machine sees only the folders it was given. Add one in its Compose file.");
     const dir = normalize(String(path || this.dirs.start)); if (!isAbsolute(dir)) throw new Error("No such folder.");
-    let list; try { list = await readdir(dir, { withFileTypes: true }); } catch (e) { throw new Error(["EPERM", "EACCES"].includes(e.code) ? "This machine does not let Keepsies look into that folder." : "No such folder."); }
+    let list; try { list = await readdir(dir, { withFileTypes: true }); } catch (e) { throw new Error(["EPERM", "EACCES"].includes(e.code) ? "This machine does not let Acorndrop look into that folder." : "No such folder."); }
     return { path: dir, parent: dirname(dir) === dir ? null : dirname(dir), folders: list.filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort((a, b) => a.localeCompare(b)) };
   }
   /** Adds a folder to what is backed up, under its own name, and says that name. */
@@ -88,7 +88,7 @@ export class Backup {
     if (!this.dirs.start) throw new Error("This machine sees only the folders it was given. Add one in its Compose file.");
     const dir = normalize(String(path ?? "")); if (!isAbsolute(dir) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("No such folder.");
     const real = realpathSync(dir), own = realpathSync(this.dirs.data), sources = this.sources();
-    if (within(own, real) || within(real, own)) throw new Error("That is where Keepsies keeps its own files. Choose another folder, or the folders beside them that you want.");
+    if (within(own, real) || within(real, own)) throw new Error("That is where Acorndrop keeps its own files. Choose another folder, or the folders beside them that you want.");
     for (const [name, at] of sources) { const there = realpathSync(at); if (within(real, there)) throw new Error(real === there ? `${name} is on the list already.` : `That folder is in ${name}, which is on the list already.`); }
     let name = basename(real) || "Disk"; for (let n = 2; sources.has(name) || this.named().has(name) || name === "_box"; n++) name = `${basename(real) || "Disk"} ${n}`;
     this.settings.change((s) => { (s.folders ??= []).push({ name, path: real }); s.skipApps = s.skipApps.filter((a) => a !== name); delete s.skipFolders[name]; });
@@ -98,7 +98,7 @@ export class Backup {
    * Has the machine's own folder dialog ask which folder, and adds it: its name, or null when the dialog was closed.
    * The dialog opens on this machine's screen, so it is for whoever sits at it.
    */
-  async pickFolder() { const path = await this.ask("Choose a folder for Keepsies to protect"); return path ? this.addFolder(path) : null; }
+  async pickFolder() { const path = await this.ask("Choose a folder for Acorndrop to protect"); return path ? this.addFolder(path) : null; }
   /** What the machine's own folder dialog says, or null when it was closed. */
   async ask(prompt, signal) {
     const [program, ...args] = this.dirs.chooser?.(prompt) ?? []; if (!program) throw new Error("This machine has no folder dialog to open.");

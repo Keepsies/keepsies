@@ -1,4 +1,4 @@
-# Keepsies: a released Lattice node, restic, Hearth, and the program in src/ that
+# Acorndrop: a released Lattice node, restic, Hearth, and the program in src/ that
 # runs them. Dependabot proposes each new release.
 #   docker build .               any processor
 #   docker build --target gpu .  with the NVIDIA miner, amd64 only
@@ -34,8 +34,8 @@ COPY --from=dumbpipe /dumbpipe /usr/local/bin/dumbpipe
 COPY --from=cloudflared /cloudflared /usr/local/bin/cloudflared
 COPY --from=hearth /usr/local/bin/node /usr/local/bin/node
 COPY --from=hearth /usr/local/lib/node_modules/@hearthnet /usr/local/lib/node_modules/@hearthnet
-ADD https://github.com/keepsies/keepsies-dashboard.git#82def4627a75b1a5d7a23ee5be46ac35cbbde004 /usr/share/keepsies-dashboard
-COPY src /usr/local/lib/keepsies
+ADD https://github.com/acorndrop/acorndrop-dashboard.git#4c633f4c942422b511875f8b69b8d314e2d39c4e /usr/share/acorndrop-dashboard
+COPY src /usr/local/lib/acorndrop
 
 FROM ghcr.io/0xlattice/lattice-miner-gpu:main@sha256:7c9446c8d2f64c2613c2dffc67204ff11743d1757e29a712636e72bbfc7f7c18 AS gpu
 RUN useradd --uid 1000 --create-home lattice
@@ -48,7 +48,7 @@ ENV RUN_AS=1000:1000 MALLOC_ARENA_MAX=2 BOX_MINER=lattice-miner
 VOLUME /data
 EXPOSE 8087 8088 8089 4001 4002 4002/udp
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fsS -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8088/api/hello >/dev/null || exit 1
-ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/keepsies/main.mjs"]
+ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/acorndrop/main.mjs"]
 CMD []
 
 FROM node
@@ -62,5 +62,5 @@ ENV RUN_AS=1000:1000 MALLOC_ARENA_MAX=2
 VOLUME /data
 EXPOSE 8087 8088 8089 4001 4002 4002/udp
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fsS -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8088/api/hello >/dev/null || exit 1
-ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/keepsies/main.mjs"]
+ENTRYPOINT ["/usr/local/bin/node", "--no-warnings", "/usr/local/lib/acorndrop/main.mjs"]
 CMD []

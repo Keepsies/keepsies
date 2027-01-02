@@ -2,7 +2,7 @@
 @media (prefers-color-scheme: dark) { :root { --bg: #131715; --card: #1c2220; --ink: #e8ece9; --soft: #9aa69f; --line: #313a36; --go: #58b792; --bad: #f08a76; --warn: #e0b050; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
-.mark { display: block; width: 112px; margin: 20px 0 0 max(16px, 50% - 364px); } .mark circle { fill: light-dark(#ef7355, #ffd36b); }
+.mark { display: block; width: 138px; margin: 20px 0 0 max(16px, 50% - 364px); } .mark circle { fill: light-dark(#ef7355, #ffd36b); }
 header { max-width: 760px; margin: 0 auto; padding: 14px 16px 0; }
 header h1 { font-size: 20px; margin: 0 0 12px; }
 nav { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); }

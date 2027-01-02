@@ -28,7 +28,7 @@ async function body(req) {
  * The page. With `home`, the same page as the person's other machines are let in to: every request must show
  * what only a holder of the key can make, and nothing else is asked.
  */
-export function serve(box, { dashboard = "/usr/share/keepsies-dashboard", home = false } = {}) {
+export function serve(box, { dashboard = "/usr/share/acorndrop-dashboard", home = false } = {}) {
   const send = (res, status, value, headers = {}) => res.writeHead(status, { ...SAFE, "content-type": "application/json", ...headers }).end(JSON.stringify(value ?? {}));
   const file = (res, root, path) => {
     const name = normalize(path === "" ? "index.html" : path), full = join(root, name);

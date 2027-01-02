@@ -1,7 +1,7 @@
-# Keepsies
+# Acorndrop
 
 A public network that keeps data in pieces on many independent machines, for homes that need
-a backup and apps that need their files held and delivered. Keepsies is one box that:
+a backup and apps that need their files held and delivered. Acorndrop is one box that:
 
 - **backs up your apps to a storage network**, encrypted and cut into pieces: up to 25
   boxes hold one each, and any 10 of them bring everything back;
@@ -26,7 +26,7 @@ You need Docker on a Linux machine: a mini PC, a NAS or a Raspberry Pi will do.
 
 1. Paste [compose.yaml](compose.yaml) into Portainer or Dockge, or into a new folder.
    **Change one line**: the folder that holds your apps' data. Apps that use Docker
-   volumes are found by themselves. Keepsies only reads them.
+   volumes are found by themselves. Acorndrop only reads them.
 2. Start it, and open port 8088 of that machine. The code it asks for is in the
    container's log:
 
@@ -44,13 +44,13 @@ No domain, no VPN, no forwarded port.
 On a Mac with Apple silicon there is no Docker to set up:
 
 ```bash
-curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/install.sh && sh install.sh
+curl -fsSLO https://github.com/acorndrop/acorndrop/releases/latest/download/install.sh && sh install.sh
 ```
 
 It brings everything it runs, each part checked against a known hash, keeps it all in
-`~/Library/Application Support/Keepsies`, starts when you log in, and opens its page, which only
+`~/Library/Application Support/Acorndrop`, starts when you log in, and opens its page, which only
 this Mac can reach and so asks for no code. Its first screen shows Documents, Desktop and Pictures with what each comes to, all on: switch one off, add any
-other folder with "Add a folder", and press "Protect these". Then it gives you your key to write down. When the page first opens, macOS may ask whether Keepsies may read each folder. `sh install.sh --remove` takes the programs away and leaves what was kept.
+other folder with "Add a folder", and press "Protect these". Then it gives you your key to write down. When the page first opens, macOS may ask whether Acorndrop may read each folder. `sh install.sh --remove` takes the programs away and leaves what was kept.
 
 ### More than one machine
 
@@ -124,7 +124,7 @@ from before you deleted it. Pick the date, press *Get it back*, and say where it
 go; from a phone or another computer it is downloaded. Nothing you have is replaced. You can
 also look through a backup folder by folder, and get a whole folder back.
 
-**If the machine is lost.** Install Keepsies on a new one, choose *Lost your computer, or already have your twelve words?*, type
+**If the machine is lost.** Install Acorndrop on a new one, choose *Lost your computer, or already have your twelve words?*, type
 the key, and go on, or choose *Take the place of* the lost one if others of your machines still run.
 It looks for your earlier backup by itself, and the page says when it is found, how recent it is and
 what is in it. Press *Look through it* to get files back at once, and *Protect these* to go on from it. Your pieces can be
@@ -156,7 +156,7 @@ Set the cheap hours, or let Home Assistant decide. In its `configuration.yaml`:
 
 ```yaml
 rest_command:
-  keepsies_power:
+  acorndrop_power:
     url: http://BOX:8088/api/power/switch
     method: post
     content_type: application/json

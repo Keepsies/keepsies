@@ -249,10 +249,10 @@ export class Storage {
       else if (!this.earns && this.begun && cost && (this.unpaid || coin !== undefined && coin + credit < low * cost)) {
         // Coin that is too little to pay all with is no help: then it lasts as long as what was paid before.
         const days = Math.floor((this.unpaid ? blocks ?? 0 : (coin + credit) / cost) / 1440);
-        list.push({ key: "coin", text: `${days ? `In about ${days} ${days === 1 ? "day" : "days"}` : "Within a day"} your backup on the network is no longer paid for, and later the machines that keep it may delete it. It takes no card and no bank: open Keepsies and ${this.mines ? "let this machine earn it, under My files, Where it is kept, Details and cost, More choices, or " : ""}add coin, under Settings, Earnings.` });
+        list.push({ key: "coin", text: `${days ? `In about ${days} ${days === 1 ? "day" : "days"}` : "Within a day"} your backup on the network is no longer paid for, and later the machines that keep it may delete it. It takes no card and no bank: open Acorndrop and ${this.mines ? "let this machine earn it, under My files, Where it is kept, Details and cost, More choices, or " : ""}add coin, under Settings, Earnings.` });
       }
     }
-    if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: "Sharing space does not work right now. It is tried again by itself. Share space, in Keepsies, says why.", patient: true, sharing: true });
+    if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: "Sharing space does not work right now. It is tried again by itself. Share space, in Acorndrop, says why.", patient: true, sharing: true });
     if (mine?.broken) list.push({ key: "broken", text: "This machine keeps files for others, and did not show in time that it still has one of them. Until it does, nobody new comes. Keep it on and online.", sharing: true });
     return list;
   }

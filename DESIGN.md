@@ -176,7 +176,7 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   The page shows what was counted on the keepers' own signed shelves, never what the code would give. A count is kept with who the keepers were and how files were cut: when that is not how things are, it is not shown and a repair is due,
   so no restart can lose one. Files that found no place are tried again after an hour, then two, up to a day; before, never. A keeper that is full, silent or not yet paid is passed over by itself: when one full keeper ended the round for all, a reviewer lost 23 files of 41 to it.
   A file that broke off while it was sent leaves parts nobody can complete or delete. Whether what is not whole is such a leftover or a loss is for restic to say: data that cannot be made whole is left out of the list it gets, so its check
-  misses what a backup needs and nothing else. When a count finds less than the one before, that check is due at once, and the number waits for it. Noting down each file that is being sent was built first: it hid a real loss and told a false one. What could make good for a loss is not built.
+  misses what a backup needs and nothing else. When a count finds less than the one before, that check is due at once, in the owner's hours or not, and the number waits for it. Noting down each file that is being sent was built first: it hid a real loss and told a false one. What could make good for a loss is not built.
 - **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list
   whether it knows that key. Nothing public says who stores what, and two keepers

@@ -86,6 +86,7 @@ test("what was sent when there were three keepers is as safe as the rest once th
   const left = now.filter((k) => !few.includes(k)).slice(r.bears - 3), then = new Spread({ keepers: () => left, seal }); for (const b of [early, late]) assert.deepEqual(await then.get("data", name(b)), b); await then.get("config");
   // One whole copy beside a few parts of the other way is enough, whichever answers first.
   for (const one of few) for (const k of left) assert.deepEqual(await new Spread({ keepers: () => [one, k], seal }).get("data", name(early)), early);
+  { const one = new Spread({ keepers: () => now, seal }); await one.repair(); const kept = now.splice(0); now.push(few[0]); assert.ok((await one.list("data")).some((x) => x.name === name(early)), "one whole copy is left"); now.splice(0, 1, ...kept); }
   // Some are replaced: the gaps are filled, which bears as much here as a new cut for those that came, and takes less.
   const six = all.slice(0, 6), other = randomBytes(1e6); await new Spread({ keepers: () => six, seal }).put("data", name(other), other); const after = all.slice(4); await new Spread({ keepers: () => after, seal }).repair();
   const holds = (await Promise.all(after.map((k) => spread.shelf(k)))).map((x) => x.parts.get(`data/${name(other)}`)); assert.deepEqual(holds.filter(Boolean).map((h) => h.m), Array(6).fill(2));

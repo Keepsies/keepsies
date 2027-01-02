@@ -136,7 +136,10 @@ export class Spread {
     const names = [...has.keys()], left = [...names], there = new Map();
     await Promise.all(Array.from({ length: 16 }, async () => { for (let name; (name = left.pop());) {
       const path = `${type}/${name}`; for (const k of this.sizes.has(path) ? [] : has.get(name)) try { const { length, m } = await this.#peek(k, path); this.sizes.set(path, { length, need: m }); break; } catch {}
-      const { length = 0, need = 0 } = this.sizes.get(path) ?? {}; if (type !== "data" || has.get(name).length + away.length >= need) there.set(name, length);
+      const { length = 0, need = 0 } = this.sizes.get(path) ?? {};
+      // Fewer than are always enough: which parts they have decides, for a file may be cut in two ways.
+      const parts = new Map(), whole = async () => { for (const k of has.get(name)) try { const { i, m } = await this.#peek(k, path); if (!parts.has(m)) parts.set(m, new Set()); if (parts.get(m).add(i).size + away.length >= m) return true; } catch {} return false; };
+      if (type !== "data" || has.get(name).length + away.length >= need || await whole()) there.set(name, length);
     } }));
     return names.filter((n) => there.has(n)).map((name) => ({ name, size: there.get(name) }));
   }

@@ -17,6 +17,8 @@ const V2 = "application/vnd.x.restic.rest.v2", TYPES = ["data", "index", "keys",
 const { wanted: WANTED, stretch: STRETCH } = start("network"); // parts of a file, when there are as many keepers; times its size they take
 /** How a file is cut for so many keepers: any m of n parts make it whole. It takes `stretch` times its room. */
 export const codeFor = (keepers, wanted = WANTED, stretch = STRETCH) => { const n = Math.min(wanted, keepers), m = Math.max(1, Math.floor(n / stretch)); return { m, n, enough: Math.min(n, m + Math.max(1, (n - m) >> 1)) }; };
+/** A file from its one part, when one is enough. Parts of different numbers differ in their bytes, and say the same. */
+const whole = ({ i, part, length }) => decode(new Map([[i, part]]), 1, length);
 const sha256 = (x) => createHash("sha256").update(x).digest("hex");
 /** Blocks to ask for that nobody can foresee: [file, block] each. */
 export const pick = (files, n = 100) => Array.from({ length: n }, () => [randomInt(files), randomInt(2 ** 32)]);
@@ -69,7 +71,7 @@ export class Spread {
   async #part(k, path) { return this.#open(path, await this.#ask(k, path)); }
   /** Gives a keeper a part. An append-only server refuses a file it has: then what it has must be in order. */
   async #give(k, path, wrapped) {
-    try { await this.#ask(k, path, { method: "POST", body: wrapped }); } catch (e) { if (e.kind !== "refused") throw e; const there = await this.#part(k, path).catch(() => null); if (there?.i !== wrapped[32] || there.n !== wrapped[34]) throw e; }
+    try { await this.#ask(k, path, { method: "POST", body: wrapped }); } catch (e) { if (e.kind !== "refused") throw e; const there = await this.#part(k, path).catch(() => null); if (!there || there.m !== wrapped[33] || (there.m > 1 ? there.i !== wrapped[32] || there.n !== wrapped[34] : !whole(there).equals(whole({ ...this.#head(wrapped), part: wrapped.subarray(HEAD) })))) throw e; }
   }
   /** Gives these parts out, each to the next keeper in line when one fails. Returns how many were taken. */
   async #deal(path, wrapped, line) {
@@ -79,9 +81,9 @@ export class Spread {
   }
   /** Stores a file with enough keepers to lose several of them, or throws. */
   async put(type, name, body) {
-    const config = type === "config", path = config ? type : `${type}/${name}`;
+    const config = type === "config", path = config ? type : `${type}/${name}`, each = config || type === "keys"; // any one part of these is enough
     if (!config && sha256(body) !== name) throw new KeeperError("bad", "The file does not match its name.");
-    const line = this.order(path), code = this.#code(line.length), { m, n, enough } = config ? { ...code, m: 1 } : code;
+    const line = this.order(path), code = this.#code(line.length), { m, n, enough } = each ? { ...code, m: 1 } : code;
     if (!n) throw new KeeperError("unreachable", "There are no keepers.");
     const { done, errors } = await this.#deal(path, encode(body, m, n).map((p, i) => this.#wrap(path, i, { m, n }, body.length, p)), line);
     if (done < enough) throw new KeeperError(errors.every((e) => e.kind === "full") ? "full" : "unreachable", "Too few keepers took it.");
@@ -98,7 +100,7 @@ export class Spread {
   /** { body, m, n, at: Map(part number => keeper) } of a file. */
   async #gather(path) {
     const line = this.order(path), likely = line.splice(0, this.#code(line.length).n), parts = new Map(), at = new Map(); let away = false, need = this.#code(likely.length + line.length).m, code = null;
-    if (path === "config") need = 1;
+    if (path === "config" || path.startsWith("keys/")) need = 1;
     const next = () => { const from = likely.length ? likely : line, load = (k) => this.busy.get(k.id) ?? 0; if (!from.length) return null; const k = from.reduce((a, b) => (load(b) < load(a) ? b : a)); from.splice(from.indexOf(k), 1); return k; };
     while (parts.size < need) {
       const asked = []; for (let k; asked.length < need - parts.size && (k = next());) asked.push(k); if (!asked.length) break;
@@ -172,6 +174,9 @@ export class Spread {
   }
   /** Makes room for the repository at every keeper. One that has it says so, which is well. */
   async create() { const r = await Promise.allSettled(this.keepers().map((k) => this.#ask(k, "?create=true", { method: "POST" }))); if (!r.some((x) => x.status === "fulfilled")) throw new KeeperError("unreachable", "No keeper can be reached."); }
+
+  /** Begins a backup with these, in place of what restic would make by chance. One that was begun so before is the same. */
+  async begin({ config, keys }) { await this.create(); for (const [name, body] of Object.entries(keys)) await this.put("keys", name, body); await this.put("config", null, config); this.recent.delete("config"); }
 
   /** What restic speaks to. On loopback only: it speaks with this owner's keys. */
   listener() {

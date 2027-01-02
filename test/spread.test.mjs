@@ -50,6 +50,19 @@ test("each file is with every keeper of five, a part to each, and a new box need
   assert.deepEqual([...new Set(count.values())], [5]); assert.ok(bytes > 2.49 * 60e6 && bytes < 2.52 * 60e6);
   await same((await open([...keepers].reverse())).restic);
 });
+test("a beginning that was cut off is finished with another keeper there, and another backup's is not taken for it", async (t) => {
+  const { beginning } = await import("../src/repository.mjs"), key = (n) => beginning("legal winner thank year wave sausage worth useful legal winner thank yellow", n);
+  // Which part goes to whom depends on the keepers' names, so many are tried.
+  for (let n = 0; n < 12; n++) {
+    const shelf = new Map(), ask = http.createServer(async (q, r) => { const [, id, ...rest] = q.url.split("/"), path = `${id}/${rest.join("/")}`, b = []; for await (const c of q) b.push(c); if (rest[0].startsWith("?")) return r.end(); if (q.method === "POST") { if (shelf.has(path)) return r.writeHead(403).end(); shelf.set(path, Buffer.concat(b)); return r.end(); } const x = shelf.get(path); r.writeHead(x ? 200 : 404).end(x); }).listen(0, "127.0.0.1"); await once(ask, "listening");
+    const names = Array.from({ length: 6 }, (_, i) => ({ id: `${n}-${i}`, url: `http://127.0.0.1:${ask.address().port}/${n}-${i}/` })), on = (list) => new Spread({ keepers: () => list, seal }), { keys, config } = key(n);
+    try {
+      const five = on(names.slice(0, 5)); for (const [name, b] of Object.entries(keys)) await five.put("keys", name, b);
+      const six = on(names); await six.begin({ keys, config }); assert.deepEqual(await on(names).get("config"), config);
+      await assert.rejects(on(names).begin(key(n + 100)), /Too few/); assert.deepEqual(await on(names).get("config"), config);
+    } finally { ask.closeAllConnections(); ask.close(); }
+  }
+});
 test("three keepers of five gone for good: everything still comes back", async (t) => {
   const { keepers, now, open, same } = await backedUp(t, 20);
   for (const k of keepers.slice(0, 3)) { await k.stop(); rmSync(k.path, { recursive: true }); }

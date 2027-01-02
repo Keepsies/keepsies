@@ -127,8 +127,8 @@ also look through a backup folder by folder, and get a whole folder back.
 the key, and go on, or choose *Take the place of* the lost one if others of your machines still run.
 It looks for your earlier backup by itself, and the page says when it is found, how recent it is and
 what is in it. Press *Look through it* to get files back at once, and *Protect these* to go on from it. Your pieces can be
-read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Whole backups…** puts each app in a new folder under `restore`
-in its data folder, and never touches what is there. The files belong to root, or
+read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. *Get this whole folder* puts an app in a new folder under `restore`
+in the data folder of the machine, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.
 
 **Old backups.** Keepers delete nothing on request, so a thief with your box cannot wipe

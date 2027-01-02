@@ -35,6 +35,10 @@ export function run(program, args, { env = {}, cwd, input, as = {}, onLine, sign
   });
 }
 
+// However this program ends, by a fault too, what it kept running ends with it.
+const running = new Set();
+process.on("exit", () => { for (const child of running) try { process.kill(-child.pid, "SIGKILL"); } catch {} });
+
 /**
  * A program kept running while wanted. `after(code)` says what an exit means:
  * "again" (at once), "retry" (after a wait that grows) or "stay" (leave it).
@@ -51,13 +55,13 @@ export class Kept {
     this.timer = null;
     const { program, args = [], ...options } = this.command();
     const began = this.began = Date.now();
-    const child = this.child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], detached: true, ...options, env: { ...process.env, ...options.env } });
+    const child = this.child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], detached: true, ...options, env: { ...process.env, ...options.env } }); if (child.pid) running.add(child);
     // Whole lines only: output arrives in pieces of any size.
     for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on("line", (line) => this.#note(line));
     let ended = false, left; this.gone = new Promise((r) => { left = r; });
     const end = (code) => {
       if (ended) return; ended = true;
-      this.#signal(child, "SIGKILL", true);
+      this.#signal(child, "SIGKILL", true); running.delete(child);
       this.child = null; this.lastExit = code; left();
       if (!this.wanted) return;
       const next = this.after(code);

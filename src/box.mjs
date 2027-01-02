@@ -65,13 +65,15 @@ export class Box {
     if (!this.settings.value.power.switchToken) this.settings.change((s) => { s.power.switchToken = randomBytes(24).toString("base64url"); });
     if (this.keepPort) this.door.open(this.keepPort);
     await this.storage.open();
+    if (this.withNode && !this.over) await this.node.prepare();
+    if (this.over) return;
     if (this.withNode) {
-      await this.node.prepare(); this.node.node.start();
+      this.node.node.start();
       if (this.settings.value.hosting.state !== "off") this.node.seller.start();
     }
     this.#tunnel();
     this.#code();
-    await this.home();
+    await this.home(); if (this.over) return;
     this.timer = setInterval(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 60_000);
     this.soon = setTimeout(() => this.tick().catch((e) => this.log(`tick: ${e.message}`)), 5_000);
   }
@@ -90,12 +92,12 @@ export class Box {
     this.machines.sync().catch((e) => this.log(`machines: ${e.message}`));
     // What the page proposes to share: half of what is free. Its owner says how much.
     try { const d = await statfs(this.data); this.spare = Math.floor(d.bavail * d.bsize / 2); } catch {}
-    if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); 
-      const { mining } = this.settings.value, job = this.storage.work(free, [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced), allowed && mining.on && !!mining.address);
+    if (this.withNode) { this.chains = await this.node.chains(); if (this.over) return; await this.node.join(this.chains, [MARKET, KINDLING]); 
+      const { mining } = this.settings.value, job = this.storage.work(free, [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced), allowed && mining.on && !!mining.address); if (this.over) return;
       await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.finds }, job);
     }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
-    await this.alert();
+    await this.alert(); if (this.over) return;
     const due = !this.busy && (this.#earned() ?? this.backup.due(Date.now(), allowed));
     // A backup that is due does it at its end. A check looks at what there is after it.
     if (!this.busy && due?.what !== "backup" && this.storage.mend) this.job("mend", null, () => this.storage.repair());
@@ -148,7 +150,8 @@ export class Box {
     const busy = this.busy, stopper = this.stopper = new AbortController();
     work({ signal: stopper.signal, step: (text) => { busy.step = text; }, sent: ({ done, total }) => { busy.sent = { done, total, since: busy.sent?.since ?? Date.now() }; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
   }
-  async stop() { clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); this.homeServer?.closeAllConnections(); this.homeServer?.close(); await Promise.all([this.back.stop(), this.storage.stop(), this.door.stop(), this.homeDoor.stop(), this.node.stop(), this.tunnel.stop()]); }
+  /** Ends what runs. What is still starting, or in the middle of its minute, begins nothing more. */
+  async stop() { this.over = true; clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); this.homeServer?.closeAllConnections(); this.homeServer?.close(); await Promise.all([this.back.stop(), this.storage.stop(), this.door.stop(), this.homeDoor.stop(), this.node.stop(), this.tunnel.stop()]); }
 
   /**
    * A device is paired once, with the code this box shows, and is then known by a secret only it holds. Nobody chooses or types a password.

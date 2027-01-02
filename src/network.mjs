@@ -159,10 +159,17 @@ export class Network {
     await this.#now(); const there = await Promise.all(Object.entries(this.members).map(async ([id, m]) => [id, await this.ledger.received(m.deal.address)])), last = Math.min(this.ahead, this.leastAhead);
     this.state.change((s) => { for (const [id, n] of there) if (s.members[id]) s.members[id].paid = Math.max(s.members[id].paid, n); });
     let short; for (const ahead of new Set([this.ahead, last])) try { return await this.#send(this.#due(ahead)); } catch (e) { if (e.kind !== "coin") throw e; short = e; }
-    const sum = (list) => list.reduce((n, x) => n + x.amount, 0), fee = short.need - sum(this.#due(last)), coin = short.has - fee, kept = (ahead) => this.#due(ahead).filter((x) => this.members[x.id].bytes > 0);
-    let blocks = 0; for (let most = last; blocks < most;) { const n = Math.ceil((blocks + most) / 2); if (sum(kept(n)) <= coin) blocks = n; else most = n - 1; }
-    const paid = blocks ? await this.#send(kept(blocks)) : [], rest = this.#due(last); if (!rest.length) return paid; // those paid for less time are not due again yet
-    throw Object.assign(short, { paid, need: sum(rest) + fee });
+    const sum = (list) => list.reduce((n, x) => n + x.amount, 0), fee = short.need - sum(this.#due(last)), coin = short.has - fee;
+    let who = Object.keys(this.members).filter((id) => this.members[id].bytes > 0), blocks = 0, paid = []; const fewest = (who.length >> 1) + 1, some = (ahead) => this.#due(ahead).filter((x) => who.includes(x.id));
+    for (;;) {
+      for (let most = last; blocks < most;) { const n = Math.ceil((blocks + most) / 2); if (sum(some(n)) <= coin) blocks = n; else most = n - 1; }
+      // Not one block for all: the one that takes most, as it is owed for long, is left out, while there are enough without it to know what is there.
+      const most = some(1).sort((a, b) => b.amount - a.amount)[0]; if (blocks || !most || who.length <= fewest) break; who = who.filter((id) => id !== most.id);
+    }
+    // What was paid before still counts when this fails: then it is only short of coin, as it was.
+    if (blocks) try { paid = await this.#send(some(blocks)); } catch (e) { this.log(`paying for less time: ${e.message}`); }
+    const rest = this.#due(last), need = sum(rest) + fee; if (!rest.length) return paid; // those paid for less time are not due again yet
+    throw Object.assign(short, { paid, need, message: `It takes ${need} coin and there is ${short.has - (paid.length && sum(paid) + fee)}.` });
   }
   /** What each is to be sent so that `ahead` blocks are paid: [{ id, to, amount }]. */
   #due(ahead) {

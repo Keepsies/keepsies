@@ -240,7 +240,7 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   cannot foresee, and pays about once a week, so that it is as many
   days ahead as the owner chose, by its own count and never the keeper's. Ten days, unless the owner says more: longer keeps a backup whose
   owner lost everything, and is lost with a keeper that fails. The chain has no say in it. With too little coin for all, those that keep something already are all paid for
-  the same, shorter time, and none that was only just hired. A few paid in full would leave too few to go on with, and all or nothing left nobody paid. Each payment stays on the chain:
+  about the same, shorter time, and none that was only just hired. One that is owed so much that nothing would be left for the rest waits too, while more than half are paid. A few paid in full would leave too few to go on with, and all or nothing left nobody paid. Each payment stays on the chain:
   paid every hour, some 18,000 owners would fill it, and weekly some 360,000. One that lost or changed something is dropped at once, one that is away
   after three days, or as many as the owner says; another is hired and the missing parts made again.
 

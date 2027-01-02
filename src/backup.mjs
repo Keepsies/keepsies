@@ -341,7 +341,7 @@ export class Backup {
   /** When the next backup begins by itself: so many days on at its hour; after one that failed, some hours later, once the last good one is that old. */
   next() {
     const s = this.settings.value, st = this.state.value, tried = st.tried ?? 0, saved = Math.min(...s.places.map((p) => st.places[p.id]?.saved ?? 0));
-    const after = (t) => { const at = new Date(t); at.setHours(s.backupHour, 0, 0, 0); at.setDate(at.getDate() + s.backupEvery - (at.getTime() > t ? 1 : 0)); return at.getTime(); };
+    const day = (t, n) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, s.backupHour).getTime(); }, after = (t) => day(t, s.backupEvery - (day(t, 0) > t ? 1 : 0));
     return Math.min(after(tried), Math.max(after(saved), tried + s.retryHours * HOUR));
   }
   /** What is due now, most urgent first: { what, place? } or null. `heavy`: whether heavy work may run. */

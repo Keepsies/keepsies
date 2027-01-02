@@ -9,7 +9,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: docker build -t acorndrop:test .
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: docker build --target gpu -t acorndrop:gpu .
@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 15
     env: { REST_SERVER: 0.15.0, GH_TOKEN: '${{ github.token }}' }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: brew install restic
@@ -65,7 +65,7 @@ jobs:
           - { target: '', suffix: '', platforms: 'linux/amd64,linux/arm64' }
           - { target: gpu, suffix: '-gpu', platforms: linux/amd64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Nobody is sent to an image that no longer gets new versions.
       - run: grep -qF 'ghcr.io/${{ github.repository }}${{ matrix.suffix }}:latest' compose.yaml compose.gpu.yaml
       - uses: docker/setup-qemu-action@v4
@@ -84,7 +84,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: grep -q "^VERSION=$GITHUB_REF_NAME$" mac/install.sh
       - run: gh release create "$GITHUB_REF_NAME" mac/install.sh --title "$GITHUB_REF_NAME" --generate-notes
         env: { GH_TOKEN: '${{ github.token }}' }

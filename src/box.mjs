@@ -95,17 +95,20 @@ export class Box {
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
     if (!this.busy && this.storage.mend) return this.job("mend", null, () => this.storage.repair());
-    if (!this.busy && this.#seeks()) return this.job("find", null, () => this.#find());
     const due = !this.busy && (this.#earned() ?? this.backup.due(Date.now(), allowed));
     if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.backup.backUp(o) : this.backup[due.what](due.place));
+    else if (!this.busy && this.#seeks()) this.job("find", null, () => this.#find());
   }
   /** Whether to look for the backup of a machine this one takes the place of: until it is found, and every hour. */
-  #seeks(now = Date.now()) { const { old, places } = this.state.value; return !!old && !old.found && this.storage.on && !!this.storage.counted && now - (old.at ?? 0) >= 3600_000 && !Object.values(places).some((p) => p.saved); }
+  #seeks(now = Date.now()) { const { old, places } = this.state.value; return !!old && !old.backups && this.storage.on && !!this.storage.counted && now - (old.at ?? 0) >= 3600_000 && !Object.values(places).some((p) => p.saved); }
   /** Looks for it, and at what is in it: { found: machines that know the key, backups, newest, apps, at }. */
   async #find() {
-    const found = await this.storage.find(), all = found ? await this.backup.snapshots(this.settings.value.places.find((p) => p.kind === "network")) : [];
-    this.state.change((s) => { s.old = { at: Date.now(), found, backups: all.length, newest: all[0]?.time, apps: [...new Set(all.map((x) => x.app))].filter((a) => a !== "_box").sort() }; });
-    return found;
+    let found = 0, all = [], error;
+    try { found = await this.storage.find(); if (found) all = await this.backup.snapshots(this.settings.value.places.find((p) => p.kind === "network")); }
+    catch (e) { if (e.kind !== "gone") error = e; } // none there: one that was never finished
+    if (error && !this.storage.counted) throw error; // not connected yet: looked for as soon as it is
+    this.state.change((s) => { s.old = { at: Date.now(), found, error: error?.message, backups: all.length, newest: all[0]?.time, apps: [...new Set(all.map((x) => x.app))].filter((a) => a !== "_box").sort() }; });
+    if (error) throw error; return found;
   }
   /** A backup waited for coin, and what it takes is there, or its owner changed whether this machine earns it. */
   #earned() {
@@ -204,10 +207,11 @@ export class Box {
       const clean = cleanKey(key), found = await this.machines.lookFor(clean), numbers = Object.keys(found).map(Number);
       if (replace !== undefined && !numbers.includes(replace)) throw new Error("No machine of yours has that number.");
       const machine = replace ?? (numbers.length ? Math.max(...numbers) + 1 : 0);
+      // The first to answer, or in the place of a lost one: there may be a backup, and it is looked for without being asked.
+      const heir = !numbers.length || replace !== undefined; if (heir) this.state.change((s) => { s.old = {}; });
       this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; s.machine = machine; s.machines = Object.fromEntries(Object.entries(found).filter(([n]) => Number(n) !== machine)); });
       await this.home(); await this.machines.sync(); await this.#tidy();
-      // The first to answer, or in the place of a lost one: there may be a backup, and it is looked for without being asked.
-      if (!numbers.length || replace !== undefined) { this.state.change((s) => { s.old = {}; }); await this.api.useNetwork({}); }
+      if (heir) await this.api.useNetwork({});
       return { machine, first: !numbers.length };
     },
     /** One machine tells another which it knows, and hears which that one knows. */
@@ -225,7 +229,8 @@ export class Box {
       this.settings.change((s) => { Object.assign(s, now, { maxRate: maxRate || null }); if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); }); this.storage.wants();
       await this.storage.open(); this.#soon();
     },
-    find: () => { if (!this.storage.on) throw new Error("Use the network first."); this.job("find", null, () => this.#find()); },
+    /** Looks for the backup of a lost machine now, and from then on until it is found. */
+    find: async () => { if (!this.storage.on) await this.api.useNetwork({}); this.state.change((s) => { s.old ??= {}; }); this.job("find", null, () => this.#find()); },
     useDisk: () => {
       if (!(this.disk && existsSync(this.disk))) throw new Error("No disk is connected. Add a line for /disk in the Compose file.");
       this.settings.change((s) => { if (!s.places.some((p) => p.kind === "disk")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "disk", name: "Your own disk", path: join(this.disk, "backup") }); });

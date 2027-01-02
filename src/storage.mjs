@@ -65,6 +65,7 @@ export class Storage {
       if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now)); else delete this.seen.keeping;
       // At no fixed times: a keeper that knew when it is looked at could be fast just then.
       if (Object.keys(this.publisher?.releases ?? {}).length && now >= (this.at.look ?? 0)) await part("publishing", async () => { this.at.look = now + this.settings.value.lookEvery * MINUTE * (0.5 + Math.random()); await this.publisher.round(); });
+      if (this.on && !this.settings.value.started && Object.keys(this.network.members).length) await part("clock", () => this.network.clock());
       if (this.on && this.settings.value.started) await part("network", async () => {
         await this.network.show();
         if (Object.keys(this.members.value.disputes).length) await this.network.press();

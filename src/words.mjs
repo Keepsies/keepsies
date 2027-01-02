@@ -14,10 +14,10 @@ export const newKey = () => toWords(randomBytes(16));
 /** The words as written, however they were typed; refuses what is not a key, which a wrong or misspelt word makes it. */
 export function cleanKey(text) {
   const words = String(text).normalize("NFKD").toLowerCase().split(/[^a-z]+/).filter(Boolean), at = words.map((w) => WORDS.indexOf(w));
-  const bad = new Error("A key is 12 words, or 24. One of these is not one of its words, or is not where it was.");
-  if (![12, 15, 18, 21, 24].includes(words.length) || at.includes(-1)) throw bad;
+  const odd = words.filter((w, i) => at[i] < 0); if (odd.length) throw new Error(`Look at the paper again: ${odd.map((w) => `"${w}"`).join(" and ")} ${odd.length > 1 ? "are" : "is"} not a word a key can have.`);
+  if (![12, 15, 18, 21, 24].includes(words.length)) throw new Error(`A key is 12 words, or 24. These are ${words.length}.`);
   const all = at.map((i) => i.toString(2).padStart(11, "0")).join(""), size = words.length * 11 * 32 / 33, entropy = Buffer.from(all.slice(0, size).match(/.{8}/g).map((b) => parseInt(b, 2)));
-  if (toWords(entropy) !== words.join(" ")) throw bad;
+  if (toWords(entropy) !== words.join(" ")) throw new Error("These words do not belong together. One of them is another word than on the paper, or not in its place.");
   return words.join(" ");
 }
 const seeds = new Map();

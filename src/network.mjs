@@ -60,6 +60,8 @@ export class Network {
   /** This owner's key for a keeper: its account there. */
   #who(id) { if (!this.#keys.has(id)) this.#keys.set(id, this.ledger.as(id)); return this.#keys.get(id); }
   /** What is left of what a keeper was paid, what it is owed a block, and how much of that is always paid ahead: this side of the count. */
+  /** What time it is, by blocks: what is left of the credit goes by it. */
+  async clock() { await this.#now(); }
   credit(id) { const m = this.members[id]; return m ? m.paid - bill(m.deal, this.height) : 0; }
   rate(id) { const m = this.members[id]; return m ? per(m.deal) : 0; }
   advance(id) { return this.members[id]?.paid > 0 ? this.rate(id) * this.ahead + 1 : 0; }

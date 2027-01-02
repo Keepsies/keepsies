@@ -54,7 +54,7 @@ other folder with "Add a folder", and press "Protect these". Then it gives you y
 
 ### More than one machine
 
-Install it on each, and on the second choose "Already have a key, or replacing a machine?" and give the key of the first. Machines
+Install it on each, and on the second choose "Lost your computer, or already have your twelve words?" and give the key of the first. Machines
 that hold the same key are yours: each finds the others by itself, from behind any router, and any of them
 shows and manages all of them.
 
@@ -123,7 +123,7 @@ from before you deleted it. Pick the date, press *Get it back*, and say where it
 go; from a phone or another computer it is downloaded. Nothing you have is replaced. You can
 also look through a backup folder by folder, and get a whole folder back.
 
-**If the machine is lost.** Install Keepsies on a new one, choose *Already have a key, or replacing a machine?*, type
+**If the machine is lost.** Install Keepsies on a new one, choose *Lost your computer, or already have your twelve words?*, type
 the key, and go on, or choose *Take the place of* the lost one if others of your machines still run.
 It looks for your earlier backup by itself, and the page says when it is found, how recent it is and
 what is in it. Press *Look through it* to get files back at once, and *Protect these* to go on from it. Your pieces can be

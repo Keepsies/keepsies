@@ -50,7 +50,7 @@ curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/instal
 It brings everything it runs, each part checked against a known hash, keeps it all in
 `~/Library/Application Support/Keepsies`, starts when you log in, and opens its page, which only
 this Mac can reach and so asks for no code. Its first screen shows Documents, Desktop and Pictures with what each comes to, all on: switch one off, add any
-other folder with "Add a folder", and press "Protect these". macOS asks once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
+other folder with "Add a folder", and press "Protect these". Then it gives you your key to write down. macOS asks once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
 
 ### More than one machine
 
@@ -69,12 +69,13 @@ Experimental: it has not run on a real card yet.
 
 ## Back up
 
-1. **Make your key** and write it on paper: twelve words, as a wallet's are. It is the only
-   way back if the box is lost, and everything else comes from it: your coin, your key at each
-   keeper, and your other machines. The same words in a Lattice wallet show what each machine earned.
-2. **Use the network.** What the backup costs, the machine earns by itself.
-3. **Look at what it will send and what it costs**, leave out what you could get
-   again, and press *Start*. From then on it is daily.
+1. **Look at what was found** and what it comes to. Leave out what you could get again, add what is
+   missing, and press *Protect these*. Nothing is sent before that.
+2. **Write your key on paper**: twelve words, as a wallet's are. It is the only way back if the
+   machine is lost, and everything else comes from it: your coin, your key at each keeper, and your
+   other machines. The same words in a Lattice wallet show what each machine earned.
+
+The first backup then starts by itself, and from then on it is daily. What it costs, the machine earns.
 
 The box hires keepers from a public list, pays each ten days ahead, or as long as you choose, and asks each every
 hour to show pieces it cannot foresee. One that fails is let go, asked for its proof on

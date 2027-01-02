@@ -314,7 +314,9 @@ and is not any more:
   boxes by key. A keeper's entry on the list holds its ticket.
 - **A time zone**, taken from the browser at setup.
 - **Where apps keep data**: the apps' folder and Docker's volumes, both.
-- **Guessing what is sent**: the first backup shows its size, and waits.
+- **Guessing what is sent**: the first screen shows what was found and its size, and waits.
+- **A key before there is a reason for one**: the twelve words come when *Protect these* is pressed, and
+  the backup starts once they are on paper. Nothing leaves the machine without them.
 
 The page has two places, *My files* and *Share space*, and *Settings*. They say what happens to a
 person's files, in their words: no coin, blocks, keepers or nodes. Whoever wants those finds them in a

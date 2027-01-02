@@ -58,7 +58,7 @@ export class Node {
     const url = /config set publicReadURL=(https:\/\/[\w.-]+)/.exec(line)?.[1];
     if (url && url !== this.settings.value.hosting.url) { this.settings.change((s) => { s.hosting.url = url; }); this.restart(); }
   }
-  async restart() { await this.node.stop(); this.node.start(); }
+  async restart() { await this.node.stop(); if (!this.over) this.node.start(); }
   async #get(path) {
     const r = await fetch(`http://127.0.0.1:${NODE_PORT}${path}`, { headers: { authorization: `Bearer ${this.settings.value.nodeToken}` }, signal: AbortSignal.timeout(5000) });
     if (!r.ok) throw new Error(`the node answered ${r.status}`);
@@ -122,5 +122,5 @@ export class Node {
       this.settings.change((x) => { x.hosting.state = "closing"; });
     }
   }
-  async stop() { await Promise.all([this.miner.stop(), this.seller.stop()]); await this.node.stop(); }
+  async stop() { this.over = true; await Promise.all([this.miner.stop(), this.seller.stop()]); await this.node.stop(); }
 }

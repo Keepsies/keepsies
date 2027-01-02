@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { Server } from "node:net";
@@ -75,6 +76,17 @@ test("who is told that the deal stands can ask for files at once, however many a
   try {
     const said = await Promise.all(Array.from({ length: 12 }, async () => { const v = await ask(a, "/open", { deal }); assert.ok(v.held); return client(a).get("config").then(() => "there", (e) => e.kind); })); assert.deepEqual(new Set(said), new Set(["missing"]), said.join());
   } finally { Server.prototype.close = close; }
+});
+test("a keeper that is stopped while it starts leaves nothing running", async () => {
+  const { k, buy } = await keeper(); for (const n of "abcdef") await buy(who(n), 1e8, 100); await k.stop();
+  const again = new Keeper({ dir: k.dir, settings: k.settings, state: k.state, money: k.money }), started = again.start(); await again.stop(); await started; // the first is being opened, the others are not yet
+  await new Promise((r) => setTimeout(r, 200)); const { stdout } = spawnSync("pgrep", ["-f", k.dir], { encoding: "utf8" }); assert.equal(stdout, "");
+});
+test("an account whose files could not be opened is opened later, by itself", async () => {
+  const { k, paid, ask, client } = await keeper(), a = who("a"), { deal } = await ask(a, "/open", { room: 1e9 }); paid.set(deal.address, 100);
+  const { listen } = Server.prototype; Server.prototype.listen = function () { process.nextTick(() => this.emit("error", new Error("no port"))); return this; };
+  try { await ask(a, "/open", { deal }); } finally { Server.prototype.listen = listen; }
+  await k.tick(); assert.ok((await ask(a, "/open", { deal })).held); assert.equal(await client(a).get("config").catch((e) => e.kind), "missing");
 });
 test("only the key that has the deal is heard, for what it signed, at this keeper, and now", async () => {
   const { chain, ask, buy, url } = await keeper(), a = who("a"), b = who("b"); await buy(a, 1e9, 1000); await buy(b, 1e9, 1000); assert.equal((await ask(a, "/a/account")).status, 200); assert.equal((await ask(b, "/a/account")).status, 401); assert.equal((await fetch(`${url}/a/account`)).status, 401);

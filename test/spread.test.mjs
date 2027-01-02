@@ -90,7 +90,8 @@ test("what was sent when there were three keepers is as safe as the rest once th
   // Some are replaced: the gaps are filled, which bears as much here as a new cut for those that came, and takes less.
   const six = all.slice(0, 6), other = randomBytes(1e6); await new Spread({ keepers: () => six, seal }).put("data", name(other), other); const after = all.slice(4); await new Spread({ keepers: () => after, seal }).repair();
   const holds = (await Promise.all(after.map((k) => spread.shelf(k)))).map((x) => x.parts.get(`data/${name(other)}`)); assert.deepEqual(holds.filter(Boolean).map((h) => h.m), Array(6).fill(2));
-  const quiet = new Spread({ keepers: () => [...now, { id: "gone", url: "http://127.0.0.1:9/" }], seal }); assert.equal((await quiet.repair()).bears, null, "not known while one says nothing");
+  const quiet = new Spread({ keepers: () => [...now, { id: "gone", url: "http://127.0.0.1:9/" }], seal }); { const all = (await spread.repair()).bears, r = await quiet.repair(); assert.equal(r.silent, 1); assert.ok(r.bears > 0 && r.bears <= all, `${r.bears} of ${all}: one that says nothing does not stop the count`); }
+  { const few = new Spread({ keepers: () => [now[3], ...[1, 2, 3].map((i) => ({ id: `gone${i}`, url: `http://127.0.0.1:${8 + i}/` }))], seal }); assert.equal((await few.repair()).bears, 0, "what those that answer cannot make whole is not left out"); }
 });
 /** In front of a keeper: what it says instead of taking a file, and how much was fetched there. */
 async function turned(t, k, status) {

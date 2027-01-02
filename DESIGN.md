@@ -272,8 +272,8 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   all burned coin holds enough to destroy 1 backup in 37 with 3 keepers, 1 in 94 with 10 and 1 in 2,205
   with 25; with 40%, 1 in 16, 18 and 76 (calculated, each keeper drawn by itself), at the first hiring. Over the years it is worse: honest
   keepers leave and are drawn anew, and a cheat's names can stay. Once every honest one was replaced once, 30% of
-  the coin has about 51% of the places, and 1 backup in 5 to 8 is at risk with any number of keepers; with 20%, 1 in 21 with
-  3, 33 with 10, 246 with 25. Not solved: more keepers alone do not mend it. It can destroy, not read.
+  the coin has about 51% of the places, and 1 backup in 5 to 8 is at risk with 3 to 25 keepers; with 20%, 1 in 21 with
+  3, 33 with 10, 246 with 25. Once a cheat has more than about 60% of the places, more keepers make it worse. Not solved. It can destroy, not read.
   So three keepers are enough to try it, not to be a person's only copy.
 - **Two wallets from one key** (`src/storage.mjs`). A keeper's address is on a public list; the one
   that pays for the owner's own backup is another. They do meet: the first lends the

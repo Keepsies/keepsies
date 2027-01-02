@@ -19,7 +19,7 @@ import { KINDLING, MARKET, Storage } from "./storage.mjs";
 import { news, send } from "./alerts.mjs";
 import { Back } from "./back.mjs";
 import { checkWindows, mayWork } from "./power.mjs";
-import { Kept, runAs } from "./process.mjs";
+import { Kept, run, runAs } from "./process.mjs";
 
 const sha = (x) => createHash("sha256").update(String(x)).digest("hex");
 const text = (v, what, max = 200) => { const t = String(v ?? "").trim(); if (!t || t.length > max) throw new Error(`Give ${what}.`); return t; };
@@ -27,10 +27,10 @@ const zone = (tz) => { try { return typeof tz === "string" && !!new Intl.DateTim
 export const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 
 export class Box {
-  constructor({ data, apps, volumes, disk, folders = [], browse, chooser, local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger, reach }) {
+  constructor({ data, apps, volumes, disk, folders = [], browse, chooser, screen = null, local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger, reach }) {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, OWN), "");
-    Object.assign(this, { data, disk, local, keepPort, webPort, log, withNode, busy: null, });
+    Object.assign(this, { data, disk, local, screen, heard: {}, keepPort, webPort, log, withNode, busy: null, });
     this.settings = new Store(join(data, "box/settings.json"), SETTINGS);
     this.state = new Store(join(data, "state.json"), STATE);
     const as = runAs(), root = join(data, "node");
@@ -97,7 +97,8 @@ export class Box {
       await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.finds }, job);
     }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
-    await this.alert(); if (this.over) return;
+    if (this.over) return;
+    const told = this.alert().catch((e) => this.log(`alert: ${e.message}`)); if (!this.showing) await told; if (this.over) return; // a window waits for its owner, and nothing waits for it
     const due = !this.busy && (this.#earned() ?? this.backup.due(Date.now(), allowed));
     // A backup that is due does it at its end. A check looks at what there is after it.
     if (!this.busy && due?.what !== "backup" && this.storage.mend) this.job("mend", null, () => this.storage.repair());
@@ -129,17 +130,40 @@ export class Box {
     const waits = this.settings.value.places.map((p) => p.id).filter((id) => ready[this.state.value.places[id]?.error?.kind]); if (!waits.length) return null;
     this.state.change((s) => { for (const id of waits) delete s.places[id].error; }); return { what: "backup" }; // once: one that fails waits its time, as any other
   }
-  /** Tells the owner what is new and wrong, or fixed. Kept as told only once it was sent; else tried again next minute. */
+  /** Tells the owner what is new and wrong, or fixed: at the address they gave, else in a window on this machine where it can open one. Kept as told only once it was sent; else tried again next minute. */
   async alert(now = Date.now()) {
-    const { alerts, boxName } = this.settings.value, st = this.state.value; if (!alerts.url || this.alerting) return;
+    const { alerts, boxName } = this.settings.value, st = this.state.value, screen = alerts.url || alerts.kind === "off" ? null : this.screen; if (!alerts.url && !screen) return;
     const { known, tell, fixed } = news(st.alerts, [...this.backup.issues(now), ...this.storage.issues()], now, this.settings.value);
+    if (screen) return this.#window(screen, known, now);
+    if (this.alerting) return;
     this.alerting = true;
     try {
       if (tell.length) await send(alerts, `${boxName}: needs your attention`, tell.join("\n"));
       if (fixed.length) await send(alerts, `${boxName}: solved`, fixed.map((x) => `No longer: ${x}`).join("\n"), true);
       if (JSON.stringify(known) !== JSON.stringify(st.alerts) || st.alertError) this.state.change((s) => { s.alerts = known; s.alertError = null; });
-    } catch (e) { const why = e.cause?.code ?? e.message; if (st.alertError !== why) { this.log(`alert: ${why}`); this.state.change((s) => { s.alertError = why; }); } }
+    } catch (e) { this.#untold(e.cause?.code ?? e.message); }
     finally { this.alerting = false; }
+  }
+  #untold(why) { if (this.state.value.alertError !== why) { this.log(`alert: ${why}`); this.state.change((s) => { s.alertError = why; }); } }
+  /**
+   * The same in a window, which may stay open for days: what it says is told once it was answered, and since when each thing is so is kept meanwhile.
+   * It is opened anew when there is something it does not say, and closed when nothing it says is so any more. A number in it may grow old.
+   */
+  async #window(screen, known, now) {
+    const { alerts } = this.state.value, due = Object.keys(known).filter((k) => known[k].told === now && alerts[k]?.told !== now && !(now - this.heard[k] < this.settings.value.tellAgain * 86400e3)), told = Object.fromEntries(Object.entries(known).map(([k, v]) => [k, { ...v, told: alerts[k]?.told ?? 0 }]));
+    if (JSON.stringify(told) !== JSON.stringify(alerts)) try { this.state.change((s) => { s.alerts = told; }); } catch {} // a full disk is no reason to keep silent
+    if (this.showing) { const { says } = this.showing; if (due.some((k) => !says.includes(k)) || !says.some((k) => due.includes(k))) this.showing.abort(); return; }
+    if (this.alerting) return; if (!due.length) { if (this.state.value.alertError) this.state.change((s) => { s.alertError = null; }); return; }
+    const stop = new AbortController(), { boxName, tellAgain } = this.settings.value, text = [...due.map((k) => known[k].text), "Nothing was changed in your own files."].join("\n\n");
+    this.alerting = true; this.showing = { says: due, abort: () => stop.abort() }; let closed = false;
+    try {
+      const [program, ...args] = screen(`${boxName}: needs your attention`, text, tellAgain), r = await run(program, args, { signal: stop.signal }); if (this.over) return;
+      if (r.code !== 0) throw new Error(`the window did not open (${r.err.trim().slice(-200) || r.code})`);
+      for (const k of due) this.heard[k] = Date.now(); // should it not be possible to write it down
+      this.state.change((s) => { for (const [k, at] of Object.entries(this.heard)) if (s.alerts[k] ?? known[k]) s.alerts[k] = { ...(s.alerts[k] ?? known[k]), told: at }; s.alertError = null; }); this.heard = {};
+    } catch (e) { closed = stop.signal.aborted; if (!closed) this.#untold(e.message); }
+    finally { this.alerting = false; this.showing = null; }
+    if (closed && !this.over) await this.alert();
   }
   /** A backup, and a count of how well it is kept when that is due. */
   async #backUp(o) { try { return await this.backup.backUp(o); } finally { if (this.storage.mend) try { await this.storage.repair(); } catch (e) { this.log(`count: ${e.message}`); } } }
@@ -151,7 +175,7 @@ export class Box {
     work({ signal: stopper.signal, step: (text) => { busy.step = text; }, sent: ({ done, total }) => { busy.sent = { done, total, since: busy.sent?.since ?? Date.now() }; } }).then((r) => { this.last = { what, ok: true, result: r, at: Date.now() }; }, (e) => { this.last = { what, ok: false, error: e.name === "AbortError" ? "it was stopped" : e.message, at: Date.now() }; this.log(`${what}: ${e.message}`); }).finally(() => { this.busy = null; });
   }
   /** Ends what runs. What is still starting, or in the middle of its minute, begins nothing more. */
-  async stop() { this.over = true; clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); this.homeServer?.closeAllConnections(); this.homeServer?.close(); await Promise.all([this.back.stop(), this.storage.stop(), this.door.stop(), this.homeDoor.stop(), this.node.stop(), this.tunnel.stop()]); }
+  async stop() { this.over = true; this.showing?.abort(); clearInterval(this.timer); clearTimeout(this.soon); if (this.busy?.what === "drill") this.stopper.abort(); this.homeServer?.closeAllConnections(); this.homeServer?.close(); await Promise.all([this.back.stop(), this.storage.stop(), this.door.stop(), this.homeDoor.stop(), this.node.stop(), this.tunnel.stop()]); }
 
   /**
    * A device is paired once, with the code this box shows, and is then known by a secret only it holds. Nobody chooses or types a password.
@@ -188,7 +212,7 @@ export class Box {
         name: s.boxName, address: s.address, machine: this.machines.n, machines: Object.entries(this.machines.list()).map(([n, m]) => ({ n: Number(n), name: m.name })), devices: (s.devices ?? []).map(({ id, name, at }) => ({ id, name, at })), keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
         back: this.back.view(), local: this.local, safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, next: s.started && s.places.length ? this.backup.next() : null, old: st.old, disk: !!this.disk && existsSync(this.disk),
         apps: ((named) => this.backup.apps().map((name) => ({ name, ...named.get(name), on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })))(this.backup.named()), home: this.backup.dirs.start ?? null, dialog: !!this.backup.dirs.chooser,
-        alerts: { ...s.alerts, error: st.alertError },
+        alerts: { ...s.alerts, error: st.alertError, screen: !!this.screen },
         places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, ...st.places[p.id] })),
         storage: { ...this.storage.view(), spare: this.spare },
         power: { ...power, windows: s.power.windows, always: s.power.always, switchToken: s.power.switchToken, flip: s.power.flip },
@@ -314,12 +338,14 @@ export class Box {
     chooseFolder: ({ app, path, on }) => this.backup.chooseFolder(app, path, !!on),
     /** Tries the address first, so one that does not work is never saved. */
     alerts: async ({ kind, url }) => {
-      const to = { kind: kind === "ntfy" ? "ntfy" : "webhook", url: String(url ?? "").trim() };
-      if (to.url) {
+      const to = { kind: ["ntfy", "webhook", "off"].includes(kind) ? kind : "screen", url: ["ntfy", "webhook"].includes(kind) ? String(url ?? "").trim() : "" };
+      if (to.kind === "screen" && !this.screen) throw new Error("This machine cannot open a window.");
+      if (["ntfy", "webhook"].includes(to.kind)) {
+        if (!to.url) throw new Error("Give the address to send to.");
         if (!/^https?:$/.test(URL.parse(to.url)?.protocol ?? "")) throw new Error("Give an address that starts with http:// or https://");
         try { await send(to, `${this.settings.value.boxName}: alerts work`, "You will hear from this machine when a backup needs you.", true); } catch (e) { throw new Error(`The test message was not taken: ${e.cause?.code ?? e.message}.`); }
       }
-      this.settings.change((s) => { s.alerts = to; }); this.state.change((s) => { s.alerts = {}; s.alertError = null; });
+      this.showing?.abort(); this.heard = {}; this.settings.change((s) => { s.alerts = to; }); this.state.change((s) => { s.alerts = {}; s.alertError = null; });
     },
     /** Any of a group of settings in choices.mjs. A keeper's and the network's have calls of their own. */
     choose: ({ group, ...given }) => { if (["keeper", "network"].includes(group)) throw new Error("No such settings."); const now = chosen(group, given); this.settings.change((s) => { Object.assign(s, now); }); this.#soon(); },

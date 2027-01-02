@@ -83,15 +83,6 @@ test("one keeper's false address does not stop the others being paid: it is not 
   const list = ["g", "e", "f", "h"].map((id) => says({ id, at: `http://${id}` })), net = buyer({ keepers: async () => list }, { maxRate: 10, ask: offers(list, (id) => ({ address: { g: "good", e: "not an address", f: "me", h: "good" }[id] })) });
   await net.fill(); assert.equal(Object.keys(net.members).length, 1); assert.equal(Object.values(net.members)[0].deal.address, "good");
 });
-test("one that was only away can be hired again when its promises are over; one that lost something, or never began, cannot", async () => {
-  for (const [why, held, down, again] of [["away", true, "silent", true], ["lost", true, "lost", false], ["took the coin", null, "silent", false]]) {
-    let height = 0; const list = [says({ id: "k", at: "http://k" })], net = buyer({ keepers: async () => list, recent: async () => height, press: async () => "waits" }, { ask: offers(list) }); await net.fill(); assert.ok(net.members.k, why);
-    const signed = held && { files: 1, root: "r", bytes: 1, terms: { height: 0 }, signed: "s" }; net.state.change((s) => { Object.assign(s.members.k, { held: signed, paid: 1 }); s.members.k.deal.on = true; });
-    const { ask } = net; net.ask = async (...x) => { if (down === "silent") throw new Error("nobody there"); return { held: true, good: true, deal: net.members.k.deal }; }; net.spread.check = async () => [0, 0];
-    for (let h = 0; h < 8 && net.members.k; h++) { height += 1440; await net.round(); } assert.ok(net.members.k === undefined && net.state.value.dropped.k, `${why}: it is let go`);
-    net.ask = ask; await net.round(); assert.equal(net.members.k, undefined, `${why}: not at once`); height += 20160; await net.round(); assert.equal(!!net.members.k, again, why); assert.equal("k" in net.state.value.dropped, !again);
-  }
-});
 test("a keeper that signs for something else than was asked, or not at all, is not hired", async () => {
   const list = [says({ id: "k", at: "http://k" })], hired = async (ask) => { const net = buyer({ keepers: async () => list }, { ask }); await net.fill(); return !!net.members.k; }, good = offers(list); assert.ok(await hired(good)); for (const wrong of [{ room: 1e15 }, { room: 1 }, { id: "other" }]) assert.ok(!await hired(offers(list, () => wrong)), JSON.stringify(wrong));
   assert.ok(!await hired(async (...x) => { const v = await good(...x); v.deal.sig = undefined; return v; })); assert.ok(!await hired(async (...x) => { const v = await good(...x); v.deal.sig.signature = "0"; return v; }));

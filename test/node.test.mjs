@@ -17,6 +17,11 @@ test("a machine short of coin mines for itself outside the cheap hours and with 
   assert.deepEqual([m.worker, m.workers, m.recipients], ["cpu", 2, { Nexus: "purse", "Nexus/keepsies": "purse", "Nexus/kindling": "earner" }], "all it finds is its owner's");
   await node.mine(false, chains(true), to); assert.equal(node.miner.running, false);
 });
+test("when what it finds goes to another wallet, no miner is left that pays the one before", async () => {
+  const name = { chain: "Nexus/kindling", threads: 1, address: "purse" }; await node.mine(false, chains(true), { ...to, "Nexus/kindling": "name" }, name); await new Promise((r) => setTimeout(r, 300)); const { pid } = node.miner.child;
+  await node.mine(false, chains(true), { ...to, "Nexus/kindling": "name" }, name); assert.equal(node.miner.child.pid, pid, "nothing changed, so it goes on");
+  await node.mine(false, chains(true), to, { ...earn, threads: 1 }); await new Promise((r) => setTimeout(r, 300)); assert.equal(node.miner.running, true); assert.notEqual(node.miner.child.pid, pid); assert.equal(wrote().recipients["Nexus/kindling"], "earner"); await node.mine(false, chains(true), to);
+});
 test("an owner who mines anyway keeps the threads and the address they chose, and gets the coin with it", async () => {
   settings.value.mining = { on: true, address: "mine", threads: 4, gpu: false }; await node.mine(true, chains(true), to, earn); let m = wrote();
   assert.deepEqual([m.workers, m.recipients.Nexus, m.recipients["Nexus/keepsies"]], [4, "mine", "purse"]);

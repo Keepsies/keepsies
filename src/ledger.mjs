@@ -87,8 +87,8 @@ export class Ledger {
     if (old === now) return;
     await this.#send({ actions: [{ key, ...(old === null ? {} : { oldValue: old }), ...(now === null ? {} : { newValue: now }) }] });
   }
-  /** Burns coin in this keeper's own name, for good. Hearth's hosts do the same, at an address made the same way. */
-  burn(amount) { return this.pay([{ to: this.burnAddress(this.sdk, this.address), amount }], this.kindling); }
+  /** Burns coin in a keeper's name, its own unless said, for good. Hearth's hosts do the same, at an address made the same way. */
+  burn(amount, name = this.address) { return this.pay([{ to: this.burnAddress(this.sdk, name), amount }], this.kindling); }
   /** Pays several at once: [{ to, amount }], in whole coin. */
   async pay(payments, chain = this.market) {
     const need = payments.reduce((n, p) => n + p.amount, Number(this.fee)), has = await this.balance(this.address, chain);

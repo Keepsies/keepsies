@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Host } from "./host.mjs";
 import { Publisher } from "./publisher.mjs";
 import { Store } from "./files.mjs";
-import { coinKey, keeperKey } from "./identity.mjs";
+import { coinKey, keeperKey, nameKey } from "./identity.mjs";
 import { Count } from "./count.mjs";
 import { Keeper } from "./keeper.mjs";
 import { Ledger } from "./ledger.mjs";
@@ -48,7 +48,7 @@ export class Storage {
   async open() {
     const { recoveryKey: key, keyConfirmed } = this.settings.value; if (this.network || !key || !keyConfirmed) return;
     // Two wallets: a keeper's address is public, and need not say whose backups are whose.
-    const n = this.settings.value.machine ?? 0; this.purse = await this.make(coinKey(key, n)); this.earner = await this.make(keeperKey(key, n)); this.keeper.money = this.keeper.count.wallet = this.earner;
+    const n = this.settings.value.machine ?? 0; this.purse = await this.make(coinKey(key, n)); this.earner = await this.make(keeperKey(key, n)); this.namer = await this.make(nameKey(key, n)); this.keeper.money = this.keeper.count.wallet = this.earner;
     await this.keeper.start(); await this.#files(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null);
     this.server = network.spread.listener().listen(0, "127.0.0.1"); await once(this.server, "listening"); network.apart = () => this.anew; network.begun = () => this.begun; this.network = network;
   }
@@ -69,6 +69,7 @@ export class Storage {
     const part = async (name, f) => { try { await f(); delete this.seen[name]; if (name === "keeping") this.poor = false; } catch (e) { if (name === "keeping") this.poor = e.kind === "coin"; if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
     try {
       await part("coin", () => this.#count(now));
+      if (!this.seen.coin) await part("name", () => this.#name(now));
       if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now)); else delete this.seen.keeping;
       // At no fixed times: a keeper that knew when it is looked at could be fast just then.
       if (Object.keys(this.publisher?.releases ?? {}).length && now >= (this.at.look ?? 0)) await part("publishing", async () => { this.at.look = now + this.settings.value.lookEvery * MINUTE * (0.5 + Math.random()); await this.publisher.round(); });
@@ -120,6 +121,24 @@ export class Storage {
     if (!this.earns || this.counted?.coin === undefined) return 0;
     const { cost = 0, credit = 0 } = this.network?.left() ?? {}, { usual, times } = this.cost(), { ahead, low } = this.settings.value, each = cost || costOf((this.state.value.weight ?? 0) * times, usual);
     return Math.max(0, this.need - this.counted.coin, Math.floor(each * Math.max(ahead, low) - credit - this.counted.coin));
+  }
+  /** Whether this machine works for its name: its owner pressed Share, which says so, and there is room that nobody took. */
+  get names() { return !!this.mines && this.offer.on && !!this.offer.forName && this.offer.nameThreads > 0 && this.keeper.free() >= 1e9; } // the list says free room in GB
+  /**
+   * What the miner is to work for now, as Runner.mine takes it: first the coin a backup is short of, whatever the hours, then a name. allowed: it may, by the hours and the switch;
+   * ready: its chains are up to date; own: its owner mines, and what that brings is the owner's.
+   */
+  work(allowed, ready = true, own = false) {
+    const short = ready && this.short(), address = this.purse?.address; this.working = !short && ready && allowed && !own && this.names;
+    return short ? { chain: MARKET, threads: this.settings.value.workThreads, address } : this.working ? { chain: KINDLING, threads: this.offer.nameThreads, address } : null;
+  }
+  /** Where the kindling it finds goes: to a wallet of the name's own while it works for that, so that nothing of its owner's is ever burned. */
+  get finds() { return (this.working ? this.namer : this.earner)?.address; }
+  /** Burns what the name's wallet holds, in the keeper's name, once an hour at most. */
+  async #name(now) {
+    if (!this.offer.on || now - (this.at.burned ?? -Infinity) < HOUR) return;
+    const amount = await this.namer.balance(this.namer.address, this.namer.kindling) - Number(this.namer.fee ?? 1); if (amount < 1) return;
+    await this.namer.burn(amount, this.earner.address); this.at.burned = now; this.at.list = 0;
   }
   /** Whether a backup waits for coin that is being earned. */
   get #waits() { return this.settings.value.places.some(({ id }) => this.state.value.places[id]?.error?.kind === "earning"); }
@@ -194,7 +213,7 @@ export class Storage {
       on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, late: this.late(), short: this.short(), address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
       listed: this.list?.length, hireable: this.network && this.list?.filter((e) => this.network.suits(e)).length,
       keepers: held.map(([id, m]) => ({ id, rate: m.deal.rate, room: m.deal.room, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
-      keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine, waits: this.waits, trouble: this.offer.on && (!!(this.seen.keeping || this.seen.coin) && !this.waits || !!mine?.broken),
+      keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine, waits: this.waits, names: this.names, canName: !!this.mines, working: !!this.working && !!this.miner?.(), trouble: this.offer.on && (!!(this.seen.keeping || this.seen.coin) && !this.waits || !!mine?.broken),
         accounts: Object.keys(k.accounts).length, limits: this.offer.limits ?? {}, room: Object.values(k.accounts).reduce((n, a) => n + a.room, 0), used: Object.values(k.accounts).reduce((n, a) => n + a.used, 0), earned: k.earned(), web },
       before: this.before ? this.before.network.left() : null, published: this.publisher?.view() ?? [], canPublish: !!this.publisher,
     };

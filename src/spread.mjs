@@ -5,8 +5,10 @@
 // anywhere; each part is sealed with a key from the recovery key, so a part that
 // was changed, swapped or made up is known for what it is.
 import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import { join } from "node:path";
 import { start } from "./choices.mjs";
 import { decode, encode } from "./code.mjs";
 import { signed } from "./deal.mjs";
@@ -17,6 +19,8 @@ const V2 = "application/vnd.x.restic.rest.v2", TYPES = ["data", "index", "keys",
 const { wanted: WANTED, stretch: STRETCH } = start("network"); // parts of a file, when there are as many keepers; times its size they take
 /** What each keeper has whole, for nothing opens without it: any one part is enough. */
 const EACH = /^(config$|keys\/)/;
+/** restic reads every one of these it is told of before it does anything: one that broke off while it was sent, and that no keeper deletes, would stop all that comes after. */
+const READ_ALL = /^(index|snapshots)\//;
 /** How a file is cut for so many keepers: any m of n parts make it whole. It takes `stretch` times its room. */
 export const codeFor = (keepers, wanted = WANTED, stretch = STRETCH) => { const n = Math.min(wanted, keepers), m = Math.max(1, Math.floor(n / stretch)); return { m, n, enough: Math.min(n, m + Math.max(1, (n - m) >> 1)) }; };
 /** A file from its one part, when one is enough. Parts of different numbers differ in their bytes, and say the same. */
@@ -38,6 +42,21 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 export class Spread {
   /** keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
   constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
+  /** Where files of READ_ALL stay until enough keepers have them: one folder for each key, for what one key locked is nothing to another. */
+  keepUnsent(folder) { this.unsent = join(folder, sha256(Buffer.concat([Buffer.from("unsent "), this.seal])).slice(0, 16)); }
+  #unsentAt(path) { return this.unsent && READ_ALL.test(path) ? join(this.unsent, path.replace("/", "-")) : null; }
+  /** Kept in case the line breaks. With no room for it here the file is sent all the same. */
+  #keep(path, body) { const at = this.#unsentAt(path); if (at) try { mkdirSync(this.unsent, { recursive: true }); writeFileSync(`${at}.new`, body); renameSync(`${at}.new`, at); } catch (e) { this.log(`${path.slice(0, 14)} is not kept here: ${e.message}`); } }
+  #sent(path) { const at = this.#unsentAt(path); if (at) try { rmSync(at, { force: true }); } catch (e) { this.log(e.message); } }
+  /** Sends what broke off. What still finds too few keepers stays, and is never read from here: a backup that only this machine can read is none. */
+  async #sendUnsent(type) {
+    let left = []; try { left = readdirSync(this.unsent); } catch {}
+    for (const x of left) {
+      const [, of, name] = /^([a-z]+)-([0-9a-f]{64})$/.exec(x) ?? []; if (of !== type) continue;
+      let body; try { body = readFileSync(join(this.unsent, x)); } catch { continue; }
+      if (sha256(body) !== name) this.#sent(`${of}/${name}`); else await this.put(type, name, body).catch((e) => this.log(`${x.slice(0, 14)} is still not sent: ${e.message}`));
+    }
+  }
   #code(keepers) { return codeFor(keepers, this.wanted, this.stretch); }
   async #ask(k, path, { method = "GET", body, timeout = this.timeout, headers = {} } = {}) {
     // A box that is gone does not say so: each request to it would wait in vain. One of them finds out if it is back.
@@ -87,8 +106,10 @@ export class Spread {
     if (!config && sha256(body) !== name) throw new KeeperError("bad", "The file does not match its name.");
     const line = this.order(path), code = this.#code(line.length), { m, n, enough } = each ? { ...code, m: 1 } : code;
     if (!n) throw new KeeperError("unreachable", "There are no keepers.");
+    this.#keep(path, body);
     const { took: { length: done }, errors } = await this.#deal(path, encode(body, m, n).map((p, i) => this.#wrap(path, i, { m, n }, body.length, p)), line);
     if (done < enough) throw new KeeperError(errors.every((e) => e.kind === "full") ? "full" : "unreachable", "Too few keepers took it.");
+    this.#sent(path);
     this.sizes.set(path, { length: body.length, need: m }); return done;
   }
   /** A file made whole from the first good parts, asked of the least busy keepers. */
@@ -111,7 +132,8 @@ export class Spread {
         catch (e) { if (e.kind !== "missing") { away = true; this.log(`keeper ${k.id}: ${path.slice(0, 13)} ${e.message}`); } }
       }));
     }
-    const [m, parts] = [...ways].find(([m, parts]) => parts.size >= m) ?? []; if (!m) throw new KeeperError(away || ways.size || !this.keepers().length ? "unreachable" : "missing", "Too few keepers have it.");
+    const [m, parts] = [...ways].find(([m, parts]) => parts.size >= m) ?? []; // When each of them has answered, asking again brings nothing: restic would do so for a quarter of an hour.
+    if (!m) throw new KeeperError(away || !this.keepers().length ? "unreachable" : "missing", "Too few keepers have it.");
     const body = decode(parts, m, length); if (path !== "config" && sha256(body) !== path.split("/")[1]) throw new KeeperError("bad", "It does not match its name.");
     return { body };
   }
@@ -128,6 +150,7 @@ export class Spread {
   /** The start of a part: enough to know its number and its file's length. Not proof of the rest. */
   async #peek(k, path) { const b = await this.#ask(k, path, { headers: { range: `bytes=0-${HEAD - 1}` } }); if (b.length < HEAD) throw new KeeperError("bad", "gave back something else"); return this.#head(b); }
   async list(type) {
+    await this.#sendUnsent(type);
     const { has, away } = await this.holdings(type), all = this.keepers().length;
     // With half of them away, a file could be missing from the list unseen.
     if (!all || away.length * 2 >= all) throw new KeeperError("unreachable", "Too many keepers are away to know what is there.");
@@ -198,7 +221,7 @@ export class Spread {
         const { errors, took } = await this.#deal(path, missing, rest); done = took.length; made += done; for (const w of took) way.there.add(w[SEAL]); ways.set(way.m, way);
         for (const e of errors) if (["full", "unpaid", "unreachable"].includes(e.kind)) out.add(e.keeper);
       } catch (e) { this.log(`repair of ${path.slice(0, 13)}: ${e.message}`); }
-      if (done < all) short++; whole++; least = Math.min(least, bears());
+      if (done < all) short++; whole++; least = Math.min(least, bears()); if (bears() > 0) this.#sent(path);
       this.sizes.set(path, { length: holders[0]?.[1].length ?? this.sizes.get(path)?.length ?? 0, need: [...ways.values()].reduce((n, w) => n + w.m - 1, 1) }); // so many holders have all of one way, whoever they are
     }
     return { made, short: short + silent, silent, whole, broken, bears: silent || least < 0 || least === Infinity ? null : least };

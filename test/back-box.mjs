@@ -11,7 +11,7 @@ import { serve } from "../src/server.mjs";
 export const root = realpathSync(mkdtempSync(join(tmpdir(), "back-"))), docs = join(root, "Documents"), desk = join(root, "Desk"), dialog = join(root, "dialog"), disk = join(root, "disk"), boxes = [];
 export const odd = "7 [a]*$HOME é.jpg", says = (text) => { writeFileSync(dialog, `#!/bin/sh\n${text}\n`); chmodSync(dialog, 0o755); };
 export async function make(name, folders, more = {}) {
-  const box = new Box({ data: join(root, name), apps: join(root, "none"), disk, folders, browse: root, chooser: () => [dialog], local: true, withNode: false, webPort: 9, log: () => {}, reach: async () => "http://127.0.0.1:9", ...more }); await box.start(); clearTimeout(box.soon);
+  const box = new Box({ data: join(root, name), apps: join(root, "none"), disk, folders, browse: root, chooser: () => [dialog], local: true, withNode: false, webPort: 9, log: () => {}, reach: async () => "http://127.0.0.1:9", ...more }); await box.start(); clearInterval(box.timer); clearTimeout(box.soon);
   const page = serve(box); await new Promise((r) => page.listen(0, "127.0.0.1", r)); boxes.push({ box, page }); const url = `http://127.0.0.1:${page.address().port}`;
   const call = async (what, args = {}) => { const r = await fetch(`${url}/api/${what}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) }); return { status: r.status, ...(await r.json()) }; };
   const idle = async () => { for (let i = 0; i < 600 && (await call("status")).busy; i++) await new Promise((r) => setTimeout(r, 50)); const { last } = await call("status"); assert.equal(last.ok, true, last.error); };

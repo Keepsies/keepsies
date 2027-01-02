@@ -102,7 +102,7 @@ test("a keeper that is silent is sent nothing meanwhile; one that takes coin and
 });
 test("every keeper there ever was counts as known, however it went: files were made for it too", async (t) => {
   const { all: [a], pass } = await boxes(t, { a: { known: false }, b: { known: false } }); await pass(); const [id] = Object.keys(a.net.members); assert.ok(id); const { known } = a.net.spread; assert.equal(known(), 1);
-  a.net.state.change((s) => { s.members[id].deal.on = false; }); a.net.ask = async () => { throw Object.assign(new Error("no room"), { status: 507 }); }; a.net.not = [a.id, id]; a.net.at = {}; await a.net.round().catch(() => {}); await pass();
+  a.net.state.change((s) => { s.members[id].deal.on = false; s.members[id].paid = 0; }); a.net.ledger.received = async () => 0; a.net.ask = async () => { throw Object.assign(new Error("no room"), { status: 507 }); }; a.net.not = [a.id, id]; a.net.at = {}; await a.net.round().catch(() => {}); await pass();
   assert.equal(a.net.members[id], undefined); assert.deepEqual(a.net.state.value.dropped, {}); assert.equal(known(), 1);
 });
 test("a denial never costs more than if nothing were kept, and time on a count does not go back", () => {

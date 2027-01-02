@@ -103,10 +103,9 @@ export class Storage {
   /** One at a time: two would hire twice. */
   #round(now = Date.now(), bytes) {
     const r = (this.rounding ?? Promise.resolve()).catch(() => {}).then(async () => {
-      const { network } = this, before = Object.keys(network.members).sort().join(); this.at.round = now; this.wants(); network.bytes = this.#size(bytes); await network.connect(this.list);
+      const { network } = this; this.at.round = now; this.wants(); network.bytes = this.#size(bytes); await network.connect(this.list);
       let paid; try { ({ paid } = await network.round()); } catch (e) { ({ paid } = e); throw e; } finally { // short of coin, some were paid and some hired all the same
         if (paid?.length) this.at.paid = now; this.#doors();
-        if (before && before !== Object.keys(network.members).sort().join()) this.mend = true;
       }
     });
     this.rounding = r; return r;
@@ -189,8 +188,26 @@ export class Storage {
     this.before = { network, close, place: { id: "before", kind: "before", name: "The machine before this one", url: `http://127.0.0.1:${server.address().port}/` } }; this.#doors(); return this.before;
   }
   closeApart() { this.before?.close(); this.before = null; }
+  /** Who keeps the backup, and how files are cut for them: what a count is good for. */
+  get #kept() { const { wanted, stretch } = this.settings.value; return JSON.stringify([Object.keys(this.network?.members ?? {}).sort(), wanted, stretch]); }
+  /** Whether the parts are to be counted and made again: they never were for those that keep them now, or some found no place. Tried again after an hour, then two, and so on to a day; at once when others keep them. */
+  get mend() {
+    if (!this.network || !(this.begun || Object.values(this.network.members).some((m) => m.held)) || !Object.keys(this.network.members).length) return false;
+    const { of, short } = this.state.value.parts ?? {}, now = this.#kept; return (of !== now || short > 0) && (this.at.mended !== now || Date.now() >= this.at.again);
+  }
   /** Makes lost parts again. A long job, so the box runs it between others. */
-  async repair() { const { made, short } = await this.network.spread.repair(); this.mend = false; if (short) this.at.short = Date.now(); return { made, short }; }
+  async repair() {
+    const of = this.#kept; this.tries = this.at.mended === of ? this.tries + 1 : 0; Object.assign(this.at, { mended: of, again: Date.now() + Math.min(24, 2 ** this.tries) * HOUR });
+    const { made, short, silent, whole, broken, bears } = await this.network.spread.repair(), was = this.state.value.parts ?? { whole: 0, broken: 0 };
+    // Fewer whole files than there were, or more that are not: whether a backup needs those is for restic to say, in a check that is due at once.
+    const doubt = !silent && (whole < was.whole || broken > was.broken), at = Date.now();
+    this.state.change((s) => { s.parts = { of, short, bears, at, whole: silent ? was.whole : whole, broken: silent ? was.broken : broken, doubt: doubt ? at : was.doubt ?? 0 }; if (doubt) for (const p of this.#places(s)) { p.checked = 0; p.checkTried = 0; } });
+    return { made, short };
+  }
+  /** What is noted of the backups on the network. */
+  #places(state) { return this.settings.value.places.filter((p) => p.kind === "network" && state.places[p.id]).map((p) => state.places[p.id]); }
+  /** How many of its keepers may fail at once, whichever they are, with all of the backup still there: as last counted, and no more than what was sent since bears. Null while that is not known. */
+  get bears() { const { of, bears = null, doubt = 0 } = this.state.value.parts ?? {}; return bears === null || of !== this.#kept || this.#places(this.state.value).some((p) => (p.checked ?? 0) < doubt) ? null : Math.min(bears, this.network.spread.bears()); }
   /** The network as a new box would find it, with a key typed from paper and nothing kept here: { url, close }. */
   async fresh(key) {
     const held = { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, network = this.#network(held, await this.make(coinKey(key, this.settings.value.machine ?? 0)), key);
@@ -210,7 +227,7 @@ export class Storage {
     const h = this.host, web = { on: false, bytes: 0, at: "", tunnel: false, ...this.settings.value.offer.web, able: !!h, releases: Object.keys(h?.releases ?? {}).length, used: Object.values(h?.releases ?? {}).reduce((n, r) => n + r.bytes, 0), accounts: Object.keys(h?.accounts ?? {}).length };
     const me = this.earner?.address, mine = this.list?.find((e) => e.id === me), k = this.keeper, burned = this.list?.reduce((n, e) => n + e.burned, 0), held = this.network ? Object.entries(this.network.members) : [];
     return {
-      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, late: this.late(), short: this.short(), address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
+      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, bears: this.bears, late: this.late(), short: this.short(), address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
       listed: this.list?.length, hireable: this.network && this.list?.filter((e) => this.network.suits(e)).length,
       keepers: held.map(([id, m]) => ({ id, rate: m.deal.rate, room: m.deal.room, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
       keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine, waits: this.waits, names: this.names, canName: !!this.mines, working: !!this.working && !!this.miner?.(), trouble: this.offer.on && (!!(this.seen.keeping || this.seen.coin) && !this.waits || !!mine?.broken),

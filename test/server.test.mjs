@@ -26,6 +26,7 @@ async function make(name, more = {}) {
   const page = serve(box), keep = box.storage.keeper.listener(), web = box.storage.web(); ends.push(() => { web.closeAllConnections(); web.close(); }); await Promise.all([page, keep, web].map((x) => new Promise((r) => x.listen(0, "127.0.0.1", r))));
   const url = `http://127.0.0.1:${page.address().port}`; let cookie = "";
   const call = async (path, args = {}, headers = {}) => { const r = await fetch(`${url}/api/${path}`, { method: "POST", headers: { "content-type": "application/json", cookie, ...headers }, body: JSON.stringify(args) }); if (r.headers.get("set-cookie")) cookie = r.headers.get("set-cookie").split(";")[0]; return { status: r.status, ...(await r.json()) }; };
+  clearInterval(box.timer); clearTimeout(box.soon); // a test says when a box looks for work: one that did so by the clock while all is being stopped would wait a quarter of an hour for keepers that are gone
   boxes.push({ box, page, keep }); return { box, call, url, node, said, webURL: `http://127.0.0.1:${web.address().port}`, keepURL: `http://127.0.0.1:${keep.address().port}` };
 }
 const settled = async (b) => { for (let i = 0; i < 400 && (await b.call("status")).busy; i++) await new Promise((r) => setTimeout(r, 50)); return b.call("status"); };
@@ -143,7 +144,8 @@ test("a box offers room, burns kindling for its name, is hired, and what it earn
   net.give(st.earner.address, 60, net.KINDLING); assert.equal((await bob.call("burn", { amount: 50 })).status, 200); await tick(); let s = await bob.call("status"); assert.equal(s.storage.keep.burned, 50); assert.ok(s.storage.keep.listed);
   // One of Ann's keepers is gone: Bob is the only other there is.
   const [gone] = net.keepers; await gone.stop(); net.books.list.delete(gone.id); ann.box.storage.members.change((m) => { m.members[gone.id].seen -= 4 * 1440; }); ann.box.storage.at = {}; await ann.box.tick(); s = await settled(ann);
-  assert.ok(s.storage.keepers.some((k) => k.id === st.earner.address), JSON.stringify(s.storage)); await tick(); ann.box.storage.mend = true; await ann.box.tick(); s = await settled(ann); assert.equal(s.last.what, "mend"); assert.ok(s.last.result.made > 0); assert.equal(s.last.result.short, 0);
+  assert.ok(s.storage.keepers.some((k) => k.id === st.earner.address), JSON.stringify(s.storage)); assert.ok(s.last.result.short > 0, "one only just hired takes nothing yet"); assert.equal(s.storage.bears, null); await tick();
+  ann.box.storage.at = {}; await ann.box.tick(); s = await settled(ann); assert.equal(s.last.what, "mend", "tried again by itself, an hour on"); assert.ok(s.last.result.made > 0); assert.equal(s.last.result.short, 0); assert.equal(s.storage.bears, 1, "any one of three"); { const m = ann.box.storage.members.value.members, one = Object.keys(m)[0]; ann.box.storage.members.change((x) => { delete x.members[one]; }); assert.equal((await ann.call("status")).storage.bears, null, "counted for others than keep it now"); assert.equal(ann.box.storage.mend, true); ann.box.storage.members.change((x) => { x.members[one] = m[one]; }); assert.equal((await ann.call("status")).storage.bears, 1); }
   const [id] = Object.keys(st.keeper.accounts), was = net.has("m", st.purse.address); st.keeper.state.change((x) => { x.accounts[id].billed = 40; x.accounts[id].since -= 8 * 1440; }); net.give(st.keeper.accounts[id].address, 50); net.give(st.earner.address, 200);
   await tick(); await st.tick(); await tick(); assert.equal(net.has("m", st.purse.address), was + 39); await tick(); assert.equal(st.keeper.accounts[id].taken, 40); assert.ok(st.keeper.view(id).credit >= 10, "what was not used up is still the owner's"); assert.equal(net.has("m", st.purse.address), was + 39, "nothing is fetched twice");
 });
@@ -297,6 +299,16 @@ test("the switch needs its token, and only its token", async () => {
   const { power } = await ann.call("status");
   assert.equal((await ann.call("power/switch", { on: true })).status, 401);
   assert.deepEqual(await ann.call("power/switch", { on: true }, { authorization: `Bearer ${power.switchToken}`, cookie: "" }), { status: 200, allowed: true, why: "switch" });
+});
+test("how many may fail is told once counted; what is really lost is found by itself, and told in its place", async () => {
+  const own = join(root, "losing"); mkdirSync(own); const books = town(own); ends.push(() => books.stop()); const five = await Promise.all(["l1", "l2", "l3", "l4", "l5"].map((n) => books.keeper(n))), mia = await make("mia", { local: true, net: books }), st = mia.box.storage;
+  const { key } = await mia.call("makeKey"); await mia.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await mia.call("useNetwork"); await st.tick(); books.give(st.purse.address, 1e6); writeFileSync(join(mia.box.backup.sources().get("notes"), "big.bin"), randomBytes(3e6));
+  const round = async () => { st.at = {}; await mia.box.tick(); return settled(mia); }; await mia.call("backUp"); let s = await settled(mia); assert.equal(s.last.ok, true, s.last.error); for (let i = 0; i < 6 && s.safety.level !== "safe"; i++) s = await round(); assert.equal(s.safety.level, "safe", JSON.stringify(s.safety)); assert.equal(s.storage.bears, 1);
+  // A practice restore that fails again and again holds no repair up.
+  const { backup } = mia.box; backup.due = () => ({ what: "practise", place: mia.box.settings.value.places[0] }); backup.practise = async () => { throw new Error("no"); };
+  const four = five.slice(0, 4); for (const k of four) { await k.stop(); books.books.list.delete(k.id); } st.members.change((m) => { for (const k of four) delete m.members[k.id]; });
+  s = await round(); assert.equal(s.last.what, "mend"); assert.equal(s.storage.bears, null); delete backup.practise; delete backup.due; for (let i = 0; i < 4 && s.safety.level !== "trouble"; i++) s = await round();
+  assert.equal(s.safety.level, "trouble", JSON.stringify(s.safety)); assert.match(s.safety.reasons.join(), /^Part of your backup on the network can no longer be read\./); assert.equal(s.storage.bears, null);
 });
 test("a folder left out is not in the backup, and the rest is", async () => {
   const media = join(root, "ann/apps/media"); mkdirSync(join(media, "films/new"), { recursive: true }); mkdirSync(join(media, "config"));

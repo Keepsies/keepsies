@@ -58,7 +58,7 @@ test("a damaged or deleted copy is found, and never made anew quietly", async ()
   const data = readdirSync(near.path, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && e.parentPath.includes("/data/"));
   for (const f of data) { const p = join(f.parentPath, f.name); chmodSync(p, 0o600); const b = readFileSync(p); b[b.length >> 1] ^= 1; writeFileSync(p, b); }
   for (let i = 0; i < 8 && !ann.state.value.places.c.damage; i++) await ann.backup.check(near);
-  assert.match(ann.backup.safety().reasons.join(), /disk is damaged/);
+  assert.match(ann.backup.safety().reasons.join(), /disk can no longer be read/);
   const r = await ann.backup.drill(near).catch((e) => e); assert.ok(r instanceof Error || r.failed.length, JSON.stringify(r)); if (r.failed) assert.match(ann.backup.safety().reasons.join(), /fire drill at disk failed/);
   rmSync(near.path, { recursive: true, force: true }); await ann.backup.backUp(); assert.equal(ann.state.value.places.c.error.kind, "gone");
 });

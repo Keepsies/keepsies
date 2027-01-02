@@ -96,9 +96,10 @@ export class Box {
     }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
-    if (!this.busy && this.storage.mend) return this.job("mend", null, () => this.storage.repair());
     const due = !this.busy && (this.#earned() ?? this.backup.due(Date.now(), allowed));
-    if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.backup.backUp(o) : this.backup[due.what](due.place));
+    // A backup that is due does it at its end. A check looks at what there is after it.
+    if (!this.busy && due?.what !== "backup" && this.storage.mend) this.job("mend", null, () => this.storage.repair());
+    else if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.#backUp(o) : this.backup[due.what](due.place));
     else if (!this.busy && this.#seeks()) this.job("find", null, () => this.#find());
     if (!this.looking && this.#seeksApart()) this.looking = this.#findApart().catch((e) => this.log(`an earlier backup: ${e.message}`)).finally(() => { this.looking = null; });
   }
@@ -138,6 +139,8 @@ export class Box {
     } catch (e) { const why = e.cause?.code ?? e.message; if (st.alertError !== why) { this.log(`alert: ${why}`); this.state.change((s) => { s.alertError = why; }); } }
     finally { this.alerting = false; }
   }
+  /** A backup, and a count of how well it is kept when that is due. */
+  async #backUp(o) { try { return await this.backup.backUp(o); } finally { if (this.storage.mend) try { await this.storage.repair(); } catch (e) { this.log(`count: ${e.message}`); } } }
   /** Runs one long job at a time, behind the answer to the request that asked for it. */
   job(what, place, work) {
     if (this.busy) throw new Error("It is busy with something else. Try again when that is done.");
@@ -319,7 +322,7 @@ export class Box {
     choose: ({ group, ...given }) => { if (["keeper", "network"].includes(group)) throw new Error("No such settings."); const now = chosen(group, given); this.settings.change((s) => { Object.assign(s, now); }); this.#soon(); },
     weigh: () => this.backup.weigh(),
     /** The first one is the owner's to start, once they have seen what it will send. From then on it is daily. */
-    backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down your key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, (o) => this.backup.backUp(o)); },
+    backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down your key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, (o) => this.#backUp(o)); },
     check: ({ id }) => { const p = this.#place(id); this.job("check", p, () => this.backup.check(p)); },
     practise: ({ id }) => { const p = this.#place(id); this.job("practise", p, () => this.backup.practise(p)); },
     /** The key is typed from paper: a drill that used the one kept here would not show that the paper is right. */

@@ -46,7 +46,7 @@ export class Patron {
     });
     this.count.heard(id, a, this.height - (this.members[id].sent ?? -Infinity) > FRESH); return a;
   }
-  /** Those that could be hired, in the order of the same draw as for backups, those that something is kept for here first: there it costs less coin. */
+  /** Those that could be hired, drawn by chance, those that something is kept for here first: there it costs less coin. */
   async #others() {
     const all = await this.ledger.keepers(), most = this.maxRate ?? this.over * usualRate(all), out = this.state.value.dropped, partners = this.count.partners();
     return draw(all.filter((e) => e.web && !this.not.includes(e.id) && e.id !== this.count.wallet?.address && !this.members[e.id] && !(out[e.id] && (out[e.id].until ?? Infinity) > this.height) && !e.broken && e.rate <= most)).sort((a, b) => partners.has(b.id) - partners.has(a.id));

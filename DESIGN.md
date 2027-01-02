@@ -277,18 +277,24 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   anew for every place that fell free. Honest ones come and go, and a cheat's names can stay: each free place was
   another try for them, until they had nearly all. Now what a name draws with an owner is made from the
   owner's twelve words and the name: always the same, and nobody else can know it. Another try takes another name, and coin burned for it. This is rendezvous hashing,
-  long in use to spread data over servers. Simulated, 100 honest keepers, a cheat whose names never leave, 25 places:
+  long in use to spread data over servers. Simulated twice, by two hands: 100 honest keepers, each that leaves replaced by a new one,
+  a cheat whose names never leave, in 2,000 names (with 25 names it does far worse), 25 places. Backups it could ever destroy:
 
-  | Share of burned coin | Every honest one replaced | Drawn anew: ever enough to destroy | Own order |
+  | Share of burned coin | Every honest one replaced | Drawn anew | Own order |
   |---|---|---|---|
-  | 20% | 5 times | 1 in 1.2 | 1 in 42,000 |
-  | 30% | once | 1 in 7 (calculated, at that time) | 1 in 455 |
-  | 30% | 5 times | nearly all | 1 in 135 |
+  | 20% | 5 times | nearly all | 1 in 11,000 |
+  | 30% | once | 1 in 2 | 1 in 280 |
+  | 30% | 5 times | nearly all | 1 in 84 |
+  | 40% | 5 times | all | 1 in 6 (400 names) |
 
+  With few keepers it helps little: after 5 times 1 in 13 with 3 keepers and 1 in 83 with 10 at 20%, 1 in 5 and 1 in 9 at 30%.
   The order is used when a place is free, and nothing is moved for it. The cheat's part of the places still grows, slowly: from 21% to 31% after 20
   times. Moving a place to each newcomer that comes before it stops that, for twice the traffic, and destroyed as many
-  backups. Swapping places at random, each once a year, left 1 in 115 with 20% and 1 in 3 with 30%. At 40% nothing tried is enough. Those hired
-  before this keep their places.
+  backups. Swapping places at random, each once a year, was far worse than the order. Those hired before this keep their places.
+- **One that was only away may come back** (`back` in `src/network.mjs`), decided 2027-01-02. Three days away once, and a
+  keeper was out for good with that owner. Simulated with 100 honest ones that each were away once, and no newcomers, a cheat with 20% came
+  to half of the places. So one that had signed for what it had may be hired again when its last promise is over, 14 days to begin
+  with. Being late stands on the chain, and keeps it out for as long as the owner chose. One that lost something, or took coin and never began, stays out.
 - **Two wallets from one key** (`src/storage.mjs`). A keeper's address is on a public list; the one
   that pays for the owner's own backup is another. They do meet: the first lends the
   second its first fees, and gets what it earns. It fetches only what was used up, so an

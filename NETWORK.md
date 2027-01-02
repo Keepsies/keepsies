@@ -9,9 +9,6 @@ A client may speak of days. This layer has only blocks.
 
 It is three things: **signed deals, one running count for each pair, and proofs.**
 
-> **Being changed, decided 2027-01-02, not built yet: [A contract is a root](#a-contract-is-a-root).** It replaces room that is set
-> aside. Until it is built, "A deal" below is what the program does.
-
 ## Keys
 
 There are no names or passwords. A box has a key for each box it deals with, made
@@ -35,61 +32,51 @@ A keeper lists four terms and its free room on the chain:
 | `hold` | blocks each signed promise is good for |
 | `proof` | coin it is paid for a proof on the chain |
 
-1. **Offer.** It lists them.
-2. **Open.** A buyer asks for room. The keeper signs the deal: buyer, room, terms, height.
-   It remembers nothing yet, so any number may ask. The offer stands for `hold` blocks, while there is room.
-3. **Pay.** The buyer sends coin to that deal's own address, and shows the deal again. Now it is
-   remembered, and the bill begins at that height. The keeper keeps the buyer's signed request too, and gives it back when asked:
-   a new box with only the recovery key sees from its own signature what it had asked for, whatever the keeper says. More room is the same step again; the bill changes at the
-   height both signed.
-4. **Store and fetch.** Storing takes credit. Fetching does not.
-5. **Prove.** The buyer checks for free, and asks on the chain when it fails or is silent for
-   longer than `answer`.
+1. **Burn.** A keeper burns Kindling's coin for its name. One that burned none is never considered, whatever it lists. Of the others a buyer draws by
+   chance, twice the coin burned being twice the chance, so many names for the same coin gain nothing.
+2. **Terms.** A buyer asks. The keeper signs its terms, an address for this buyer and the height. It remembers nothing yet, so any number may ask. The offer
+   stands for `hold` blocks. No room is named or kept free.
+3. **Pay ahead.** The buyer sends coin to that address and shows the offer again. Now it is remembered. A stranger gets no credit. Nothing uses the coin up yet.
+4. **Send.** The buyer sends files. The keeper takes what it has room for: who comes first with a file has it.
+5. **Contract.** As below. From here on coin is used up.
+6. **Prove.** The buyer checks for free, and asks on the chain when it fails or is silent for longer than `answer`.
 
-**The bill is room x rate x blocks.** It is for the room that is set aside, full or not: a keeper cannot
-sell it twice, and both sides get the same number without believing any
-measurement. A client that wants to waste little asks for little, and for more as it grows.
-
-**Room only grows.** What was promised must be kept until the promise ends, so it cannot be given back
-sooner. A deal ends when it is no longer paid: the keeper lets the data go when `hold`
-blocks have passed since there was credit, and no promise is still good. Until then all of it can be
-fetched, and what that time costs is on the bill of an owner that comes back. There is no term
-for "days kept after the coin runs out": nothing could enforce one, and `hold` is enforced.
-
-A keeper that is away for a while is still paid by the bill. Its buyer sends it no more coin while it is
-silent, asks it on the chain, and replaces it: that is what its silence costs.
+Storing takes credit. Fetching does not.
 
 ## A contract is a root
 
-Room is no longer set aside. What a buyer pays for is what its keeper has signed for and shown, and nothing else.
+What a buyer pays for is what its keeper has signed for, and nothing else. It is one exchange, right after each backup and up to four times a day:
 
-1. **Terms.** The keeper signs its rate, `answer`, `hold`, `proof` and an address for this buyer. No room is named or kept free.
-2. **Pay ahead.** The buyer sends coin there, as before. A stranger gets no credit. Nothing uses the coin up yet.
-3. **Send.** The buyer sends files. The keeper takes what it has room for.
-4. **Contract.** The keeper signs the new root of all it holds for this buyer, old files and new. The buyer works out the same root from the
-   keeper's list, where each file is under the buyer's own seal. It asks for blocks that the keeper cannot foresee, old and new. Only when they are shown does
-   it sign too. With both names on it, the contract says: this root, so many bytes, from this height.
-5. **The bill is the contract's bytes x rate x blocks**, until the next contract. Both have the list, so both get the same number.
-6. **More files, a new contract.** Its root covers all the one before did. That one stays good until its `hold` ends, so nothing signed for can be dropped.
+- The buyer reads the keeper's list, where each file is under the buyer's own seal, and works out the root of it and how many bytes that is. Its signed request names both.
+- The keeper compares them with what it holds, signs the root for the chain, and signs the deal with those bytes from this height on. It keeps the buyer's request, and
+  gives it back when asked: a new box with only the recovery key sees from its own signature what it agreed to, whatever the keeper says.
+- The buyer asks for blocks of the new files at once, which the keeper cannot foresee. One that cannot show them has just signed for them, and is asked on the chain.
+
+**The bill is the contract's bytes x rate x blocks.** Both have the list and both signed, so both get the same number.
+
+Each root covers all that the one before did, and that one stays good until its `hold` ends. So nothing signed for can be dropped, and **a bill only grows**.
+A deal ends when it is no longer paid: the keeper lets the data go when `hold` blocks have passed since there was credit, and no promise is still good. Until
+then all of it can be fetched, and what that time costs is on the bill of an owner that comes back.
 
 The root is for one buyer. One over all that a keeper stores would change with each customer's every file, and would tell each of them about the others. The chain's
-rules know this root already (`root/<host>/<buyer>`, signed by both), so they do not change.
+rules know this root (`root/<host>/<buyer>`, signed by both).
 
 **What each can lose**
 
 | | |
 |---|---|
-| A keeper that takes nothing, or will not sign or show | It is owed nothing more. It can keep the first payment, which is at its own address |
+| A keeper that takes nothing, or never signs | It is owed nothing more. It can keep the first payment. After `hold` with no contract the account is closed |
 | A keeper that takes a little | It is paid for a little |
-| A buyer that sends files and never signs | The keeper takes no more from it, and may drop what no contract covers |
-| A keeper that fails after signing | It is asked on the chain, as now |
+| A keeper that will not sign for more | It is paid for what it signed for. What else it lists is not counted as kept. It is let go while the old contract can still be enforced |
+| A buyer that sends files and makes no contract | After a day no more is taken from it. After `hold` what no contract covers is let go |
+| A keeper that fails after signing | It is asked on the chain |
 
-So nobody has to guess why a keeper refused. One that earns little gets no more coin, and the buyer hires others for the rest.
+So nobody has to guess why a keeper refused. One that earns little gets no more coin, and the buyer hires others beside it.
+
+A keeper that is away for a while is still paid by the bill. Its buyer sends it no more coin while it is silent, asks it on the chain, and replaces it: that
+is what its silence costs. While a dispute is open no new contract is made, so nothing new is billed.
 
 **What it costs.** A keeper's free room may go to another, so a buyer that grows may need one more keeper. What is free in the public list is a hint.
-
-**To settle while building:** how long a keeper keeps what no contract covers; that an open dispute does not hide a missing signature; the terms'
-text, as today's names the room; and what "used up" means when two boxes share one count.
 
 ## The count
 
@@ -148,6 +135,6 @@ A lock is worth another look if keepers are to be paid by many strangers for mom
 
 ## What this replaced
 
-Weeks and days between boxes; passwords; a bill for what was measured to be there; the week a payment held room;
+Weeks and days between boxes; passwords; a bill for what was measured to be there; a bill for room set aside, full or not; the week a payment held room;
 the days kept after the pay; accounts remembered before they paid, and the limits on them; and the
 swap of two bills, with each side's word on what to set off.

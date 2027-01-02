@@ -90,7 +90,7 @@ export class Keeper {
     const { room, rate, answer, hold, proof, address, at, sig, used, peer, word } = this.accounts[id], credit = this.#left(id);
     return { deal: { id, room, rate, answer, hold, proof, address, at, sig }, held: true, used, credit, bill: bill(this.accounts[id], this.height), height: this.height, stands: peer ? this.count.stands(peer) : credit, good: this.#good(id), allows: this.#allows(id, peer), word };
   }
-  /** Reads what came in. One whose credit ended `hold` blocks ago, and that no promise is still good for, is closed. */
+  /** Reads what came in. One whose credit ended `hold` blocks ago, or that made no contract in all that time, and that no promise is still good for, is closed. */
   async tick() {
     await this.#all();
     const height = await this.#now();
@@ -98,7 +98,7 @@ export class Keeper {
       let received; try { received = await income(this, id); } catch (e) { this.log(`payments: ${e.message}`); continue; }
       const used = folderBytes(this.#folder(id)); this.edit(id, (x) => { x.received = received; x.used = used; }); this.coming.delete(id);
       const good = this.#good(id); if (good ? a.dry !== null : a.dry === null) this.edit(id, (x) => { x.dry = good ? null : height; });
-      const { dry, hold, until = 0 } = this.accounts[id]; if (dry !== null && height - dry > hold && until < await this.money.height().catch(() => 0)) await this.close(id); // a slow chain must not make it break its word
+      const { dry, hold, room, since, until = 0 } = this.accounts[id], from = dry ?? (room ? null : since ?? null); if (from !== null && height - from > hold && until < await this.money.height().catch(() => 0)) await this.close(id); // a slow chain must not make it break its word
       else if (this.#loose(id) > hold && this.servers.has(id)) { const { shelf } = this.servers.get(id); await shelf.list(); await shelf.trim(this.accounts[id].files ?? 0); this.edit(id, (x) => { delete x.loose; }); }
     }
   }
@@ -113,7 +113,7 @@ export class Keeper {
     const a = this.accounts[id]; if (!this.#good(id)) refuse(402, "Out of credit."); const { shelf } = this.servers.get(id), list = await shelf.list();
     if (!(files > 0 && files <= list.length)) throw new Error("Not so many files."); if (room !== bytesOf(list, files)) throw new Error("Not so many bytes.");
     if (terms.owner !== id) throw new Error("Bad request."); // the key that has the deal is the one that can ask
-    const height = await this.money.height(), good = (a.roots ?? []).filter((u) => u >= height); if (good.length >= this.offer.roots * (1 + (a.hold + a.answer) / this.money.day)) throw new Error("Too many roots.");
+    const height = await this.money.height(), good = (a.roots ?? []).filter((u) => u >= height); if (good.length >= this.offer.roots * (1 + (a.hold + a.answer) / this.money.day)) refuse(403, "Too many roots.");
     const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: a.hold, answer: a.answer, pay: a.proof }), { until } = readRoot(signed.value);
     this.edit(id, (x) => {
       x.until = Math.max(x.until ?? 0, until); x.roots = [...good, until]; x.files = Math.max(x.files ?? 0, files); if (files === shelf.files.length && !this.servers.get(id).fresh) delete x.loose;

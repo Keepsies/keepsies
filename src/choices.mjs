@@ -42,7 +42,7 @@ export const CHOICES = {
     lend: [20, "Coin your own wallet gives it to begin with", 0, BLOCKS],
     nameThreads: [1, "Processor threads that work for this machine's name while it shares and has room nobody took (0: never)", 0, 255],
     hurry: [512, "Fee to offer at most for an answer whose time runs out, times the usual", 1, MANY],
-    largest: [256, "Largest file to take, in MB (it is read into memory whole)", 1, 2000], // what can be read at once
+    largest: [256, "Largest file to take, in MB (it is read into memory whole)", 64, 2000], // what can be read at once
     proving: [2, "Owners to show pieces to at the same time (more: more memory)", 1, MANY],
     servePart: [25, "Part of the room you share that is for apps' public files, in percent (0: backups only)", 0, 100],
     roots: [4, "Promises to sign for one owner in a day (an owner's machine wants up to 4)", 1, MANY],

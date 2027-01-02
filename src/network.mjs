@@ -126,6 +126,8 @@ export class Network {
     if (this.maxRate !== null) return () => this.maxRate; if (!this.fast) { const n = this.over * usualRate(all); return () => n; }
     const slow = all.filter((e) => !this.#quick(e)), quick = this.over * usualRate(all.filter((e) => this.#quick(e))), rest = slow.some((e) => e.burned > 0) ? this.over * usualRate(slow) : quick; return (e, first = this.#quick(e)) => (first ? quick : rest);
   }
+  /** Those that list more than they signed for, and last signed over a day ago: what such a one lists proves nothing. */
+  unsigned() { return Object.keys(this.members).filter((id) => { const { bytes, deal, held, since } = this.members[id]; return bytes > deal.room && this.height - (held?.terms.height ?? since) > this.ledger.day; }); }
   /** How many quick ones are still wanted. */
   short() { return Math.max(0, this.fast - Object.values(this.members).filter((m) => this.#quick(m.deal)).length); }
   #hireable(all) { const most = this.#most(all); return all.filter((e) => this.suits(e) && !this.members[e.id] && (!this.state.value.dropped[e.id] || this.state.value.back?.[e.id] <= this.height) && e.rate <= most(e) && e.free >= LEAST); }
@@ -214,13 +216,15 @@ export class Network {
     const { files, root, bytes } = await this.spread.shelf(k); if (!files.length && !held) return { bytes, held: null };
     // All it signed for before is still in the list, or it could not have made that root.
     if (held && (files.length < held.files || rootOf(files, held.files) !== held.root)) return { failed: [randomInt(held.files), randomInt(2 ** 32)] };
-    if (this.state.value.disputes?.[id]) return { bytes, held }; // what it signed is on its way to the chain
+    // Whether it may go without a new one: from then on it can still be away for as long as it may, and be asked.
+    const { deal } = this.members[id], lasts = held && this.height - held.terms.height < Math.max(this.ledger.day, deal.hold - this.away - this.ledger.day);
+    if (this.state.value.disputes?.[id]) { if (!lasts) throw new Error("signs for nothing while it is asked"); return { bytes, held }; } // what it signed is on its way to the chain
     const terms = { ...await this.ledger.terms(id), fee: this.askFee };
     // One signed in the last quarter of a day will do: a keeper has a limit to how many are good at a time.
     if (held && held.terms.height > terms.height - this.ledger.day / 4) return { bytes, held };
-    const { owner, nonce, old, fee } = terms, { deal } = this.members[id], room = bytesOf(files); let word;
-    // Behind with its pay, this owner gets no new promise. The old one is good for as long as it says.
-    try { word = await this.spread.sign(k, { owner, nonce, old, fee, files: files.length, room, deal: plain(deal) }); } catch (e) { if (e.kind === "unpaid") return { bytes, held }; throw e; }
+    const { owner, nonce, old, fee } = terms, room = bytesOf(files); let word;
+    // Behind with its pay, this owner gets no new promise. One that will not sign now is not paid for what is new; the old promise does while it lasts.
+    try { word = await this.spread.sign(k, { owner, nonce, old, fee, files: files.length, room, deal: plain(deal) }); } catch (e) { if (e.kind === "unpaid" || (e.kind === "refused" && lasts)) return { bytes, held }; throw e; }
     const { deal: its, ...signed } = word, { hold, answer, proof } = deal;
     if (!this.ledger.accepts(id, terms, signed, { root, files: files.length, hold, answer, pay: proof })) throw new Error("signed something else");
     const next = { root, files: files.length, terms, signed }, was = held?.files ?? 0, added = files.length - was;
@@ -245,7 +249,7 @@ export class Network {
       } catch (e) { if (e.kind === "bad") { this.drop(id, e.message); continue; } this.log(`keeper ${id}: ${e.message}`); }
       if (r) { reached++; this.spread.given?.delete(id); } else if (!m.silent) this.#edit(id, (x) => { x.silent = now; });
       if (r?.failed) { this.drop(id, "could not show what it signed for", r.failed); continue; }
-      if (!r) { if (now - m.seen > Math.max(1, Math.min(this.away, m.deal.hold - this.ledger.day))) this.drop(id, "away too long", [], !!m.held); /* one that never signed for anything answers to nobody for that */ else if (!m.asked && m.silent && now - m.silent >= m.deal.answer) late.push(id); continue; }
+      if (!r) { if (now - m.seen > Math.max(1, Math.min(this.away, m.deal.hold - this.ledger.day))) this.drop(id, m.held ? "away too long" : "never signed for anything", [], !!m.held); /* one that never signed for anything answers to nobody for that */ else if (!m.asked && m.silent && now - m.silent >= m.deal.answer) late.push(id); continue; }
       this.#edit(id, (x) => { Object.assign(x, { bytes: r.bytes, seen: now, held: r.held }); delete x.silent; delete x.asked; });
     }
     // Silent for longer than it promised to take: now it must answer for all to see, or its name is worth nothing. When nobody at all can be reached the fault is here.

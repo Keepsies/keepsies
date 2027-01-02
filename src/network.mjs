@@ -40,7 +40,7 @@ export function usualRate(list) {
 }
 
 export class Network {
-  /** state: { members: { id: { at, deal, since, paid, sent, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why } }; deal: as its keeper signed it, with what was billed. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. count: this box's with the keepers it knows by name. With it each keeper is told which one this owner is, and what is kept for it in return costs no coin. */
+  /** state: { members: { id: { at, deal, since, paid, sent, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why }, back: { id: height } }; back: from when one that was let go may be hired again; deal: as its keeper signed it, with what was billed. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. count: this box's with the keepers it knows by name. With it each keeper is told which one this owner is, and what is kept for it in return costs no coin. */
   constructor({ ledger, recoveryKey, machine = 0, state, bytes, reach = async (at) => at, not = [], count = new Count(), log = () => {}, ...wants }) {
     this.spread = new Spread({ keepers: () => this.keepers(), known: () => new Set([this.members, this.state.value.dropped, this.state.value.left ?? {}].flatMap(Object.keys)).size, seal: sealKey(recoveryKey, machine), log });
     Object.assign(this, WANTS, wants, { chance: fixed(orderKey(recoveryKey, machine)), ledger, state, bytes, reach, not, log, urls: new Map() }); this.count = count;
@@ -111,10 +111,10 @@ export class Network {
   async #add(e, room) {
     await this.#connect(e.id, e.at);
     try {
-      const a = await this.ask(e.id, "/open", { room, ...this.count.vouch(e.id, this.#who(e.id).id) }), d = a.deal; if (a.held) return await this.#take(e, a, Infinity);
+      const a = await this.ask(e.id, "/open", { room, ...this.count.vouch(e.id, this.#who(e.id).id) }), d = a.deal; if (a.held && this.state.value.dropped[e.id]) throw new Error("still has the account from before it was let go"); /* or the time it was away would be billed */ if (a.held) return await this.#take(e, a, Infinity);
       if (!this.#payable(d.address)) throw new Error("gave no address of its own"); if (!(d.rate >= 0 && d.rate <= e.rate)) throw new Error("asks more than it lists"); if (!mayTake(d.answer) || d.answer > e.answer || !mayTake(d.hold) || d.hold < e.hold || !mayTake(d.proof) || d.proof > e.proof) throw new Error("promises less than it lists");
       if (d.id !== this.#who(e.id).id || d.room !== room || !this.#signed(e.id, d)) throw new Error("signed something else");
-      this.state.change((s) => { s.members[e.id] = { at: e.at, deal: { ...plain(d), billed: 0, on: false }, since: this.height, paid: 0, bytes: 0, seen: this.height }; });
+      this.state.change((s) => { delete s.dropped[e.id]; delete s.back?.[e.id]; s.members[e.id] = { at: e.at, deal: { ...plain(d), billed: 0, on: false }, since: this.height, paid: 0, bytes: 0, seen: this.height }; });
     } catch (x) { this.urls.delete(e.id); throw x; }
     if (this.count.wallet) await this.#stands(e.id);
   }
@@ -130,7 +130,7 @@ export class Network {
   }
   /** How many quick ones are still wanted. */
   short() { return Math.max(0, this.fast - Object.values(this.members).filter((m) => this.#quick(m.deal)).length); }
-  #hireable(all) { const most = this.#most(all); return all.filter((e) => this.suits(e) && !this.members[e.id] && !this.state.value.dropped[e.id] && e.rate <= most(e) && e.free >= LEAST); }
+  #hireable(all) { const most = this.#most(all); return all.filter((e) => this.suits(e) && !this.members[e.id] && (!this.state.value.dropped[e.id] || this.state.value.back?.[e.id] <= this.height) && e.rate <= most(e) && e.free >= LEAST); }
   /**
    * Hires, in its own order, until there are as many keepers as parts and room for
    * `bytes`, however much that is. More data later is more keepers, or more room with
@@ -189,10 +189,13 @@ export class Network {
     if (due.length) { await this.ledger.pay(due); this.state.change((s) => { for (const x of due) if (s.members[x.id]) { s.members[x.id].paid += x.amount; s.members[x.id].sent = this.height; } }); }
     return due;
   }
-  /** Lets a keeper go. With a root it signed, it is asked for a block of it on the chain: the one it could not show, or any. */
-  drop(id, why, [file, block] = []) {
+  /**
+   * Lets a keeper go. With a root it signed, it is asked for a block of it on the chain: the one it could not show, or any.
+   * back: whether it may be hired again, after as long as this owner wants things kept, whatever the keeper promised. For one that was only away: were it out for good, in time only names that are never away would be left.
+   */
+  drop(id, why, [file, block] = [], back = false) {
     this.log(`keeper ${id} dropped: ${why}`); this.urls.delete(id); if (!this.members[id].asked) this.#demand(id, [file, block]);
-    this.state.change((s) => { delete s.members[id]; s.dropped[id] = why; });
+    this.state.change((s) => { delete s.members[id]; s.dropped[id] = why; if (back) (s.back ??= {})[id] = this.height + this.kept; else delete s.back?.[id]; });
   }
   /** Has a keeper asked on the chain. One that would not answer is asked for what it was silent about. */
   #demand(id, [file, block] = []) {
@@ -241,7 +244,7 @@ export class Network {
       } catch (e) { if (e.kind === "bad") { this.drop(id, e.message); continue; } this.log(`keeper ${id}: ${e.message}`); }
       if (r) { reached++; this.spread.given?.delete(id); } else if (!m.silent) this.#edit(id, (x) => { x.silent = now; });
       if (r?.failed) { this.drop(id, "could not show what it signed for", r.failed); continue; }
-      if (!r) { if (now - m.seen > Math.max(1, Math.min(this.away, m.deal.hold - this.ledger.day))) this.drop(id, "away too long"); else if (!m.asked && m.silent && now - m.silent >= m.deal.answer) late.push(id); continue; }
+      if (!r) { if (now - m.seen > Math.max(1, Math.min(this.away, m.deal.hold - this.ledger.day))) this.drop(id, "away too long", [], !!m.held); /* one that never signed for anything answers to nobody for that */ else if (!m.asked && m.silent && now - m.silent >= m.deal.answer) late.push(id); continue; }
       this.#edit(id, (x) => { Object.assign(x, { bytes: r.bytes, seen: now, held: r.held }); delete x.silent; delete x.asked; });
     }
     // Silent for longer than it promised to take: now it must answer for all to see, or its name is worth nothing. When nobody at all can be reached the fault is here.
@@ -249,7 +252,7 @@ export class Network {
     if (late.length && (reached || Object.keys(this.members).length === 1 || (await Promise.all(this.keepers().filter((k) => !this.members[k.id].silent).map((k) => this.#stands(k.id)))).some(Boolean))) for (const id of late) { this.log(`keeper ${id}: silent for longer than it promised, asked on the chain`); this.#demand(id); }
     const all = await this.#list(), often = all.find((e) => this.members[e.id] && e.late > this.lateDays);
     // One that breaks its word more often than its owner takes makes room for another, if there is one.
-    if (often && this.#hireable(all).length) { this.#edit(often.id, (x) => { x.held = null; }); this.drop(often.id, "late too often"); }
+    if (often && this.#hireable(all).length) { this.#edit(often.id, (x) => { x.held = null; }); this.drop(often.id, "late too often", [], true); }
     await this.fill(all); const paid = await this.pay();
     return { paid, dropped: { ...this.state.value.dropped } };
   }

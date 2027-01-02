@@ -31,6 +31,6 @@ input[role=switch]:checked { background: var(--go); } input[role=switch]:checked
 .path { margin: 0 0 0 48px; overflow-wrap: anywhere; } li > .row + .row { margin-top: 2px; } li > .row button { padding: 4px 10px; font-size: 14px; } .total { font-size: 18px; font-weight: 600; margin-top: 14px; } .total a { color: var(--go); }
 .pick { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; } .pick ul { max-height: 320px; overflow: auto; } .pick .path { margin: 0; }
 button.link { border: 0; padding: 4px 0; text-align: left; color: var(--go); }
-.acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; } .acts + p { margin-top: 22px; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
 /* What a thumb can hit. */
 @media (pointer: coarse) { button, li > .row button, a.go, input:not([type=checkbox]), select { min-height: 44px; } li > .row button { padding: 8px 14px; font-size: 16px; } nav a { padding: 11px 12px; } summary, button.link { padding: 10px 0; } label.check { min-height: 44px; margin: 0; } .row > span:empty { display: none; } }

@@ -45,7 +45,7 @@ Storing takes credit. Fetching does not.
 
 ## A contract is a root
 
-What a buyer pays for is what its keeper has signed for, and nothing else. It is one exchange, right after each backup and up to four times a day:
+What a buyer pays for is what its keeper has signed for, and nothing else. It is one exchange, right after each backup, and once a day while nothing is new:
 
 - The buyer reads the keeper's list, where each file is under the buyer's own seal, and works out the root of it and how many bytes that is. Its signed request names both.
 - The keeper compares them with what it holds, signs the root for the chain, and signs the deal with those bytes from this height on. It keeps the buyer's request, and

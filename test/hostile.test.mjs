@@ -63,10 +63,12 @@ test("an answer in the last block it is due is sent as in time, what can be in t
   const q = await l.asked(); assert.deepEqual(q.map((x) => x.by), [1000, 990]); await l.answer(q.map((x) => ({ ...x, proof: "p" }))); assert.deepEqual(sent.map((x) => x.newValue), ["kept p", "late 1020 p"]);
   const { sign } = await keeper({}, [P]), all = await Promise.allSettled(Array.from({ length: 80 }, () => sign(P, { files: 1, owner: P, nonce: 0, old: null }))); assert.equal(all.filter((x) => x.status === "fulfilled").length, 64); assert.match(all[70].reason.message, /Too many roots/);
 });
-test("an owner that looks every hour asks for four signatures a day, and lets no keeper go for it", async () => {
-  let height = 1000, signed = 0; const { rootValue } = await import("../src/shelf.mjs"), files = [["keys/a", "0".repeat(64), 1]], top = rootOf(files), net = new Network({ ledger: { day: 1440, recent: async () => height, as: who, vouched, terms: async () => ({ height, owner: "O", nonce: 0, old: null }), accepts: () => true, keepers: async () => [], pay: async () => {}, received: async () => 0 }, recoveryKey: newKey(), state: held({ members: { K: member({ answer: 60 }) }, dropped: {} }), bytes: 1 }); net.ask = async () => ({ held: true, good: true });
-  net.urls.set("K", "http://k"); net.spread = { check: async () => null, shelf: async () => ({ files, root: top, bytes: 1 }), sign: async () => { signed++; return { value: rootValue(top, 1, height + 14 * 1440, 1440, 10n) }; } };
-  net.state.value.members.K.seen = height; for (let h = 0; h < 20 * 24; h++) { await net.round(); height += 60; } assert.ok(net.members.K); assert.ok(signed >= 60 && signed <= 82, `${signed}`);
+test("an owner that looks every hour asks for one signature a day while nothing is new, at once for what is, and lets no keeper go for it", async () => {
+  let height = 1000, signed = 0; const { rootValue } = await import("../src/shelf.mjs"), files = [["keys/a", "0".repeat(64), 1]], net = new Network({ ledger: { day: 1440, recent: async () => height, as: who, vouched, terms: async () => ({ height, owner: "O", nonce: 0, old: null }), accepts: () => true, keepers: async () => [], pay: async () => {}, received: async () => 0 }, recoveryKey: newKey(), state: held({ members: { K: member({ answer: 60 }) }, dropped: {} }), bytes: 1 }); net.ask = async () => ({ held: true, good: true });
+  net.urls.set("K", "http://k"); net.spread = { check: async () => null, shelf: async () => ({ files: [...files], root: rootOf(files), bytes: 1 }), sign: async () => { signed++; return { value: rootValue(rootOf(files), files.length, height + 14 * 1440, 1440, 10n) }; } };
+  net.state.value.members.K.seen = height; for (let h = 0; h < 20 * 24; h++) { await net.round(); height += 60; } assert.ok(net.members.K); assert.ok(signed >= 18 && signed <= 22, `${signed}`);
+  // The look just before a backup signs; what the backup brings an hour later must not wait for the next day, or its keeper may let it go.
+  height += DAY; await net.round(); files.push(["data/b", "1".repeat(64), 9]); const was = signed; height += 60; net.spread.given = new Set(["K"]); await net.round(); assert.equal(signed, was + 1); assert.equal(net.members.K.held.files, 2);
 });
 const tmp = () => mkdtempSync(join(tmpdir(), "h-")), DAY = 1440, name = (x) => "p" + String(x).padStart(32, "0");
 /** A keeper with no real rest-server, a height only the test moves, and coin the test puts at an account's address. buy: a deal paid with so much, and a contract for `room`. */
@@ -284,9 +286,9 @@ test("how far back a late answer counts, and what it takes to have had its time,
 test("what a keeper lists and takes is its own to set, and those that came before keep their terms", async () => {
   const { k, buy } = seller({}, { proof: 33, roots: 1 }); assert.equal((await buy("a", 1e9, 5)).deal.proof, 33); k.settings.value.offer.proof = 90; assert.equal(k.view("a").deal.proof, 33); assert.equal((await buy("b", 1e9, 5)).deal.proof, 90); await k.stop();
 });
-test("one that will not sign for more is paid for no more and what it lists is not counted on; it is let go while it can still be asked", async () => {
+test("one that will not sign for more is paid for no more and what it lists is not counted on; it is let go while it can still be asked", async () => { for (const kind of ["refused", "unpaid"]) {
   const { net, hours } = watched({ k: 60, other: 60 }), DAYS = 24; await hours(24); const m = () => net.members.k, was = net.rate("k"), files = [["keys/a", "0".repeat(64), 1], ["data/b", "1".repeat(64), 5000]], { shelf, sign } = net.spread; assert.ok(m().held);
-  net.spread.shelf = async (k) => (k.id === "k" ? { files, root: rootOf(files), bytes: bytesOf(files) } : shelf(k)); net.spread.sign = async (k, q) => { if (k.id === "k") throw Object.assign(new Error("no"), { kind: "refused" }); return sign(k, q); };
+  net.spread.shelf = async (k) => (k.id === "k" ? { files, root: rootOf(files), bytes: bytesOf(files) } : shelf(k)); net.spread.sign = async (k, q) => { if (k.id === "k") throw Object.assign(new Error("no"), { kind }); return sign(k, q); }; net.members.k.paid = 1e6; // whatever it says, it was paid
   await hours(12); assert.deepEqual(net.unsigned(), [], "it has a day for it"); await hours(18); assert.deepEqual(net.unsigned(), ["k"]); await hours(18 * DAYS); assert.ok(m(), "the old contract still holds"); assert.equal(net.rate("k"), was);
   const signedAt = m().held.terms.height; let at; for (let h = 0; h < 15 * DAYS && m(); h++) { await hours(1); at = net.height; } assert.ok(!m()); assert.ok(at < signedAt + 40320, "what it signed is still good"); assert.ok(net.state.value.disputes.k); assert.ok(net.members.other);
-});
+} });

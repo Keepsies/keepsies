@@ -69,6 +69,10 @@ test("a buyer and its keeper have the same bill for what is there, and coin is s
 test("two who keep as much for each other: each pays the other ahead once at most, and then neither pays anything", async (t) => {
   const { all: [a, b], pass } = await boxes(t, { a: {}, b: {} }); await pass(); await pass(); const was = [a.spent(), b.spent()]; assert.ok(was[0] <= 101 && was[1] <= 101, `${was}`); await pass(3000); assert.deepEqual([a.spent(), b.spent()], was); for (const [x, y] of [[a, b], [b, a]]) { assert.ok(x.k.view(only(y).deal.id).good); near(x.k.count.stands(y.id), -y.k.count.stands(x.id)); }
 });
+test("three that keep for each other, one of them ten times as much, all stay", async (t) => {
+  const { all, pass } = await boxes(t, { a: { bytes: 3e9 }, b: { bytes: 3e8 }, c: { bytes: 3e8 } }, { wanted: 2, away: 1440 }); for (let n = 0; n < 12; n++) await pass(360, 60);
+  for (const x of all) { assert.deepEqual(x.net.state.value.dropped, {}); assert.equal(Object.keys(x.net.members).length, 2); for (const m of Object.values(x.net.members)) assert.ok(m.held && m.deal.room > 0); }
+});
 test("what is not even is paid by one side: by how much is kept, and at each keeper's own rate", async (t) => {
   const { all: [a, b], pass } = await boxes(t, { a: { bytes: 3e9 }, b: {} }); await pass(); await pass(); const was = [a.spent(), b.spent()]; await pass(1000); near(a.spent() - was[0], 2000, 215); assert.equal(b.spent(), was[1]); near(a.k.count.stands(b.id), -b.k.count.stands(a.id));
   const two = await boxes(t, { a: { rate: 1500 }, b: { rate: 1000 } }, { over: 5 }), [c, d] = two.all; await two.pass(); await two.pass(); const had = [c.spent(), d.spent()]; await two.pass(1000); near(d.spent() - had[1], 500, 160); assert.equal(c.spent(), had[0]);

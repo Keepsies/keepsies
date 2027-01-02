@@ -70,6 +70,8 @@ test("what nobody makes a contract for costs its owner nothing, and so it is not
   const { k, chain, buy, client, agree } = await keeper({ hold: 3000, rate: 1 }), a = who("a"), c = client(a), one = piece(), two = piece(); await buy(a, 1000); await ready(c); await c.put("data", ...one); chain.height += 1440; await c.put("data", ...piece()); await agree(a); chain.height += 2000; await c.put("data", ...two);
   chain.height += 1441; await assert.rejects(c.put("data", ...piece()), /few/i); await k.tick(); assert.deepEqual(await client(a).get("data", two[0]), two[1], "it can be read all that time"); chain.height += 1600; await k.tick();
   await assert.rejects(client(a).get("data", two[0]), (e) => e.kind === "missing"); assert.deepEqual(await client(a).get("data", one[0]), one[1]); await c.put("data", ...two); await agree(a); assert.deepEqual(await client(a).get("data", two[0]), two[1]);
+  // One from before it was noted how many files a root covers: with a root and no such note, nothing goes.
+  k.edit("a", (x) => { delete x.files; }); await c.put("data", ...piece()); chain.height += 3100; await k.tick(); assert.deepEqual(await client(a).get("data", one[0]), one[1]);
 });
 test("both sides get the same bill, whenever each looks", () => {
   const d = () => ({ room: 5e8, rate: 0.7, at: 10, billed: 0 }), x = d(), y = d(); for (const h of [11, 12, 500, 501, 9000]) settle(x, h); assert.ok(Math.abs(bill(x, 10_000) - bill(y, 10_000)) < 1e-9); assert.ok(Math.abs(bill(y, 10_000) - 0.0005 * 0.7 * 9990) < 1e-9); assert.equal(bill(y, 3), 0, "nor does time go back");

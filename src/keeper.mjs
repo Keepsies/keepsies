@@ -99,8 +99,15 @@ export class Keeper {
       const used = folderBytes(this.#folder(id)); this.edit(id, (x) => { x.received = received; x.used = used; }); this.coming.delete(id);
       const good = this.#good(id); if (good ? a.dry !== null : a.dry === null) this.edit(id, (x) => { x.dry = good ? null : height; });
       const { dry, hold, room, since, until = 0 } = this.accounts[id], from = dry ?? (room ? null : since ?? null); if (from !== null && height - from > hold && until < await this.money.height().catch(() => 0)) await this.close(id); // a slow chain must not make it break its word
-      else if (this.#loose(id) > hold && this.servers.has(id)) { const { shelf } = this.servers.get(id); await shelf.list(); await shelf.trim(this.accounts[id].files ?? 0); this.edit(id, (x) => { delete x.loose; }); }
+      else if (this.#loose(id) > hold && this.servers.has(id)) await this.#trim(id);
     }
+  }
+  /** Lets go of what no contract covers. Not while one is being signed. An account from before 2027-01-02 has roots and no note of how many files they cover: there nothing goes. */
+  #trim(id) {
+    const r = this.#signing.then(async () => {
+      const a = this.accounts[id]; if (!a || !(this.#loose(id) > a.hold) || (a.files === undefined && a.until)) return; const { shelf } = this.servers.get(id);
+      await shelf.list(); await shelf.trim(a.files ?? 0); this.edit(id, (x) => { delete x.loose; });
+    }); this.#signing = r.catch(() => {}); return r;
   }
   async close(id) { await this.#end(this.servers.get(id)); this.servers.delete(id); this.state.change((s) => { delete s.accounts[id]; }); rmSync(this.#folder(id), { recursive: true, force: true }); rmSync(join(this.dir, `${id}.shelf`), { force: true }); }
   /**
@@ -116,7 +123,7 @@ export class Keeper {
     const height = await this.money.height(), good = (a.roots ?? []).filter((u) => u >= height); if (good.length >= this.offer.roots * (1 + (a.hold + a.answer) / this.money.day)) refuse(403, "Too many roots.");
     const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: a.hold, answer: a.answer, pay: a.proof }), { until } = readRoot(signed.value);
     this.edit(id, (x) => {
-      x.until = Math.max(x.until ?? 0, until); x.roots = [...good, until]; x.files = Math.max(x.files ?? 0, files); if (files === shelf.files.length && !this.servers.get(id).fresh) delete x.loose;
+      x.until = Math.max(x.until ?? 0, until); x.roots = [...good, until]; x.files = Math.max(x.files ?? 0, files); if (files === shelf.files.length && !this.servers.get(id).fresh) delete x.loose; else x.loose = this.height; // what came meanwhile has its own day
       if (room > x.room) { settle(x, this.height); x.room = room; x.sig = this.#deal({ ...x, id }).sig; if (word) x.word = word; }
     });
     return { ...signed, deal: this.view(id).deal };

@@ -185,6 +185,22 @@ test("a machine with no coin mines what its first backup costs, and the backup t
   await gil.box.alert(now); await gil.box.alert(now + 50 * 3600_000); assert.match(told.slice(2).join(), /Sharing space: .*still connecting/); await gil.call("offer", { on: false });
   gil.box.settings.change((x) => { x.low *= 1e9; }); await tick(); assert.ok(st.short() > 0, "it mines again when the coin would not last as long as its owner wants"); gil.box.settings.change((x) => { x.workThreads = 0; }); assert.equal(st.short(), 0, "and never when its owner said so");
 });
+test("a machine that shares works for its name by itself, burns only what came in meanwhile, and stops when it is full", async () => {
+  const own = join(root, "named"); mkdirSync(own); const books = town(own); ends.push(() => books.stop()); await books.keeper("x"); let ida = await make("ida", { local: true, net: books }), st = ida.box.storage; st.mines = true;
+  const { key } = await ida.call("makeKey"); await ida.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await ida.call("reach", { address: ida.keepURL });
+  const have = () => books.has(books.KINDLING, st.earner.address), burned = () => books.has(books.KINDLING, `burned ${st.earner.address}`), came = (n) => books.give(st.earner.address, n, books.KINDLING), tick = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); };
+  // One that shared before this was said beside the button goes on as it was.
+  await ida.call("offer", { on: true, gigabytes: 2, rate: 1 }); await tick(); books.give(st.purse.address, 1000); came(60); await tick(); assert.equal(st.work(true), null); came(100); await tick(); assert.deepEqual([have(), burned()], [160, 0]);
+  assert.equal((await ida.call("share", { on: true, gigabytes: 2 })).status, 200); assert.equal(st.work(false), null, "not outside the hours its owner set"); let w = st.work(true); assert.deepEqual([w.chain, w.threads], ["Nexus/kindling", 1]);
+  await tick(); assert.deepEqual([have(), burned()], [160, 0], "what was there is its owner's"); came(1000); await tick(); assert.deepEqual([have(), burned()], [160, 999]); await tick(); assert.equal(burned(), 999, "once"); assert.equal((await ida.call("status")).storage.keep.burned, 999);
+  st.work(false); await tick(); came(500); await tick(); assert.deepEqual([have(), burned()], [660, 999], "what comes at another time is its owner's too");
+  // What it earned just before it stopped is still burned, also after a restart.
+  st.work(true); await tick(); came(1000); await ida.box.stop(); ida = await make("ida", { local: true, net: books }); st = ida.box.storage; st.mines = true; st.work(false); await tick(); assert.deepEqual([have(), burned()], [660, 1998]);
+  // A burn that is in no block yet is not sent again within the hour.
+  st.work(true); await tick(); const { burn } = st.earner; let sent = 0; st.earner.burn = async () => { sent++; }; came(1000); st.at = {}; await st.tick(); await st.tick(); await st.tick(); assert.equal(sent, 1); st.earner.burn = burn; await tick(); assert.deepEqual([have(), burned()], [660, 2997]);
+  const { free } = st.keeper; st.keeper.free = () => 0; assert.equal(st.work(true), null, "a full one needs no more of a name"); st.keeper.free = free; await ida.call("offer", { on: true, gigabytes: 2, rate: 1, nameThreads: 0 }); assert.equal(st.work(true), null, "nor one whose owner says never"); await ida.call("offer", { on: true, gigabytes: 2, rate: 1, nameThreads: 2 }); assert.equal(st.work(true).threads, 2);
+  await ida.call("share", { on: false }); assert.equal(st.work(true), null);
+});
 test("how long coin has been short outlives a restart, and a machine whose chains never come is not silent about it", async () => {
   const own = join(root, "far"); mkdirSync(own); const far = await town(own); ends.push(() => far.stop()); await Promise.all(["p", "q", "r"].map((n) => far.keeper(n, 1e9, 1e6))); // blocks of its own, for days of them go by here, and keepers dear enough for a day to cost something
   const more = { local: true, net: far }; let hal = await make("hal", more), st = hal.box.storage; const tick = async () => { st.at = {}; while (st.ticking) await new Promise((r) => setTimeout(r, 10)); await st.tick(); }, since = () => hal.box.state.value.shortSince, error = async () => (await settled(hal)).places[0].error?.kind;

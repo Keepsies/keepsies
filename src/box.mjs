@@ -85,12 +85,12 @@ export class Box {
   /** The owner's time zone, for the backup hour and the cheap hours: TZ, or the browser's at setup. */
   useZone() { if (this.settings.value.tz) process.env.TZ = this.settings.value.tz; }
   async tick() {
-    const { allowed } = mayWork(this.settings.value.power, new Date(), this.settings.value);
+    const { allowed, why } = mayWork(this.settings.value.power, new Date(), this.settings.value), free = allowed || why === "timetable" && !this.settings.value.power.windows.length; // no hours set are no hours to keep to
     this.machines.sync().catch((e) => this.log(`machines: ${e.message}`));
     // What the page proposes to share: half of what is free. Its owner says how much.
     try { const d = await statfs(this.data); this.spare = Math.floor(d.bavail * d.bsize / 2); } catch {}
     if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); 
-      const { purse, earner } = this.storage; await this.node.mine(allowed, this.chains, { [MARKET]: purse?.address, [KINDLING]: earner?.address }, this.storage.short() && [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced) ? { chain: MARKET, threads: this.settings.value.workThreads, address: purse.address } : null);
+      const { purse, earner } = this.storage; await this.node.mine(allowed, this.chains, { [MARKET]: purse?.address, [KINDLING]: earner?.address }, this.storage.work(free && [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced), [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)));
     }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
@@ -285,7 +285,8 @@ export class Box {
      */
     share: async ({ on, gigabytes }) => {
       if (!on) { await this.api.deliver({ on: false }); return this.api.offer({ on: false }); }
-      if (!(gigabytes >= 1)) throw new Error("Give at least 1 GB."); const s = this.settings.value, part = s.offer.servePart ?? start("keeper").servePart, serve = Math.floor(gigabytes * part / 100), was = s.offer.web ?? {};
+      if (!(gigabytes >= 1)) throw new Error("Give at least 1 GB."); this.settings.change((x) => { x.offer.forName = true; }); // said beside the button
+      const s = this.settings.value, part = s.offer.servePart ?? start("keeper").servePart, serve = Math.floor(gigabytes * part / 100), was = s.offer.web ?? {};
       await this.api.offer({ on: true, gigabytes: gigabytes - serve, rate: s.offer.on ? s.offer.rate : this.storage.cost().usual || s.offer.rate });
       if (serve >= 1 && this.storage.host) await this.api.deliver({ on: true, gigabytes: serve, address: was.tunnel === false ? was.at : "" }); else if (was.on) await this.api.deliver({ on: false });
     },

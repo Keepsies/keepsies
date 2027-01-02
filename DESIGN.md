@@ -414,4 +414,16 @@ minutes. A chain makes one block a minute whoever mines, so this slows as others
 find about one a day. When that is too uneven for a new owner, a pool is the way out. Pay-per-share through lattice-sponsor was built and tried first, and taken out again: it needs
 somebody to run one, and today nobody has to.
 
+## A machine that shares works for its name
+
+Decided 2027-01-01. A keeper with no kindling burned is never hired, and a machine that only shared got none: it waited for ever. Now pressing Share says that it also works for its name, and it does
+(`work` and `#name` in `src/storage.mjs`).
+
+- With `nameThreads` threads (1 to begin with, 0 for never) at the lowest priority, in the owner's hours when there are any, and at any time when none are set. The coin a backup is short of comes first.
+- While it has a GB or more that nobody took. A full one needs no better name, so there is no number of ours that says what is enough.
+- It burns only what came in while it worked for that. What was there before, or came at another time, is its owner's: a burn cannot be undone. Kindling sent here during that work cannot be told from what was earned, and is burned too.
+- A machine that shared before this changes nothing until its owner presses the button again, with the words beside it.
+
+It is slow. On 2027-01-01 a kindling block took between 6e9 and 2.75e12 tries within one day, as one large miner came and went: from minutes to three days of one thread, at 10 MH/s.
+
 `test/work.mjs` has the real miner on a private chain, `test/node.test.mjs` when it runs, and `test/server.test.mjs` a machine from nothing to its first backup.

@@ -41,6 +41,7 @@ export const CHOICES = {
     every: [7 * DAY, "Blocks between two times you collect", 0, BLOCKS],
     fees: [200, "Coin this keeper holds back for its own fees", 0, BLOCKS],
     lend: [20, "Coin your own wallet gives it to begin with", 0, BLOCKS],
+    nameThreads: [1, "Processor threads that work for this machine's name while it shares and has room nobody took (0: never)", 0, 255],
     hurry: [512, "Fee to offer at most for an answer whose time runs out, times the usual", 1, MANY],
     largest: [256, "Largest file to take, in MB (it is read into memory whole)", 1, 2000], // what can be read at once
     proving: [2, "Owners to show pieces to at the same time (more: more memory)", 1, MANY],

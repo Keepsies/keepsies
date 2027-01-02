@@ -69,6 +69,7 @@ export class Storage {
     const part = async (name, f) => { try { await f(); delete this.seen[name]; if (name === "keeping") this.poor = false; } catch (e) { if (name === "keeping") this.poor = e.kind === "coin"; if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
     try {
       await part("coin", () => this.#count(now));
+      if (!this.seen.coin) await part("name", () => this.#name(now));
       if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now)); else delete this.seen.keeping;
       // At no fixed times: a keeper that knew when it is looked at could be fast just then.
       if (Object.keys(this.publisher?.releases ?? {}).length && now >= (this.at.look ?? 0)) await part("publishing", async () => { this.at.look = now + this.settings.value.lookEvery * MINUTE * (0.5 + Math.random()); await this.publisher.round(); });
@@ -120,6 +121,23 @@ export class Storage {
     if (!this.earns || this.counted?.coin === undefined) return 0;
     const { cost = 0, credit = 0 } = this.network?.left() ?? {}, { usual, times } = this.cost(), { ahead, low } = this.settings.value, each = cost || costOf((this.state.value.weight ?? 0) * times, usual);
     return Math.max(0, this.need - this.counted.coin, Math.floor(each * Math.max(ahead, low) - credit - this.counted.coin));
+  }
+  /** Whether this machine works for its name: its owner pressed Share, which says so, and there is room that nobody took. */
+  get names() { return !!this.mines && this.offer.on && !!this.offer.forName && this.offer.nameThreads > 0 && this.keeper.free() >= 1e9; } // the list says free room in GB
+  /** What the miner is to work for now, as Runner.mine takes it: first the coin a backup is short of, whatever the hours, then a name. */
+  work(allowed, ready = true) {
+    const names = this.working = allowed && this.names, address = this.purse?.address;
+    return ready && this.short() ? { chain: MARKET, threads: this.settings.value.workThreads, address } : names ? { chain: KINDLING, threads: this.offer.nameThreads, address } : null;
+  }
+  /**
+   * Burns the kindling that came in while this machine worked for its name, once an hour at most. What was there before, or came at another time, is its owner's.
+   * A burn not yet in a block is no loss: one sent after it has the same nonce, and only one of them counts.
+   */
+  async #name(now) {
+    const have = this.counted.kindling, { last = have, mined: was = 0, worked = false } = this.state.value.name ?? {}, came = have - last, mined = Math.max(0, Math.min(have, was + (worked ? came : Math.min(came, 0))));
+    if (have !== last || mined !== was || worked !== !!this.working) this.state.change((s) => { s.name = { last: have, mined, worked: !!this.working }; });
+    const amount = mined - Number(this.earner.fee ?? 1); if (amount < 1 || !this.offer.on || !this.offer.forName || now - (this.at.burned ?? -Infinity) < HOUR) return;
+    this.at.burned = now; await this.burn(amount);
   }
   /** Whether a backup waits for coin that is being earned. */
   get #waits() { return this.settings.value.places.some(({ id }) => this.state.value.places[id]?.error?.kind === "earning"); }
@@ -194,7 +212,7 @@ export class Storage {
       on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, late: this.late(), short: this.short(), address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
       listed: this.list?.length, hireable: this.network && this.list?.filter((e) => this.network.suits(e)).length,
       keepers: held.map(([id, m]) => ({ id, rate: m.deal.rate, room: m.deal.room, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
-      keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine, waits: this.waits, trouble: this.offer.on && (!!(this.seen.keeping || this.seen.coin) && !this.waits || !!mine?.broken),
+      keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine, waits: this.waits, names: this.names, trouble: this.offer.on && (!!(this.seen.keeping || this.seen.coin) && !this.waits || !!mine?.broken),
         accounts: Object.keys(k.accounts).length, limits: this.offer.limits ?? {}, room: Object.values(k.accounts).reduce((n, a) => n + a.room, 0), used: Object.values(k.accounts).reduce((n, a) => n + a.used, 0), earned: k.earned(), web },
       before: this.before ? this.before.network.left() : null, published: this.publisher?.view() ?? [], canPublish: !!this.publisher,
     };

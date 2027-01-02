@@ -9,6 +9,9 @@ A client may speak of days. This layer has only blocks.
 
 It is three things: **signed deals, one running count for each pair, and proofs.**
 
+> **Being changed, decided 2027-01-02, not built yet: [A contract is a root](#a-contract-is-a-root).** It replaces room that is set
+> aside. Until it is built, "A deal" below is what the program does.
+
 ## Keys
 
 There are no names or passwords. A box has a key for each box it deals with, made
@@ -55,6 +58,38 @@ for "days kept after the coin runs out": nothing could enforce one, and `hold` i
 
 A keeper that is away for a while is still paid by the bill. Its buyer sends it no more coin while it is
 silent, asks it on the chain, and replaces it: that is what its silence costs.
+
+## A contract is a root
+
+Room is no longer set aside. What a buyer pays for is what its keeper has signed for and shown, and nothing else.
+
+1. **Terms.** The keeper signs its rate, `answer`, `hold`, `proof` and an address for this buyer. No room is named or kept free.
+2. **Pay ahead.** The buyer sends coin there, as before. A stranger gets no credit. Nothing uses the coin up yet.
+3. **Send.** The buyer sends files. The keeper takes what it has room for.
+4. **Contract.** The keeper signs the new root of all it holds for this buyer, old files and new. The buyer works out the same root from the
+   keeper's list, where each file is under the buyer's own seal. It asks for blocks that the keeper cannot foresee, old and new. Only when they are shown does
+   it sign too. With both names on it, the contract says: this root, so many bytes, from this height.
+5. **The bill is the contract's bytes x rate x blocks**, until the next contract. Both have the list, so both get the same number.
+6. **More files, a new contract.** Its root covers all the one before did. That one stays good until its `hold` ends, so nothing signed for can be dropped.
+
+The root is for one buyer. One over all that a keeper stores would change with each customer's every file, and would tell each of them about the others. The chain's
+rules know this root already (`root/<host>/<buyer>`, signed by both), so they do not change.
+
+**What each can lose**
+
+| | |
+|---|---|
+| A keeper that takes nothing, or will not sign or show | It is owed nothing more. It can keep the first payment, which is at its own address |
+| A keeper that takes a little | It is paid for a little |
+| A buyer that sends files and never signs | The keeper takes no more from it, and may drop what no contract covers |
+| A keeper that fails after signing | It is asked on the chain, as now |
+
+So nobody has to guess why a keeper refused. One that earns little gets no more coin, and the buyer hires others for the rest.
+
+**What it costs.** A keeper's free room may go to another, so a buyer that grows may need one more keeper. What is free in the public list is a hint.
+
+**To settle while building:** how long a keeper keeps what no contract covers; that an open dispute does not hide a missing signature; the terms'
+text, as today's names the room; and what "used up" means when two boxes share one count.
 
 ## The count
 

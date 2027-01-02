@@ -83,7 +83,7 @@ export class Storage {
     const { keeper, earner } = this;
     await keeper.tick(); await keeper.watch(); const web = this.host?.offer; if (web?.on || Object.keys(this.host?.accounts ?? {}).length) await this.host.tick();
     if (this.offer.on && await earner.balance() < this.offer.lend / 4 && await this.purse.balance() > 2 * this.offer.lend && now - (this.at.lent ?? 0) >= HOUR) { this.at.lent = now; await this.purse.pay([{ to: earner.address, amount: this.offer.lend }]); return; }
-    const at = this.settings.value.address || this.door.ticket; if (this.offer.on && !at) throw new Error("This box is still connecting to the internet.");
+    const at = this.settings.value.address || this.door.ticket; if (this.offer.on && !at) throw new Error("This machine is still connecting to the internet.");
     const entry = this.offer.on ? { at, rate: this.offer.rate, free: Math.floor(keeper.free() / 1e9) * 1e9, ...keeper.promises(), ...(web?.on && web.at && { web: { at: web.at } }) } : null, what = JSON.stringify(entry && { ...entry, free: 0 });
     if (this.at.what !== what || now - this.at.listed >= HOUR) { await earner.publish(entry); this.at.what = what; this.at.listed = now; this.at.list = 0; keeper.listed = !!entry; }
     else { const to = await earner.balance() < this.offer.fees ? earner.address : this.purse.address; await keeper.collect(to); await this.host?.collect(to); }
@@ -132,11 +132,11 @@ export class Storage {
     // Short of coin, what was paid before still counts: a backup goes on for as long as there is credit.
     this.need = 0; let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; if (this.earns && !this.state.value.shortSince) this.state.change((s) => { s.shortSince = Date.now(); }); short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs, with a little work of its own. You pay nothing. It often takes minutes, and can take hours when many earn at once. The backup then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
     step("hiring keepers"); await paying(() => this.#round(Date.now(), bytes));
-    const count = Object.keys(network.members).length, { begin } = network; if (count < begin) throw new BackupError("few", `The network has ${count ? `only ${count}` : "no"} keepers for you yet. It takes ${begin} to begin.`);
+    const count = Object.keys(network.members).length, { begin } = network; if (count < begin) throw new BackupError("few", `The network has ${count ? `only ${count}` : "no"} machines free to keep your backup yet. It takes ${begin} to begin.`);
     step("waiting for the payment to arrive");
     const enough = Math.max(codeFor(count, network.wanted, network.stretch).enough, (count >> 1) + 1); // with half of them silent, what is there cannot be told
     if (short && await network.credited() < enough) throw short;
-    for (const end = Date.now() + wait; await network.credited() < enough;) { if (Date.now() >= end) throw new BackupError("unpaid", "The keepers have not seen your payment yet."); await new Promise((r) => setTimeout(r, every)); }
+    for (const end = Date.now() + wait; await network.credited() < enough;) { if (Date.now() >= end) throw new BackupError("unpaid", "What was paid for your backup has not arrived yet."); await new Promise((r) => setTimeout(r, every)); }
   }
   /** Asks every keeper whether it holds pieces of this owner's: how many do. */
   async find() { await this.open(); const n = await this.network.recover(); this.door.only(Object.values(this.network.members).map((m) => m.at)); return n; }
@@ -145,7 +145,7 @@ export class Storage {
   /** The network as a new box would find it, with a key typed from paper and nothing kept here: { url, close }. */
   async fresh(key) {
     const held = { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, network = this.#network(held, await this.make(coinKey(key, this.settings.value.machine ?? 0)), key);
-    if (!await network.recover()) throw new BackupError("gone", "No keeper on the list holds a backup made with this key.");
+    if (!await network.recover()) throw new BackupError("gone", "No machine on the network holds a backup made with this key.");
     const server = network.spread.listener().listen(0, "127.0.0.1"); await once(server, "listening");
     return { url: `http://127.0.0.1:${server.address().port}/`, close: () => { server.closeAllConnections(); server.close(); } };
   }
@@ -175,11 +175,11 @@ export class Storage {
     if (this.on && this.settings.value.started) {
       if (this.seen.network) list.push({ key: "network", text: `The network: ${this.seen.network}`, patient: true });
       // One that earns its own says so only when that does not help.
-      if (this.late()) list.push({ key: "coin", text: `This machine has not earned enough for its backups since ${new Date(this.state.value.shortSince).toLocaleDateString("en", { day: "numeric", month: "long" })}${coin === undefined ? ". " : `: it has ${coin} coin and needs ${this.short()} more. `}${this.why()} Sharing spare space earns coin too, or send some to this machine's address.` });
+      if (this.late()) list.push({ key: "coin", text: `This machine has not earned enough for its backups since ${new Date(this.state.value.shortSince).toLocaleDateString("en", { day: "numeric", month: "long" })}${coin === undefined ? ". " : `: it has ${coin} coin and needs ${this.short()} more. `}${this.why()} Sharing spare space earns coin too, or send some to this machine's address, under Settings, Earnings.` });
       else if (!this.earns && cost && coin !== undefined && coin + credit < low * cost) list.push({ key: "coin", text: `Your coin pays for less than ${low.toLocaleString("en")} more blocks of backups, about ${Math.round(low / 1440)} days: ${coin} left, and 1,440 blocks cost ${Math.ceil(cost * 1440)}.` });
     }
-    if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: `Keeping for others: ${this.seen.keeping}`, patient: true });
-    if (mine?.broken) list.push({ key: "broken", text: "This box did not show a piece it was asked for in time. Nobody hires it until it does." });
+    if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: `Sharing space: ${this.seen.keeping}`, patient: true, sharing: true });
+    if (mine?.broken) list.push({ key: "broken", text: "This machine did not show a piece it was asked for in time. Nobody hires it until it does.", sharing: true });
     return list;
   }
   async stop() { this.server?.closeAllConnections(); this.server?.close(); await this.keeper.stop(); }

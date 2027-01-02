@@ -41,7 +41,7 @@ before(async () => {
 after(async () => { live.close(); await Promise.all(open.map((f) => f())); await net.stop(); rmSync(root, { recursive: true, force: true }); });
 
 test("nothing is backed up before the key is written down", async () => {
-  await assert.rejects(ann.backup.backUp(), /recovery key/);
+  await assert.rejects(ann.backup.backUp(), /your key first/);
   ann.settings.change((s) => { s.keyConfirmed = true; });
   assert.equal(ann.backup.due().what, "backup");
 });

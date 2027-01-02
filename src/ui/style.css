@@ -6,7 +6,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 syste
 header { max-width: 760px; margin: 0 auto; padding: 14px 16px 0; }
 header h1 { font-size: 20px; margin: 0 0 12px; }
 nav { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); }
-nav a { padding: 8px 12px; color: var(--soft); text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; }
+nav a { padding: 8px 12px; color: var(--soft); text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; } nav a:last-child { margin-left: auto; }
 nav a[aria-current] { color: var(--ink); border-color: var(--go); font-weight: 600; }
 main { max-width: 760px; margin: 0 auto; padding: 16px 16px 64px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; }
@@ -16,14 +16,14 @@ ul { list-style: none; margin: 8px 0; padding: 0; } li { border-top: 1px solid v
 form + p { margin-top: 10px; } .in { margin-left: 18px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .row > :first-child { flex: 1; min-width: 180px; }
 label { display: block; margin: 10px 0; } label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
-input, textarea, select, button { font: inherit; color: inherit; }
+input, textarea, select, button { font: inherit; color: inherit; } a { color: var(--go); }
 input:not([type=checkbox]), textarea, select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .short input, input.short { width: 120px; } .days { display: flex; flex-wrap: wrap; gap: 10px; }
 button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: transparent; cursor: pointer; }
 a.go { display: inline-block; padding: 8px 14px; border-radius: 8px; background: var(--go); color: var(--card); font-weight: 600; text-decoration: none; } button.go { background: var(--go); border-color: var(--go); color: var(--card); font-weight: 600; } button.danger { color: var(--bad); }
 button:disabled { opacity: .5; cursor: default; } :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
 code, pre { font: 14px/1.5 ui-monospace, monospace; } pre { background: var(--bg); padding: 10px; border-radius: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
-summary { cursor: pointer; color: var(--soft); } .key { font-size: 20px; letter-spacing: 1px; } progress { width: 100%; accent-color: var(--go); }
+summary { cursor: pointer; color: var(--soft); } ol.key { columns: 2; max-width: 360px; margin: 12px 0; padding: 12px 12px 12px 44px; background: var(--bg); border-radius: 8px; font: 18px/1.7 ui-monospace, monospace; } ol.key li { border: 0; padding: 0; } ol.key li::marker { color: var(--soft); } progress { width: 100%; accent-color: var(--go); }
 #say { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: 90vw; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; } #say:empty { display: none; }
 input[role=switch] { appearance: none; flex: none; width: 40px; height: 24px; border-radius: 12px; background: var(--line); position: relative; cursor: pointer; transition: background .15s; }
 input[role=switch]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--card); transition: left .15s; }

@@ -71,7 +71,7 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard", home =
         const { origin, cookie, ...headers } = req.headers;
         return proxy(req, res, NODE_PORT, req.url.slice(5), headers);
       }
-      if (path === "/lattice/nodes.json") return send(res, 200, [{ name: box.settings.value.boxName, url: "/node", tokenHint: "The token is on the Node page." }]);
+      if (path === "/lattice/nodes.json") return send(res, 200, [{ name: box.settings.value.boxName, url: "/node", tokenHint: "The token is under Settings, Node." }]);
       if (path.startsWith("/lattice/")) return file(res, dashboard, path.slice(9));
       return file(res, UI, path.slice(1));
     } catch (e) { if (!res.headersSent) send(res, e.status ?? 400, { error: e.message }); else res.destroy(); }

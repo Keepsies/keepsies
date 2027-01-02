@@ -145,7 +145,7 @@ export class Box {
     },
     /** One device, once: the code is used up by it, and the next device needs the next code. */
     pair: async ({ code, device, name, tz }) => {
-      if (!(await this.#guarded(() => same(String(code ?? ""), this.code)))) throw Object.assign(new Error("That is not the code this box shows now. It is in its log, and on the page of a device already paired."), { status: 401 });
+      if (!(await this.#guarded(() => same(String(code ?? ""), this.code)))) throw Object.assign(new Error("That is not the code this machine shows now. It is in its log, and on the page of a device already paired."), { status: 401 });
       const id = randomBytes(8).toString("hex"), secret = randomBytes(32).toString("base64url"), first = !this.settings.value.login;
       this.settings.change((s) => { (s.devices ??= []).push({ id, name: text(device || "A device", "a name", 60), at: Date.now(), hash: sha(secret) }); s.login ??= { paired: true }; if (first && name) s.boxName = text(name, "a name", 60); if (first && !process.env.TZ && zone(tz)) s.tz = tz; });
       this.useZone(); this.#code();
@@ -174,7 +174,7 @@ export class Box {
       if (url && !/^https?:$/.test(URL.parse(url)?.protocol ?? "")) throw new Error("Give an address that starts with http:// or https://");
       this.settings.change((s) => { s.boxName = text(name, "a name", 60); s.address = url; });
     },
-    makeKey: () => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); if (!this.settings.value.recoveryKey) this.settings.change((s) => { s.recoveryKey = newKey(); }); return { key: this.settings.value.recoveryKey }; },
+    makeKey: () => { if (this.settings.value.keyConfirmed) throw new Error("This machine has a key."); if (!this.settings.value.recoveryKey) this.settings.change((s) => { s.recoveryKey = newKey(); }); return { key: this.settings.value.recoveryKey }; },
     /** The last two words, typed back from paper. */
     confirmKey: ({ end }) => {
       const key = this.settings.value.recoveryKey;
@@ -199,14 +199,14 @@ export class Box {
     },
     /** One machine tells another which it knows, and hears which that one knows. */
     machines: ({ machines } = {}) => { this.machines.learn(machines); return { machines: this.machines.list() }; },
-    useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This box has a recovery key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); return this.home(); },
+    useKey: ({ key }) => { if (this.settings.value.keyConfirmed) throw new Error("This machine has a key."); const clean = cleanKey(key); this.settings.change((s) => { s.recoveryKey = clean; s.keyConfirmed = true; }); return this.home(); },
     showKey: () => ({ key: this.settings.value.recoveryKey }),
     /** The code the next device is paired with, for a device already paired to read out. */
     pairCode: () => ({ code: this.code }),
     unpair: ({ id }) => { this.settings.change((s) => { s.devices = (s.devices ?? []).filter((d) => d.id !== id); }); },
     /** Uses the network. On a new box with an old key, it looks for what is there. */
     useNetwork: async ({ maxRate, ...wants }) => {
-      if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first.");
+      if (!this.settings.value.keyConfirmed) throw new Error("Write down your key first.");
       if (maxRate && !(maxRate > 0)) throw new Error("Give the most to pay, or leave it empty.");
       const now = chosen("network", wants);
       this.settings.change((s) => { Object.assign(s, now, { maxRate: maxRate || null }); if (!s.places.some((p) => p.kind === "network")) s.places.push({ id: randomBytes(6).toString("hex"), kind: "network", name: "The network" }); }); this.storage.wants();
@@ -220,7 +220,7 @@ export class Box {
     /** Room for others' backups, in GB, and its rate: coin for a TB for a block. */
     offer: async ({ on, gigabytes, rate, ...given }) => {
       const now = on && chosen("keeper", given);
-      if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first: what you earn is behind it.");
+      if (!this.settings.value.keyConfirmed) throw new Error("Write down your key first: what you earn is behind it.");
       if (on) {
         if (!(gigabytes >= 1) || !(mayCost(rate) && rate > 0)) throw new Error("Give at least 1 GB, and a price above nothing.");
         const disk = await statfs(this.data), free = disk.bavail * disk.bsize + this.storage.view().keep.used; if (gigabytes * 1e9 > free) throw new Error(`This disk has ${Math.floor(free / 1e9)} GB to give at most.`);
@@ -235,8 +235,8 @@ export class Box {
       const s = this.settings.value, was = s.offer.web ?? {}, at = String(address ?? "").trim();
       if (on) {
         if (!s.offer.on) throw new Error("Offer room first: public files are kept at the same price.");
-        if (!this.storage.host) throw new Error("This box has no node to hold public files with.");
-        if (at && !/^https?:$/.test(URL.parse(at)?.protocol ?? "")) throw new Error("Give the address this box's web port is reached at, starting with https://, or leave it empty for one from a tunnel.");
+        if (!this.storage.host) throw new Error("This machine has no node to hold public files with.");
+        if (at && !/^https?:$/.test(URL.parse(at)?.protocol ?? "")) throw new Error("Give the address this machine's web port is reached at, starting with https://, or leave it empty for one from a tunnel.");
         const disk = await statfs(this.data), free = disk.bavail * disk.bsize + this.storage.view().keep.web.used; if (!(gigabytes >= 1) || gigabytes * 1e9 > free) throw new Error(`Give at least 1 GB. This disk has ${Math.floor(free / 1e9)} GB to give at most.`);
       }
       // With no address given a tunnel gives one, which is known only once it runs.
@@ -247,7 +247,7 @@ export class Box {
     },
     /** Makes a release of an app's folder, or of one inside it, and hires keepers to serve it. budget: coin a block for all of them together. */
     publish: ({ app, path, budget, ...given }) => {
-      if (!this.storage.publisher) throw new Error(this.settings.value.keyConfirmed ? "This box has no node to publish from." : "Write down the recovery key first: what you pay with is behind it.");
+      if (!this.storage.publisher) throw new Error(this.settings.value.keyConfirmed ? "This machine has no node to publish from." : "Write down your key first: what you pay with is behind it.");
       if (!(typeof budget === "number" && budget > 0 && budget < 1e12)) throw new Error("Give what all its keepers get for a block, above nothing.");
       const dir = this.backup.folder(app, path), name = [app, path].filter(Boolean).join("/"), now = chosen("publish", given); this.settings.change((s) => { Object.assign(s, now); });
       this.job("publish", null, async (o) => { o.step("reading the files"); const root = await this.storage.publisher.publish(name, filesIn(dir), budget); this.storage.at.look = 0; this.#soon(); return { root }; });
@@ -288,13 +288,13 @@ export class Box {
     choose: ({ group, ...given }) => { if (["keeper", "network"].includes(group)) throw new Error("No such settings."); const now = chosen(group, given); this.settings.change((s) => { Object.assign(s, now); }); this.#soon(); },
     weigh: () => this.backup.weigh(),
     /** The first one is the owner's to start, once they have seen what it will send. From then on it is daily. */
-    backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down the recovery key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, (o) => this.backup.backUp(o)); },
+    backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down your key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, (o) => this.backup.backUp(o)); },
     check: ({ id }) => { const p = this.#place(id); this.job("check", p, () => this.backup.check(p)); },
     practise: ({ id }) => { const p = this.#place(id); this.job("practise", p, () => this.backup.practise(p)); },
     /** The key is typed from paper: a drill that used the one kept here would not show that the paper is right. */
     drill: ({ id, key }) => {
       const p = this.#place(id);
-      if (cleanKey(key) !== this.settings.value.recoveryKey) throw new Error("That is not this box's recovery key. Compare your paper with the key shown under Recovery key.");
+      if (cleanKey(key) !== this.settings.value.recoveryKey) throw new Error("That is not this machine's key. Compare your paper with the key shown in Settings.");
       this.job("drill", p, async (o) => {
         if (p.kind !== "network") return this.backup.drill(p, o);
         o.step("finding the keepers with the key alone"); const { url, close } = await this.storage.fresh(cleanKey(key)); try { return await this.backup.drill({ ...p, url }, o); } finally { close(); }
@@ -324,7 +324,8 @@ export class Box {
   };
   /** For Home Assistant and the like: { on }, with the switch's token. Not set again in time, the timetable rules. */
   flip(on) { if (typeof on !== "boolean") throw new Error('send {"on": true} or {"on": false}'); this.settings.change((s) => { s.power.flip = { on, at: Date.now() }; }); this.#soon(); return mayWork(this.settings.value.power, new Date(), this.settings.value); }
-  #safety() { const safety = this.backup.safety(), more = this.storage.issues().map((x) => x.text); return more.length && (safety.level !== "none" || this.storage.late()) ? { level: "trouble", reasons: [...safety.reasons, ...more] } : safety; }
+  /** How safe the owner's own files are. What is wrong with sharing takes nothing from that: it shows where space is shared. */
+  #safety() { const safety = this.backup.safety(), more = this.storage.issues().filter((x) => !x.sharing).map((x) => x.text); return more.length && (safety.level !== "none" || this.storage.late()) ? { level: "trouble", reasons: [...safety.reasons, ...more] } : safety; }
   #soon() { this.tick().catch((e) => this.log(`tick: ${e.message}`)); }
   #place(id) { const p = this.settings.value.places.find((x) => x.id === id); if (!p) throw new Error("No such place."); return p; }
 }

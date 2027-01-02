@@ -51,7 +51,7 @@ test("each device is paired once with a code that works once, is remembered acro
 });
 test("a page only its own machine can reach is open to that machine with no code, and still answers to no other name or site", async () => {
   const dee = await make("dee", { local: true }), ask = (name, headers = {}) => fetch(`${dee.url}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
-  assert.deepEqual(await (await ask("hello")).json(), { name: "My box", setUp: false, local: true });
+  assert.deepEqual(await (await ask("hello")).json(), { name: "My machine", setUp: false, local: true });
   const named = await new Promise((done) => http.request(`${dee.url}/api/status`, { method: "POST", headers: { host: "evil.example", "content-type": "application/json" } }, (r) => { r.resume(); done(r.statusCode); }).end("{}"));
   assert.equal(named, 403, "another name pointed at this machine"); assert.equal((await ask("status", { origin: "https://evil.example" })).status, 403); assert.equal((await ask("status")).status, 200);
   assert.equal((await dee.call("enter")).status, 200); assert.equal((await dee.call("status")).status, 200); assert.equal((await dee.call("hello")).setUp, true);
@@ -64,7 +64,7 @@ test("another site's page cannot act, and no file outside the page is served", a
   assert.equal((await ann.call("constructor")).status, 404);
 });
 test("a backup to the network, a restore and a fire drill, all from the page", async () => {
-  assert.match((await ann.call("useNetwork")).error, /recovery key/);
+  assert.match((await ann.call("useNetwork")).error, /your key first/);
   const { key } = await ann.call("makeKey"); assert.match((await ann.call("confirmKey", { end: "zoo zoo" })).error, /last two/);
   assert.equal((await ann.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") })).status, 200); assert.equal((await ann.call("useNetwork")).status, 200); assert.match((await ann.call("useNetwork", { ahead: 0 })).error, /at least 1/); assert.match((await ann.call("useNetwork", { kept: null })).error, /whole number/); assert.equal((await ann.call("useNetwork", { ahead: 90000 })).status, 200); await ann.call("useNetwork"); assert.equal((await ann.call("status")).storage.ahead, 90000, "kept unless changed"); assert.equal((await ann.call("useNetwork", { away: 5000, lateDays: 0, kept: 30 })).status, 200); assert.equal(ann.box.storage.network.away, 5000); assert.equal(ann.box.storage.network.lateDays, 0); await ann.box.tick();
   let s = await ann.call("status"); assert.equal(s.places[0].saved, undefined, "nothing is sent before it is started"); assert.equal(ann.box.backup.due(), null); assert.equal(s.storage.hireable, 3);
@@ -76,7 +76,7 @@ test("a backup to the network, a restore and a fire drill, all from the page", a
   for (const x of snapshots) { await ann.call("restore", { id: s.places[0].id, snapshot: x.id }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
     const files = readdirSync(s.last.result.path, { recursive: true }); assert.ok(files.some((f) => f.endsWith(x.app === "notes" ? "a.txt" : "settings.json")), files.join()); }
   assert.equal(readFileSync(join(root, "ann/apps/notes/a.txt"), "utf8"), "remember");
-  assert.match((await ann.call("drill", { id: s.places[0].id, key: "legal winner thank year wave sausage worth useful legal winner thank yellow" })).error, /not this box's recovery key/);
+  assert.match((await ann.call("drill", { id: s.places[0].id, key: "legal winner thank year wave sausage worth useful legal winner thank yellow" })).error, /not this machine's key/);
   assert.match((await ann.call("drill", { id: s.places[0].id, key: key.replace(/^\w+/, "keepsies") })).error, /12 words/, "a misspelt word is said to be one");
   await ann.call("drill", { id: s.places[0].id, key: key.toUpperCase() }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
   assert.deepEqual([s.places[0].drill.apps.sort(), s.places[0].drill.failed, s.places[0].drill.gaps], [["This box's settings", "notes"], [], []]);
@@ -88,7 +88,7 @@ test("a lost box comes back from the network with only the key on paper", async 
 });
 test("a box offers room, burns kindling for its name, is hired, and what it earns reaches its owner", async () => {
   const { key } = await bob.call("makeKey"); await bob.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await bob.call("name", { name: "Bob", address: bob.keepURL });
-  assert.match((await bob.call("offer", { on: true, gigabytes: 1e9, rate: 1 })).error, /at most/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, answer: 1.5 })).error, /Blocks this box.*whole number/); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, owed: -1 })).error, /at least 0/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, collect: 25 })).status, 200); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.equal((await bob.call("status")).choices.keeper.find((c) => c.name === "collect").value, 25, "kept unless changed");
+  assert.match((await bob.call("offer", { on: true, gigabytes: 1e9, rate: 1 })).error, /at most/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, answer: 1.5 })).error, /Blocks this machine.*whole number/); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, owed: -1 })).error, /at least 0/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, collect: 25 })).status, 200); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.equal((await bob.call("status")).choices.keeper.find((c) => c.name === "collect").value, 25, "kept unless changed");
   const st = bob.box.storage, tick = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); }; await tick(); net.give(st.purse.address, 100); await tick(); await tick();
   assert.equal(net.has("m", st.earner.address), 20, "it is lent coin for its fees"); assert.ok(net.books.list.has(st.earner.address));
   net.give(st.earner.address, 60, net.KINDLING); assert.equal((await bob.call("burn", { amount: 50 })).status, 200); await tick(); let s = await bob.call("status"); assert.equal(s.storage.keep.burned, 50); assert.ok(s.storage.keep.listed);
@@ -128,6 +128,9 @@ test("a machine with no coin mines what its first backup costs, and the backup t
   await gil.box.alert(now); assert.deepEqual(told, []); await gil.call("backUp"); await settled(gil); await tick(); gil.box.state.change((x) => { x.shortSince -= 25 * 3600_000; }); await tick(); await gil.box.alert(now); await gil.call("backUp"); await settled(gil); await gil.box.alert(now + 3600_000);
   assert.equal(told.length, 1, told.join("\n")); assert.match(told[0], /has not earned enough.*needs \d+ more.*no such file/); v = await gil.call("status"); assert.equal(v.safety.level, "trouble"); assert.ok(!/nothing is needed/.test(v.safety.reasons.join()));
   net.give(st.purse.address, need); st.at = {}; await gil.box.tick(); await gil.box.tick(); assert.equal(gil.box.busy?.what, "backup", "it starts with no click once the coin is there"); v = await settled(gil); assert.ok(v.places[0].saved, JSON.stringify(v.places)); await tick(); await gil.box.alert(); assert.equal(told.length, 2); assert.match(told[1], /solved|No longer/);
+  // Trouble with the space it shares is told, but says nothing against its owner's own files.
+  const level = (await gil.call("status")).safety.level; assert.notEqual(level, "trouble"); assert.equal((await gil.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); st.seen.keeping = "no way in."; v = await gil.call("status"); assert.deepEqual([v.safety.level, v.safety.reasons], [level, []]); assert.match(v.storage.errors.keeping, /no way in/);
+  await gil.box.alert(now); await gil.box.alert(now + 50 * 3600_000); assert.match(told.slice(2).join(), /Sharing space: no way in/); await gil.call("offer", { on: false });
   gil.box.settings.change((x) => { x.low *= 1e9; }); await tick(); assert.ok(st.short() > 0, "it mines again when the coin would not last as long as its owner wants"); gil.box.settings.change((x) => { x.workThreads = 0; }); assert.equal(st.short(), 0, "and never when its owner said so");
 });
 test("how long coin has been short outlives a restart, and a machine whose chains never come is not silent about it", async () => {

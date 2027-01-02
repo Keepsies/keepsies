@@ -316,6 +316,11 @@ and is not any more:
 - **Where apps keep data**: the apps' folder and Docker's volumes, both.
 - **Guessing what is sent**: the first backup shows its size, and waits.
 
+The page has two places, *My files* and *Share space*, and *Settings*. They say what happens to a
+person's files, in their words: no coin, blocks, keepers or nodes. Whoever wants those finds them in a
+card's details or under *Advanced*, at the end of Settings: earnings, publishing, power and mining,
+hosting, the node. One name for one thing: "your key", "this machine".
+
 ## In place of iCloud
 
 Yes for photos, files, calendars, contacts and passwords, with Immich,

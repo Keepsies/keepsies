@@ -265,6 +265,13 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   none of 40,000. Coin buys a chance, not a price: one asking over twice the usual price
   is not hired. Burned, not locked: a lock needs someone to judge when it is returned or
   taken, and what it costs a cheat is only the wait.
+- **No limit on what one name may hold**, decided 2027-01-02. Somebody had mined 40% of all kindling in
+  its first week. A limit for each name is met by splitting into many, and a keeper's address tells
+  nothing either: homes behind one tunnel company share theirs. So no such rule was added: it would
+  only look like safety. What helps is more coin burned by others, and more keepers. One with 30% of
+  all burned coin holds enough to destroy 1 backup in 37 with 3 keepers, 1 in 94 with 10 and 1 in 2,205
+  with 25; with 40%, 1 in 16, 18 and 76 (calculated, each keeper drawn by itself). It can destroy, not read.
+  So three keepers are enough to try it, not to be a person's only copy.
 - **Two wallets from one key** (`src/storage.mjs`). A keeper's address is on a public list; the one
   that pays for the owner's own backup is another. They do meet: the first lends the
   second its first fees, and gets what it earns. It fetches only what was used up, so an

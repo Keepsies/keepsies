@@ -66,10 +66,12 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard", home =
       // What was got back: a file once, for it is gone from here when it was sent whole; a folder as one zip.
       if (path.startsWith("/back/")) {
         if (!signedIn || !own) return send(res, 401, { error: "sign in" });
-        const id = path.slice(6), f = req.method === "GET" && box.back.waiting(id); if (!f) return send(res, 404, { error: "That is not waiting here any more. Get it back again." });
-        const zip = f.folder && await zipped(f.path, f.name), name = zip ? `${f.name}.zip` : f.name;
-        res.writeHead(200, { ...SAFE, "content-type": zip ? "application/zip" : "application/octet-stream", "content-length": zip ? zip.length : statSync(f.path).size, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}` });
-        await pipeline(zip ? zip.stream() : createReadStream(f.path), res); return box.back.taken(id);
+        const given = req.method === "GET" && await box.back.give(path.slice(6), async (f) => {
+          const zip = f.folder && await zipped(f.path, f.name), name = zip ? `${f.name}.zip` : f.name;
+          res.writeHead(200, { ...SAFE, "content-type": zip ? "application/zip" : "application/octet-stream", "content-length": zip ? zip.length : statSync(f.path).size, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}` });
+          await pipeline(zip ? zip.stream() : createReadStream(f.path), res);
+        });
+        return given || send(res, 404, { error: "That is not waiting here any more. Get it back again." });
       }
       if (path.startsWith("/node/")) {
         if (!signedIn || !own) return send(res, 401, { error: "sign in" });

@@ -1,5 +1,5 @@
-// The owner's side: finds keepers on the list, makes a deal for room with each (NETWORK.md), pays them some blocks ahead,
-// looks at what they hold, and replaces one that fails, asking it on the chain,
+// The owner's side: finds keepers on the list, makes a deal with each (NETWORK.md), pays them some blocks ahead,
+// has them sign for what they hold, which is all they are paid for, looks at it, and replaces one that fails, asking it on the chain,
 // for all to see, for what it could not show. One that is silent for longer than it promised to take is asked there at once:
 // a promise to be quick is worth no more than what happens when it is broken. It pays by its own
 // count, never by a keeper's word.
@@ -8,10 +8,10 @@ import { start } from "./choices.mjs";
 import { Count } from "./count.mjs";
 import { FRESH, asker, bill, cost, dealText, mark, near, per, plain, settle, signed } from "./deal.mjs";
 import { orderKey, sealKey } from "./identity.mjs";
-import { PROOF, mayTake, rootOf } from "./shelf.mjs";
+import { PROOF, bytesOf, mayTake, rootOf } from "./shelf.mjs";
 import { Spread, codeFor, pick } from "./spread.mjs";
 
-const ADDRESS = /^[a-z0-9]{1,200}$/, LEAST = 1e6; // bytes of the smallest room
+const ADDRESS = /^[a-z0-9]{1,200}$/, LEAST = 1e6; // bytes: one with less room than that is not worth hiring
 /** What an owner wants of its keepers (choices.mjs), and the most to pay for a TB for a block: null for `over` times what is usual. The fewer blocks a keeper promises to answer in the more it may ask, so quick ones are counted apart. */
 export const WANTS = { ...start("network"), maxRate: null };
 /** What a byte takes, spread over so many keepers. */
@@ -40,7 +40,7 @@ export function usualRate(list) {
 }
 
 export class Network {
-  /** state: { members: { id: { at, deal, since, paid, sent, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why }, back: { id: height } }; back: from when one that was let go may be hired again; deal: as its keeper signed it, with what was billed. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. count: this box's with the keepers it knows by name. With it each keeper is told which one this owner is, and what is kept for it in return costs no coin. */
+  /** state: { members: { id: { at, deal, since, paid, sent, bytes, seen, held, plan, more } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why }, back: { id: height } }; back: from when one that was let go may be hired again; deal: as its keeper signed it, with what was billed; its room is the bytes of the root both agreed on. more: since when it lists more than it signed for. plan: bytes it is to get, which its first payment is for. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. count: this box's with the keepers it knows by name. With it each keeper is told which one this owner is, and what is kept for it in return costs no coin. */
   constructor({ ledger, recoveryKey, machine = 0, state, bytes, reach = async (at) => at, not = [], count = new Count(), log = () => {}, ...wants }) {
     this.spread = new Spread({ keepers: () => this.keepers(), known: () => new Set([this.members, this.state.value.dropped, this.state.value.left ?? {}].flatMap(Object.keys)).size, seal: sealKey(recoveryKey, machine), log });
     Object.assign(this, WANTS, wants, { chance: fixed(orderKey(recoveryKey, machine)), ledger, state, bytes, reach, not, log, urls: new Map() }); this.count = count;
@@ -59,7 +59,6 @@ export class Network {
   set stretch(n) { this.spread.stretch = n; }
   get stretch() { return this.spread.stretch; }
   times(keepers) { return times(keepers, this.wanted, this.stretch); }
-  get #spare() { return 1 + this.margin / 100; }
   #list() { return this.ledger.keepers([], this); }
   get height() { return this.count.height; }
   async #now() { this.count.height = await this.ledger.recent(); return this.height; }
@@ -69,8 +68,8 @@ export class Network {
   async clock() { await this.#now(); }
   /** What is left of what a keeper was paid, what it is owed a block, and how much of that is always paid ahead: this side of the count. */
   credit(id) { const m = this.members[id]; return m ? m.paid - bill(m.deal, this.height) : 0; }
-  rate(id) { const m = this.members[id]; return m ? per(m.deal) : 0; }
-  advance(id) { return this.members[id]?.paid > 0 ? this.rate(id) * this.ahead + 1 : 0; }
+  rate(id) { const m = this.members[id]; return !m ? 0 : m.paid > 0 || m.deal.room > 0 ? per(m.deal) : cost(m.plan ?? 0, m.deal.rate); }
+  advance(id) { const m = this.members[id]; return m?.paid > 0 ? Math.max(per(m.deal) * this.ahead, this.credit(id)) + 1 : 0; }
   keepers() { return Object.keys(this.members).filter((id) => this.urls.has(id)).map((id) => { const who = this.#who(id); return { id, url: `${this.urls.get(id)}/${who.id}/`, quick: this.#quick(this.members[id].deal), who, height: () => this.#now() }; }); }
   #quick(x) { return x.answer <= this.quick; }
   async #connect(id, at) { this.urls.set(id, (await this.reach(at)).replace(/\/*$/, "")); }
@@ -86,18 +85,17 @@ export class Network {
     const r = await fetch(this.urls.get(id) + path, { method, body, headers: { authorization: signed(this.#who(id), id, { method, path, body, height: await this.#now() }) }, signal: AbortSignal.timeout(20_000) });
     if (!r.ok) throw Object.assign(new Error(`answered ${r.status}`), { status: r.status }); return r.json();
   }
-  /** Shows a keeper the deal, and asks for more room when `room` is said: how things stand there; null when it does not say. */
-  async #stands(id, room) {
+  /** Shows a keeper the deal: how things stand there; null when it does not say. */
+  async #stands(id) {
     const { deal } = this.members[id]; let a;
-    try { a = await this.ask(id, "/open", { deal: plain(deal), ...(room && { room }), ...this.count.vouch(id, this.#who(id).id) }); } catch (e) {
+    try { a = await this.ask(id, "/open", { deal: plain(deal), ...this.count.vouch(id, this.#who(id).id) }); } catch (e) {
       this.log(`keeper ${id}: ${e.message}`); if (!this.members[id]) return null; // let go while this was asked
       // An offer that is over, or whose room went to another: there is no deal, and nothing it could be asked for. One that was paid for it is not asked again, or it could take coin for an offer every hour.
       if (deal.on === false && [400, 507].includes(e.status)) { if (this.members[id].paid > 0) this.drop(id, "was paid and then had no room"); else { this.urls.delete(id); this.state.change((s) => { delete s.members[id]; (s.left ??= {})[id] = true; }); } } return null;
     }
-    if (!this.members[id]) return null; const now = this.height, its = a.deal ?? {}, at = near(its.at, now) ? its.at : now;
+    if (!this.members[id]) return null; const now = this.height, its = a.deal ?? {};
     this.#edit(id, (m) => {
-      const d = m.deal; if (a.held && d.on === false) { d.on = true; d.at = at; }
-      if (room && its.room > d.room && its.room <= room && this.#signed(id, its)) { settle(d, at); d.room = its.room; }
+      const d = m.deal; if (a.held && d.on === false) { d.on = true; d.at = near(its.at, now) ? its.at : now; }
       // That this owner owes less than it thought can be believed.
       if (d.on && near(a.height, now) && a.height >= d.at && a.bill >= 0 && a.bill < bill(d, a.height)) { d.billed = a.bill; d.at = a.height; }
       m.allows = Math.max(0, Number(a.allows) || 0);
@@ -105,15 +103,15 @@ export class Network {
     this.count.heard(id, a, now - (this.members[id].sent ?? -Infinity) > FRESH); return a;
   }
   #signed(id, d) { return this.ledger.vouched(id, dealText(id, d), d.sig ?? {}); }
-  /** Whether a keeper says it holds nothing of this owner's. Asked so that nothing changes there: to ask for room would make an old account's larger, and use up what was paid for it. */
+  /** Whether a keeper says it holds nothing of this owner's. Asked so that nothing changes there. */
   async #isNew(e) { try { await this.#connect(e.id, e.at); await this.ask(e.id, `/${this.#who(e.id).id}/account`); return false; } catch (x) { return x.status === 404; } finally { if (!this.members[e.id]) this.urls.delete(e.id); } }
   /** Makes a deal with one on the list. It begins once it is paid, or at once with one that owes this box as much. */
-  async #add(e, room) {
+  async #add(e) {
     await this.#connect(e.id, e.at);
     try {
-      const a = await this.ask(e.id, "/open", { room, ...this.count.vouch(e.id, this.#who(e.id).id) }), d = a.deal; if (a.held && this.state.value.dropped[e.id]) throw new Error("still has the account from before it was let go"); /* or the time it was away would be billed */ if (a.held) return await this.#take(e, a, Infinity);
+      const a = await this.ask(e.id, "/open", { ...this.count.vouch(e.id, this.#who(e.id).id) }), d = a.deal; if (a.held && this.state.value.dropped[e.id]) throw new Error("still has the account from before it was let go"); /* or the time it was away would be billed */ if (a.held) return await this.#take(e, a, Infinity);
       if (!this.#payable(d.address)) throw new Error("gave no address of its own"); if (!(d.rate >= 0 && d.rate <= e.rate)) throw new Error("asks more than it lists"); if (!mayTake(d.answer) || d.answer > e.answer || !mayTake(d.hold) || d.hold < e.hold || !mayTake(d.proof) || d.proof > e.proof) throw new Error("promises less than it lists");
-      if (d.id !== this.#who(e.id).id || d.room !== room || !this.#signed(e.id, d)) throw new Error("signed something else");
+      if (d.id !== this.#who(e.id).id || d.room !== 0 || !this.#signed(e.id, d)) throw new Error("signed something else");
       this.state.change((s) => { delete s.dropped[e.id]; delete s.back?.[e.id]; s.members[e.id] = { at: e.at, deal: { ...plain(d), billed: 0, on: false }, since: this.height, paid: 0, bytes: 0, seen: this.height }; });
     } catch (x) { this.urls.delete(e.id); throw x; }
     if (this.count.wallet) await this.#stands(e.id);
@@ -128,28 +126,27 @@ export class Network {
     if (this.maxRate !== null) return () => this.maxRate; if (!this.fast) { const n = this.over * usualRate(all); return () => n; }
     const slow = all.filter((e) => !this.#quick(e)), quick = this.over * usualRate(all.filter((e) => this.#quick(e))), rest = slow.some((e) => e.burned > 0) ? this.over * usualRate(slow) : quick; return (e, first = this.#quick(e)) => (first ? quick : rest);
   }
+  /** Bytes under the root one last signed; before 2027-01-02 that was not noted, and it is the room it had. */
+  #signedFor(id) { const { held, deal } = this.members[id]; return held ? held.bytes ?? deal.room : 0; }
+  /** Those that have listed more than they signed for, for over a day: what such a one lists proves nothing. */
+  unsigned() { return Object.keys(this.members).filter((id) => { const { more } = this.members[id]; return more !== undefined && this.height - more > this.ledger.day; }); }
   /** How many quick ones are still wanted. */
   short() { return Math.max(0, this.fast - Object.values(this.members).filter((m) => this.#quick(m.deal)).length); }
   #hireable(all) { const most = this.#most(all); return all.filter((e) => this.suits(e) && !this.members[e.id] && (!this.state.value.dropped[e.id] || this.state.value.back?.[e.id] <= this.height) && e.rate <= most(e) && e.free >= LEAST); }
   /**
-   * Hires, in its own order, until there are as many keepers as parts and room for
-   * `bytes`, however much that is. More data later is more keepers, or more room with
-   * those there are; nothing moves.
+   * Hires, in its own order, until as many keepers as parts hold something, or are new enough that they still may, and have room for `bytes`, however much that is, by
+   * what the list says is free: nobody keeps any free for this owner. One that takes nothing costs nothing, and another is hired beside it. Nothing moves.
    * Returns the bytes there is no room for.
    */
   async fill(all) {
     all ??= await this.#list(); let free = this.#hireable(all); if (this.apart?.()) { const fresh = await Promise.all(free.map((e) => this.#isNew(e))); free = free.filter((_, i) => fresh[i]); }
     const most = this.#most(all), drawn = draw(free, this.chance), first = this.fast ? drawn.filter((e) => this.#quick(e)).slice(0, this.short()) : [];
     // The quick ones first; past those, one is hired for what it costs beside the slow.
-    const list = [...first, ...drawn.filter((e) => !first.includes(e) && e.rate <= most(e, false))];
-    const count = () => Object.keys(this.members).length, many = Math.min(this.wanted, count() + list.length), left = () => this.bytes * this.#spare * this.times(Math.max(many, count())) - this.room();
-    for (const [i, e] of list.entries()) {
-      if (count() >= this.wanted && left() <= 0 && !(this.short() && this.#quick(e))) break;
-      // An even share of what is left among those still to come, or all it has when it has less.
-      const share = Math.max(LEAST, Math.ceil(left() / Math.max(1, Math.min(this.wanted - count(), list.length - i))));
-      try { await this.#add(e, Math.floor(Math.min(e.free, share))); } catch (x) { this.log(`keeper ${e.id}: ${x.message}`); }
-    }
-    for (const [i, [id, m]] of Object.entries(this.members).entries()) if (left() > 0 && m.deal.on && this.urls.has(id)) await this.#stands(id, Math.ceil(m.deal.room + left() / (count() - i)));
+    const list = [...first, ...drawn.filter((e) => !first.includes(e) && e.rate <= most(e, false))], has = new Map(all.map((e) => [e.id, e.free]));
+    const count = () => Object.values(this.members).filter((m) => m.held || this.height - m.since <= this.away).length, many = Math.min(this.wanted, count() + list.length), needs = () => this.bytes * this.times(Math.max(many, count()));
+    const left = () => needs() - Object.entries(this.members).reduce((n, [id, m]) => n + m.bytes + (has.get(id) ?? 0), 0);
+    for (const e of list) { if (count() >= this.wanted && left() <= 0 && !(this.short() && this.#quick(e))) break; try { await this.#add(e); } catch (x) { this.log(`keeper ${e.id}: ${x.message}`); } }
+    const plan = Math.ceil(needs() / Math.max(1, Math.min(this.wanted, count()))); this.state.change((s) => { for (const [id, m] of Object.entries(s.members)) if (!(m.paid > 0) && !m.deal.room) m.plan = Math.min(plan, has.get(id) ?? plan); });
     return Math.max(0, Math.round(left() / this.times(count())));
   }
   /** What the keepers have been paid and not yet used up, what they cost a block, and the blocks until the first of them runs out. */
@@ -207,26 +204,34 @@ export class Network {
     for (const [id, d] of Object.entries(this.state.value.disputes ?? {})) try { const step = await this.ledger.press(id, d, { most: this.askMost, given: this.given }); this.log(`dispute with ${id}: ${step}`); if (step === "done") this.state.change((s) => { delete s.disputes[id]; if (s.members[id]?.held) s.members[id].held.terms.height = 0; }); /* what it signed was used: it signs anew */ } catch (e) { this.log(`dispute with ${id}: ${e.message}`); }
     return Object.keys(this.state.value.disputes ?? {}).length;
   }
-  /** Checks what a keeper signed for, then has it sign for all it holds now. What it could not show, or null and what it holds. */
+  /**
+   * Checks what a keeper signed for, then makes the next contract with it: it signs the root of all it holds now, and is paid for just those bytes from then on. Its
+   * signature is enough for what is new: the next look asks for pieces of that too. What it could not show, or null and what it holds.
+   */
   async #look(k, held, sample) {
-    if (held) {
+    const { id } = k; if (held) {
       // The same blocks until it answers for them: silence must not buy it easier ones.
-      if (!this.members[k.id].look) { const look = pick(held.files, sample); this.state.change((s) => { s.members[k.id].look = look; }); }
-      const failed = await this.spread.check(k, held, this.members[k.id].look); if (failed) return { failed };
-      this.state.change((s) => { delete s.members[k.id].look; });
+      if (!this.members[id].look) { const look = pick(held.files, sample); this.#edit(id, (m) => { m.look = look; }); }
+      const failed = await this.spread.check(k, held, this.members[id].look); if (failed) return { failed };
+      this.#edit(id, (m) => { delete m.look; });
     }
     const { files, root, bytes } = await this.spread.shelf(k); if (!files.length && !held) return { bytes, held: null };
     // All it signed for before is still in the list, or it could not have made that root.
     if (held && (files.length < held.files || rootOf(files, held.files) !== held.root)) return { failed: [randomInt(held.files), randomInt(2 ** 32)] };
-    if (this.state.value.disputes?.[k.id]) return { bytes, held }; // what it signed is on its way to the chain
-    const terms = { ...await this.ledger.terms(k.id), fee: this.askFee };
-    // One signed in the last quarter of a day will do: a keeper has a limit to how many are good at a time.
-    if (held && held.terms.height > terms.height - this.ledger.day / 4) return { bytes, held };
-    const { owner, nonce, old, fee } = terms, { hold, answer, proof } = this.members[k.id].deal; let word;
-    // Behind with its pay, this owner gets no new promise. The old one is good for as long as it says.
-    try { word = await this.spread.sign(k, { owner, nonce, old, fee, files: files.length }); } catch (e) { if (e.kind === "unpaid") return { bytes, held }; throw e; }
-    if (!this.ledger.accepts(k.id, terms, word, { root, files: files.length, hold, answer, pay: proof })) throw new Error("signed something else");
-    return { bytes, held: { root, files: files.length, terms, signed: word } };
+    // Whether it may go without a new one: from then on it can still be away for as long as it may, and be asked.
+    const { deal } = this.members[id], lasts = held && this.height - held.terms.height < Math.max(this.ledger.day, deal.hold - this.away - this.ledger.day);
+    if (this.state.value.disputes?.[id]) { if (!lasts) throw new Error("signs for nothing while it is asked"); return { bytes, held }; } // what it signed is on its way to the chain
+    const terms = { ...await this.ledger.terms(id), fee: this.askFee };
+    // What is new is signed for at once, or it would be let go though it was paid for. With nothing new, one a day: a keeper has a limit to how many are good at a time.
+    if (held && files.length === held.files && terms.height - held.terms.height < this.ledger.day) return { bytes, held };
+    const { owner, nonce, old, fee } = terms, room = bytesOf(files); let word;
+    // Behind with its pay, or only just paid, this owner gets no new promise. One that will not sign now is not paid for what is new; the old promise does while it lasts.
+    try { word = await this.spread.sign(k, { owner, nonce, old, fee, files: files.length, room, deal: plain(deal) }); } catch (e) { if ((e.kind === "unpaid" && !(this.credit(id) > 0 && this.height - (this.members[id].sent ?? 0) > FRESH)) || (held && lasts && ["unpaid", "refused"].includes(e.kind))) return { bytes, held }; throw e; }
+    const { deal: its, ...signed } = word, { hold, answer, proof } = deal;
+    if (!this.ledger.accepts(id, terms, signed, { root, files: files.length, hold, answer, pay: proof })) throw new Error("signed something else");
+    const next = { root, files: files.length, bytes: room, terms, signed };
+    this.#edit(id, (m) => { m.held = next; if (room > m.deal.room) { settle(m.deal, near(its?.at, this.height) ? its.at : this.height); m.deal.room = room; } });
+    return { bytes, held: next };
   }
   #edit(id, f) { this.state.change((s) => { f(s.members[id]); }); }
   /** How often to look at one: no more than it promised to be there for, so that slow disks can sleep; and soon enough to see it gone while it can still be asked. */
@@ -236,7 +241,8 @@ export class Network {
     let reached = 0; const late = [], now = await this.#now();
     for (const [id, m] of Object.entries(this.members)) {
       const k = this.keepers().find((x) => x.id === id); let r = null;
-      if (m.held && !m.silent && !this.spread.given?.has(id) && now - m.seen < 0.9 * this.#every(m)) continue; // it may sleep
+      const due = m.bytes > this.#signedFor(id) && now - m.held?.terms.height >= this.ledger.day / 4; // there is more than the contract is for, and it may sign again
+      if (m.held && !m.silent && !due && !this.spread.given?.has(id) && now - m.seen < 0.9 * this.#every(m)) continue; // it may sleep
       // One that is away, or will not sign, or was paid and does not begin, has the same few days.
       try {
         const a = k && await this.#stands(id); if (!this.members[id]) continue;
@@ -244,8 +250,8 @@ export class Network {
       } catch (e) { if (e.kind === "bad") { this.drop(id, e.message); continue; } this.log(`keeper ${id}: ${e.message}`); }
       if (r) { reached++; this.spread.given?.delete(id); } else if (!m.silent) this.#edit(id, (x) => { x.silent = now; });
       if (r?.failed) { this.drop(id, "could not show what it signed for", r.failed); continue; }
-      if (!r) { if (now - m.seen > Math.max(1, Math.min(this.away, m.deal.hold - this.ledger.day))) this.drop(id, "away too long", [], !!m.held); /* one that never signed for anything answers to nobody for that */ else if (!m.asked && m.silent && now - m.silent >= m.deal.answer) late.push(id); continue; }
-      this.#edit(id, (x) => { Object.assign(x, { bytes: r.bytes, seen: now, held: r.held }); delete x.silent; delete x.asked; });
+      if (!r) { if (now - m.seen > Math.max(1, Math.min(this.away, m.deal.hold - this.ledger.day))) this.drop(id, m.held ? "away too long" : "never signed for anything", [], !!m.held); /* one that never signed for anything answers to nobody for that */ else if (!m.asked && m.silent && now - m.silent >= m.deal.answer) late.push(id); continue; }
+      this.#edit(id, (x) => { Object.assign(x, { bytes: r.bytes, seen: now, held: r.held }); if (r.bytes > this.#signedFor(id)) x.more ??= now; else delete x.more; delete x.silent; delete x.asked; });
     }
     // Silent for longer than it promised to take: now it must answer for all to see, or its name is worth nothing. When nobody at all can be reached the fault is here.
     // Those that were not due for a look are asked how things stand, which wakes no disk.
@@ -257,15 +263,15 @@ export class Network {
     return { paid, dropped: { ...this.state.value.dropped } };
   }
   /** What this owner once asked of a keeper, by its own signature under it, or null. */
-  #said(id, { header, body } = {}) {
+  #said(id, { header, body, path = "/open" } = {}) {
     try {
-      const height = Number(header.split(" ")[3]), who = asker({ address: id, vouched: (...x) => this.ledger.vouched(...x) }, header, { method: "POST", path: "/open", mark: mark(body), height }), { room, deal } = JSON.parse(body);
+      const height = Number(header.split(" ")[3]), who = asker({ address: id, vouched: (...x) => this.ledger.vouched(...x) }, header, { method: "POST", path, mark: mark(body), height }), { room, deal } = JSON.parse(body);
       return who === this.#who(id).id ? { ...plain(deal), room: room ?? deal.room } : null;
     } catch { return null; }
   }
   /** Takes up a deal that is there already. What was paid is on the chain, and what was agreed is under this owner's own signature. What is left of it only the keeper can say, and that decides no more than it could have billed. */
   async #take(e, { deal, credit, word }, most) {
-    if (!this.#payable(deal?.address)) throw new Error("gave no address of its own"); const now = await this.#now(), paid = await this.ledger.received(deal.address), said = this.#said(e.id, word), share = Math.ceil((this.bytes * this.stretch * this.#spare) / this.wanted);
+    if (!this.#payable(deal?.address)) throw new Error("gave no address of its own"); const now = await this.#now(), paid = await this.ledger.received(deal.address), said = this.#said(e.id, word), share = Math.ceil((this.bytes * this.stretch) / this.wanted);
     const d = said ?? { ...plain(deal), room: Math.min(Number(deal.room) || 0, share), rate: Math.max(0, Math.min(Number(deal.rate) || 0, e.rate, most)), answer: mayTake(deal.answer) ? deal.answer : e.answer, hold: mayTake(deal.hold) ? deal.hold : e.hold, proof: mayTake(deal.proof) ? deal.proof : PROOF };
     const left = Math.min(paid, Math.max(said ? -cost(d.room, d.rate) * (d.hold + d.answer) : 0, Number(credit) || 0));
     this.state.change((s) => { s.members[e.id] = { at: e.at, deal: { ...d, address: deal.address, at: now, billed: paid - left, on: true }, since: now, paid, bytes: 0, seen: now }; });

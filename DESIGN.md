@@ -243,17 +243,19 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   two could still meet on one number; and keeping the two apart by a mark, as then one of them has to be looked for.
 - **An old backup that comes back late is read beside the new one** (`apart` in `src/storage.mjs`), decided 2027-01-01. A machine that had to begin anew
   still looks for the old one every hour. When all of it can be read it is one more place to get files back from. Those that keep it do not
-  join: they get no coin and nothing to keep, and are not hired. Each is asked first whether it holds anything of this owner's, for to ask for room
-  would make the old account larger and use up what was paid for it. A machine with no backup on the network yet goes on from the old one instead. Letting them join was tried, and one that came back alone, or held a
+  join: they get no coin and nothing to keep, and are not hired. Each is asked first whether it holds anything of this owner's, for to hire it again
+  would put this backup in the old account and use up what was paid for it. A machine with no backup on the network yet goes on from the old one instead. Letting them join was tried, and one that came back alone, or held a
   backup begun by chance (0.2.0 or earlier), stopped a healthy backup. So the old one lasts as long as it is paid for, and the page says so. The next machine
   with the same words finds both as one, unless the old one was begun by chance: then they still mix there.
 - **The list** (`src/ledger.mjs`) is on that chain: `storage/<address>`, one entry a
   keeper, that only it can write, with where it is, its price and its room.
-- **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so
-  what that address received is its credit, and storing uses it up. Nothing is taken
-  before the first coin. The bill is for the room set aside, full or not, block by block. When the credit ends, what is there can be read
+- **Pay for what is signed for** (`src/keeper.mjs`, `src/network.mjs`), decided 2027-01-02. Each account has an address of its own, so
+  what that address received is its credit. Nothing is taken before the first coin. The bill is for the bytes under the last root both signed, block by
+  block. It was for room set aside, full or not, and a keeper that refused every file was paid for it all the same. Rules for telling such a one from an honest
+  one that is full were tried and let honest ones go; now it need not be told. When the credit ends, what is there can be read
   until the last promise is over, 14 days to begin with: an owner whose box died must be able to come back. What that time
-  costs is owed, not forgiven. One that paid nothing holds no room, is not remembered, and no program is started for it.
+  costs is owed, not forgiven. One that paid nothing holds no room, is not remembered, and no program is started for it; one that paid and
+  made no contract in all that time is closed.
 - **Coin burned is a keeper's name, on a chain of its own, Kindling** (`draw` in `src/network.mjs`).
   A keeper burns that chain's coin at an address made from its own, a plain transfer
   nobody can undo; the chain needs no rules. The storage chain's policy cannot be

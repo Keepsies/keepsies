@@ -165,8 +165,8 @@ export class Box {
     finally { this.alerting = false; this.showing = null; }
     if (closed && !this.over) await this.alert();
   }
-  /** A backup, and a count of how well it is kept when that is due. */
-  async #backUp(o) { try { return await this.backup.backUp(o); } finally { if (this.storage.mend) try { await this.storage.repair(); } catch (e) { this.log(`count: ${e.message}`); } } }
+  /** A backup, which its keepers sign for at once: this machine may be gone tomorrow. And a count of how well it is kept when that is due. */
+  async #backUp(o) { try { return await this.backup.backUp(o); } finally { await this.storage.agree(); if (this.storage.mend) try { await this.storage.repair(); } catch (e) { this.log(`count: ${e.message}`); } } }
   /** Runs one long job at a time, behind the answer to the request that asked for it. */
   job(what, place, work) {
     if (this.busy) throw new Error("It is busy with something else. Try again when that is done.");

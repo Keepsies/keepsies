@@ -1,7 +1,7 @@
 // What a keeper holds for one owner, as a tree: the root both sign, and the
 // answer to "show me block b of file f". Files are numbered in the order they
 // came and never change, so an older root is that of the first so many of them.
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, readdirSync, statSync, truncateSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CHOICES, start } from "./choices.mjs";
@@ -23,6 +23,8 @@ const FILE = /^(config|(data|index|keys|snapshots)\/[0-9a-f]{64})$/, name = (pat
 const leafOf = (f) => fileLeaf(Buffer.from(f[1], "hex"), f[2]);
 /** The root of the first `n` files of a list. */
 export const rootOf = (files, n = files.length) => new Tree(files.slice(0, n).map(leafOf)).root.toString("hex");
+/** The bytes of the first `n` files, as both sides count them: what a contract over them is for. */
+export const bytesOf = (files, n = files.length) => files.slice(0, n).reduce((sum, f) => sum + SEAL + f[2] * 1024, 0);
 export const rootValue = (root, files, until, time, pay) => `${root} ${files} ${until} ${time} ${pay}`;
 export const readRoot = (value) => { const [root, ...n] = value.split(" "), [files, until, time, pay] = n.map(Number); return { root, files, until, time, pay }; };
 /** Whether `text` is block b (of as many as there are) of file f under a root. */
@@ -52,6 +54,13 @@ export class Shelf {
         if (!this.coming.has(path)) found.push(f);
       } } finally { if (found.length) this.#write(found); }
       return this.files;
+    }));
+  }
+  /** Lets go of all but the first `n` files. */
+  trim(n) {
+    return (this.work = this.work.catch(() => {}).then(() => {
+      if (n >= this.files.length) return; const gone = this.files.slice(n), text = this.files.slice(0, n).map((f) => `${JSON.stringify(f)}\n`).join(""); this.length = Buffer.byteLength(text); truncateSync(this.index, this.length);
+      this.files = this.files.slice(0, n); this.tops.clear(); for (const [path] of gone) { this.known.delete(path); rmSync(join(this.folder, name(path)), { force: true }); }
     }));
   }
   /** The answer for block b of file f under the root of the first `n` files. Throws when it cannot be given. */

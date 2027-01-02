@@ -43,15 +43,18 @@ export class Spread {
   /** keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
   constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
   /** Where files of READ_ALL stay until enough keepers have them: one folder for each key, for what one key locked is nothing to another. */
-  keepUnsent(folder) { this.unsent = join(folder, sha256(Buffer.concat([Buffer.from("unsent "), this.seal])).slice(0, 16)); mkdirSync(this.unsent, { recursive: true }); }
+  keepUnsent(folder) { this.unsent = join(folder, sha256(Buffer.concat([Buffer.from("unsent "), this.seal])).slice(0, 16)); }
   #unsentAt(path) { return this.unsent && READ_ALL.test(path) ? join(this.unsent, path.replace("/", "-")) : null; }
-  /** A file that is still to be sent, or null. */
-  #unsentFile(path) { const at = this.#unsentAt(path); if (!at) return null; try { const b = readFileSync(at); return sha256(b) === path.split("/")[1] ? b : null; } catch { return null; } }
-  /** Sends what broke off. What still finds too few keepers stays, and is read from here. */
+  /** Kept in case the line breaks. With no room for it here the file is sent all the same. */
+  #keep(path, body) { const at = this.#unsentAt(path); if (at) try { mkdirSync(this.unsent, { recursive: true }); writeFileSync(`${at}.new`, body); renameSync(`${at}.new`, at); } catch (e) { this.log(`${path.slice(0, 14)} is not kept here: ${e.message}`); } }
+  #sent(path) { const at = this.#unsentAt(path); if (at) try { rmSync(at, { force: true }); } catch (e) { this.log(e.message); } }
+  /** Sends what broke off. What still finds too few keepers stays, and is never read from here: a backup that only this machine can read is none. */
   async #sendUnsent(type) {
-    for (const x of this.unsent ? readdirSync(this.unsent) : []) {
-      const [of, name] = x.split("-"), body = of === type && /^[0-9a-f]{64}$/.test(name) ? this.#unsentFile(`${of}/${name}`) : null;
-      if (body) await this.put(type, name, body).catch((e) => this.log(`${x.slice(0, 13)} is still not sent: ${e.message}`));
+    let left = []; try { left = readdirSync(this.unsent); } catch {}
+    for (const x of left) {
+      const [, of, name] = /^([a-z]+)-([0-9a-f]{64})$/.exec(x) ?? []; if (of !== type) continue;
+      let body; try { body = readFileSync(join(this.unsent, x)); } catch { continue; }
+      if (sha256(body) !== name) this.#sent(`${of}/${name}`); else await this.put(type, name, body).catch((e) => this.log(`${x.slice(0, 14)} is still not sent: ${e.message}`));
     }
   }
   #code(keepers) { return codeFor(keepers, this.wanted, this.stretch); }
@@ -103,16 +106,15 @@ export class Spread {
     if (!config && sha256(body) !== name) throw new KeeperError("bad", "The file does not match its name.");
     const line = this.order(path), code = this.#code(line.length), { m, n, enough } = each ? { ...code, m: 1 } : code;
     if (!n) throw new KeeperError("unreachable", "There are no keepers.");
-    const unsent = this.#unsentAt(path); if (unsent) { writeFileSync(`${unsent}.new`, body); renameSync(`${unsent}.new`, unsent); }
+    this.#keep(path, body);
     const { took: { length: done }, errors } = await this.#deal(path, encode(body, m, n).map((p, i) => this.#wrap(path, i, { m, n }, body.length, p)), line);
     if (done < enough) throw new KeeperError(errors.every((e) => e.kind === "full") ? "full" : "unreachable", "Too few keepers took it.");
-    if (unsent) rmSync(unsent, { force: true });
+    this.#sent(path);
     this.sizes.set(path, { length: body.length, need: m }); return done;
   }
   /** A file made whole from the first good parts, asked of the least busy keepers. */
   async get(type, name) {
     const path = type === "config" ? type : `${type}/${name}`; if (this.recent.has(path)) return this.recent.get(path);
-    const unsent = this.#unsentFile(path); if (unsent) return unsent;
     const found = this.#gather(path).then((x) => x.body);
     // restic reads a file in stretches: the last few are kept whole.
     this.recent.set(path, found); found.catch(() => this.recent.delete(path)); if (this.recent.size > RECENT) this.recent.delete(this.recent.keys().next().value);
@@ -219,7 +221,7 @@ export class Spread {
         const { errors, took } = await this.#deal(path, missing, rest); done = took.length; made += done; for (const w of took) way.there.add(w[SEAL]); ways.set(way.m, way);
         for (const e of errors) if (["full", "unpaid", "unreachable"].includes(e.kind)) out.add(e.keeper);
       } catch (e) { this.log(`repair of ${path.slice(0, 13)}: ${e.message}`); }
-      if (done < all) short++; whole++; least = Math.min(least, bears());
+      if (done < all) short++; whole++; least = Math.min(least, bears()); if (bears() > 0) this.#sent(path);
       this.sizes.set(path, { length: holders[0]?.[1].length ?? this.sizes.get(path)?.length ?? 0, need: [...ways.values()].reduce((n, w) => n + w.m - 1, 1) }); // so many holders have all of one way, whoever they are
     }
     return { made, short: short + silent, silent, whole, broken, bears: silent || least < 0 || least === Infinity ? null : least };

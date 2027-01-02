@@ -8,8 +8,8 @@ set -eu
 
 VERSION=0.3.0
 HOME_DIR="$HOME/Library/Application Support/Acorndrop"
-AGENT="$HOME/Library/LaunchAgents/io.acorndrop.box.plist"
-LABEL=io.acorndrop.box
+AGENT="$HOME/Library/LaunchAgents/io.github.acorndrop.plist"
+LABEL=io.github.acorndrop
 BIN="$HOME_DIR/bin" LIB="$HOME_DIR/lib" DATA="$HOME_DIR/data"
 
 # Before it was called Acorndrop it was called Keepsies.

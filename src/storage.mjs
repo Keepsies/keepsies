@@ -62,7 +62,7 @@ export class Storage {
     const part = async (name, f) => { try { await f(); delete this.seen[name]; if (name === "keeping") this.poor = false; } catch (e) { if (name === "keeping") this.poor = e.kind === "coin"; if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
     try {
       await part("coin", () => this.#count(now));
-      if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now));
+      if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now)); else delete this.seen.keeping;
       // At no fixed times: a keeper that knew when it is looked at could be fast just then.
       if (Object.keys(this.publisher?.releases ?? {}).length && now >= (this.at.look ?? 0)) await part("publishing", async () => { this.at.look = now + this.settings.value.lookEvery * MINUTE * (0.5 + Math.random()); await this.publisher.round(); });
       if (this.on && this.settings.value.started) await part("network", async () => {
@@ -170,7 +170,7 @@ export class Storage {
     };
   }
   /** Whether its place on the list waits only for the coin that this machine is earning now: no trouble, but a matter of time. */
-  get waits() { return !!this.seen.keeping && !!this.poor && !this.keeper.listed && this.short() > 0 && !this.late(); }
+  get waits() { return this.offer.on && !!this.seen.keeping && !!this.poor && !this.keeper.listed && !this.list?.some((e) => e.id === this.earner.address) && this.short() > 0 && !this.late(); }
   /** What is wrong, as Backup.issues says it. */
   issues() {
     const list = [], { credit = 0, cost = 0 } = this.network?.left() ?? {}, { low } = this.settings.value, coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);

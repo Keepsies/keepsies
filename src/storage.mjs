@@ -49,7 +49,7 @@ export class Storage {
     const { recoveryKey: key, keyConfirmed } = this.settings.value; if (this.network || !key || !keyConfirmed) return;
     // Two wallets: a keeper's address is public, and need not say whose backups are whose.
     const n = this.settings.value.machine ?? 0; this.purse = await this.make(coinKey(key, n)); this.earner = await this.make(keeperKey(key, n)); this.namer = await this.make(nameKey(key, n)); this.keeper.money = this.keeper.count.wallet = this.earner;
-    if (!this.stopped) await this.keeper.start(); await this.#files(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null); network.spread.keepUnsent(join(this.data, "unsent"));
+    if (!this.stopped) await this.keeper.start(); await this.#files(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null); network.spread.keepUnsent(join(this.data, "unsent")); network.spread.aside = () => { const of = (k) => this.#places(this.state.value).flatMap((p) => p[k] ?? []); return { old: of("old"), gone: of("gone") }; };
     this.server = network.spread.listener().listen(0, "127.0.0.1"); await once(this.server, "listening"); network.apart = () => this.anew; network.begun = () => this.begun; this.network = network;
   }
   /** Public files, both ways: what this box's node holds and serves for apps, and what this box has published. */
@@ -99,11 +99,11 @@ export class Storage {
     else { const to = await earner.balance() < this.offer.fees ? earner.address : this.purse.address; await keeper.collect(to); await this.host?.collect(to); }
   }
   /** Bytes there are to keep: what the keepers hold of it, or what is about to be sent. */
-  #size(bytes = this.state.value.weight ?? 0) { return Math.max(1e6, bytes, Object.values(this.network.members).reduce((n, m) => n + m.bytes, 0) / this.network.times(Object.keys(this.network.members).length)); }
+  #size(bytes = this.state.value.weight ?? 0, again = 0) { const held = Object.values(this.network.members).reduce((n, m) => n + m.bytes, 0) / this.network.times(Object.keys(this.network.members).length); return Math.max(1e6, bytes, held + again); } // what is left of a file that is lost takes its room still
   /** One at a time: two would hire twice. */
-  #round(now = Date.now(), bytes) {
+  #round(now = Date.now(), bytes, again) {
     const r = (this.rounding ?? Promise.resolve()).catch(() => {}).then(async () => {
-      const { network } = this; this.at.round = now; this.wants(); network.bytes = this.#size(bytes); await network.connect(this.list);
+      const { network } = this; this.at.round = now; this.wants(); network.bytes = this.#size(bytes, again); await network.connect(this.list);
       let paid; try { ({ paid } = await network.round()); } catch (e) { ({ paid } = e); throw e; } finally { // short of coin, some were paid and some hired all the same
         if (paid?.length) this.at.paid = now; this.#doors();
       }
@@ -155,12 +155,12 @@ export class Storage {
   /** It has been short for longer than its owner lets a trouble that may pass go untold. */
   late(now = Date.now()) { const { shortSince } = this.state.value; return this.earns && !!shortSince && now - shortSince >= this.settings.value.tellAfter * 24 * HOUR; }
   /** Before a backup: enough keepers, each paid, and each having seen it. */
-  async ready(bytes, step = () => {}, { wait = this.settings.value.payWait * MINUTE, every = this.every } = {}) {
+  async ready(bytes, step = () => {}, { again = 0, wait = this.settings.value.payWait * MINUTE, every = this.every } = {}) {
     await this.open(); const { network } = this;
     if (!Object.keys(network.members).length) { step("looking for the machines that keep it"); await this.find(); }
     // Short of coin, what was paid before still counts: a backup goes on for as long as there is credit.
     this.need = 0; let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; if (this.earns && !this.state.value.shortSince) this.state.change((s) => { s.shortSince = Date.now(); }); short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs, with a little work of its own. You pay nothing. It often takes minutes, and can take hours when many earn at once. The backup then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
-    step("choosing machines to keep it"); await paying(() => this.#round(Date.now(), bytes));
+    step("choosing machines to keep it"); await paying(() => this.#round(Date.now(), bytes, again));
     const count = Object.keys(network.members).length, { begin } = network; if (count < begin) throw new BackupError("few", `The network has ${count ? `only ${count}` : "no"} machines free to keep your backup yet. It takes ${begin} to begin.`);
     step("waiting for the payment to arrive");
     const enough = Math.max(codeFor(count, network.wanted, network.stretch).enough, (count >> 1) + 1); // with half of them silent, what is there cannot be told
@@ -170,7 +170,9 @@ export class Storage {
   /** Begins this machine's backup on the network, the same each time, so that one begun twice is still one. */
   begin() { const { recoveryKey, machine } = this.settings.value; return this.network.spread.begin(beginning(recoveryKey, machine ?? 0)); }
   /** Asks every keeper whether it holds pieces of this owner's: how many do. */
-  async find() { await this.open(); const n = await this.network.recover();
+  async find() { await this.open(); const was = new Set(Object.keys(this.network.members)), n = await this.network.recover();
+    // More that keep it were found: what was set aside as lost may be with them.
+    if (Object.keys(this.network.members).some((id) => !was.has(id)) && this.#places(this.state.value).some((p) => p.old)) this.state.change((s) => { for (const p of this.#places(s)) { if (p.old) { p.look = true; p.lost ??= { at: Date.now() }; } delete p.old; delete p.gone; } });
     if (n && this.anew && !this.begun) { this.closeApart(); this.state.change((s) => { delete s.old.apart; s.old.joined = true; }); } // it goes on from the old one
     this.#doors(); return n;
   }
@@ -207,7 +209,7 @@ export class Storage {
   /** What is noted of the backups on the network. */
   #places(state) { return this.settings.value.places.filter((p) => p.kind === "network" && state.places[p.id]).map((p) => state.places[p.id]); }
   /** How many of its keepers may fail at once, whichever they are, with all of the backup still there: as last counted, and no more than what was sent since bears. Null while that is not known. */
-  get bears() { const { of, bears = null, doubt = 0 } = this.state.value.parts ?? {}; return bears === null || of !== this.#kept || this.#places(this.state.value).some((p) => (p.checked ?? 0) < doubt) ? null : Math.min(bears, this.network.spread.bears()); }
+  get bears() { const { of, bears = null, doubt = 0 } = this.state.value.parts ?? {}; return bears === null || of !== this.#kept || this.#places(this.state.value).some((p) => p.damage || (p.checked ?? 0) < doubt) ? null : Math.min(bears, this.network.spread.bears()); }
   /** The network as a new box would find it, with a key typed from paper and nothing kept here: { url, close }. */
   async fresh(key) {
     const held = { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, network = this.#network(held, await this.make(coinKey(key, this.settings.value.machine ?? 0)), key);

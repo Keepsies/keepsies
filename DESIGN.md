@@ -187,6 +187,32 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   found, and the others are looked for at once. Not seen: a file cut for fewer than there are keepers (`wanted`), when those found are as many as it was cut for; and a
   new machine that found one and then hired others, who hold none of it. It is trouble like a loss and stays until a check is good: only the words differ.
   A new backup may mend what was damaged, so a check follows it at once.
+- **What was lost and is still here is sent again** (2027-01-02). restic takes
+  what its indexes name for stored, so after a loss every later backup says
+  "saved" and sends none of it. After a proven loss Keepsies writes each index
+  that names some of it anew, without it, sets the old one aside on this
+  machine, and makes a backup that reads every file again. Then a check of the
+  whole, or, when older versions are gone for good, of the newest backup alone;
+  only that ends the warning, and the page says what was lost. Nothing is called
+  lost while a keeper does not answer: then the page says that the check failed
+  and that it is not known yet whether anything is lost. That is trouble, no
+  new backup ends it, and it is told like any trouble that lasts; checks, not
+  backups, look into it again, for each backup stays and costs. A
+  check that is good only if a keeper that is away has what the others lack is
+  no good check. Nothing is deleted, and a proof can be
+  wrong: a file that can be made whole again counts again, and when more keepers
+  are found all that was set aside is looked at anew. `restic repair index`
+  would read much of the backup to learn the same. Where an index is lost and
+  its data is not, that data is sent again rather than read through; the older
+  versions only it named are given up. A disk is not repaired this way: what
+  fails there is the disk.
+- **Reading goes on with what can be read** (2027-01-02). restic reads no backup
+  while one that is listed cannot be read, so a new machine with the key could
+  get nothing back though its newest backup was whole. A read that failed is
+  tried once more with only the backups and indexes that can be read then, and
+  the page says that there are others. Nothing is noted as lost from it. When
+  none can be read it fails: never is that taken for an empty backup. A practice does not go on with
+  less: on the machine that made the newest backup it fails without it.
 - **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list
   whether it knows that key. Nothing public says who stores what, and two keepers

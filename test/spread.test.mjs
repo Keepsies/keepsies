@@ -78,7 +78,7 @@ test("more than any keeper has room for: spread over 30 small ones, 15 may go, a
 test("what was sent when there were three keepers is as safe as the rest once there are more, and how many may fail is counted", async (t) => {
   const at = mkdtempSync(join(root, "few-")), all = await Promise.all(Array.from({ length: 12 }, (_, i) => keeper(at, `k${i}`))), now = all.slice(0, 3), spread = new Spread({ keepers: () => now, seal }), early = randomBytes(1e6), late = randomBytes(1e6), key = randomBytes(100), name = (b) => createHash("sha256").update(b).digest("hex");
   await spread.create(); await spread.begin({ config: randomBytes(100), keys: { [name(key)]: key } }); await spread.put("data", name(early), early);
-  assert.deepEqual(await spread.repair(), { made: 0, short: 0, silent: 0, whole: 3, broken: 0, bears: 2 }); const few = now.slice();
+  assert.deepEqual(await spread.repair(), { made: 0, short: 0, silent: 0, without: [], whole: 3, broken: 0, bears: 2 }); const few = now.slice();
 
   now.push(...all.slice(3)); await Promise.all(now.slice(3).map((k) => new Spread({ keepers: () => [k], seal }).create())); await spread.put("data", name(late), late);
   const r = await spread.repair(); assert.equal(r.short, 0); assert.ok(r.made > 0); assert.ok(r.bears >= spread.bears(12), `${r.bears} of 12`); assert.equal((await spread.repair()).made, 0, "once");
@@ -135,10 +135,10 @@ test("one that takes nothing keeps no other from taking, nothing is fetched for 
   const old = Array.from({ length: 6 }, () => randomBytes(1e5)), since = Array.from({ length: 6 }, () => randomBytes(1e5)), full = now[4]; for (const b of old) await spread.put("data", name(b), b);
   now.splice(0, 1, all[5]); full.status = 507; for (const b of since) await spread.put("data", name(b), b); const r = await spread.repair(); assert.equal(r.made, 6, "each older file has its part with the new one"); assert.equal(r.short, 6); assert.equal(r.bears, 2);
   for (const status of [507, 402]) { full.status = status; for (const k of all) k.fetched = 0; await spread.repair(); assert.ok(all.reduce((n, k) => n + k.fetched, 0) <= 4, "one file, to find out"); }
-  full.status = 0; assert.deepEqual(await spread.repair(), { made: 6, short: 0, silent: 0, whole: 12, broken: 0, bears: 3 });
+  full.status = 0; assert.deepEqual(await spread.repair(), { made: 6, short: 0, silent: 0, without: [], whole: 12, broken: 0, bears: 3 });
   // The line goes after one part of a file: nobody can complete it, and it is in no backup.
   for (const k of now.slice(1)) k.status = 503; const broken = randomBytes(1e5); await assert.rejects(spread.put("data", name(broken), broken)); for (const k of now) k.status = 0;
-  const again = new Spread({ keepers: () => now, seal }); assert.deepEqual(await again.repair(), { made: 0, short: 0, silent: 0, whole: 12, broken: 1, bears: 3 }); assert.equal((await again.list("data")).length, 12, "it is not listed, so nothing asks for it");
+  const again = new Spread({ keepers: () => now, seal }); assert.deepEqual(await again.repair(), { made: 0, short: 0, silent: 0, without: [], whole: 12, broken: 1, bears: 3 }); assert.equal((await again.list("data")).length, 12, "it is not listed, so nothing asks for it");
   // Four of five gone at once is more than it bears: none of it is listed any more, so a check misses it.
   now.splice(0, 4); const well = randomBytes(1e5); await again.put("data", name(well), well); const gone = await again.repair(); assert.deepEqual([gone.whole, gone.broken], [1, 12]); assert.deepEqual((await new Spread({ keepers: () => now, seal }).list("data")).map((x) => x.name), [name(well)]);
 });

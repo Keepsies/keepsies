@@ -217,14 +217,14 @@ export class Spread {
    * Makes missing parts again and gives them to keepers that have none of that file. A part counts as there when it is on its keeper's shelf, under the seal: what is on the shelf is what
    * a keeper can be held to. A file sent when there were fewer keepers was cut for those, and is lost with them. When it bears less than one sent now would, those that have none of it
    * are given parts of it cut anew, if that helps more than filling the gaps: keepers delete nothing, so what there was stays, and it is never less safe on the way.
-   * { made, short: files that want parts no keeper took, and keepers that said nothing: worth another try, silent: how many those are, whole: files that are, broken: files that no longer are or never were,
+   * { made, short: files that want parts no keeper took, and keepers that said nothing: worth another try, silent: how many those are, without: which, whole: files that are, broken: files that no longer are or never were,
    *   bears: how many keepers may fail at once with every whole file still so, beside those that said nothing; null when there is nothing to count }
    */
   async repair() {
     // out: keepers that can take nothing in this round. Each is passed over by itself, and a file is fetched only when someone is left to give a part to.
     let made = 0, short = 0, whole = 0, broken = 0, least = Infinity; const files = new Map(), out = new Set();
     await Promise.all(this.keepers().map(async (k) => { try { for (const [path, h] of (await this.shelf(k)).parts) { if (!files.has(path)) files.set(path, []); files.get(path).push([k, h]); } } catch (e) { out.add(k.id); this.log(`keeper ${k.id}: ${e.message}`); } }));
-    const silent = out.size;
+    const without = [...out], silent = without.length;
     // What a keeper names and has on no shelf may be a file about to be lost, or none that ever was.
     for (const type of TYPES) for (const name of (await this.holdings(type)).has.keys()) if (!files.has(`${type}/${name}`)) files.set(`${type}/${name}`, []);
     // The small ones first: a keeper with too little room for a large one may have it for those, and nothing opens without them.
@@ -250,7 +250,7 @@ export class Spread {
       if (!holders.length && !this.sizes.has(path)) continue; // it came while this was counted
       this.sizes.set(path, { length: holders[0]?.[1].length ?? this.sizes.get(path)?.length ?? 0, need: [...ways.values()].reduce((n, w) => n + w.m - 1, 1) }); // so many holders have all of one way, whoever they are
     }
-    return { made, short: short + silent, silent, whole, broken, bears: silent && (broken || least < 0) ? 0 : least < 0 || least === Infinity ? null : least };
+    return { made, short: short + silent, silent, without, whole, broken, bears: silent && (broken || least < 0) ? 0 : least < 0 || least === Infinity ? null : least };
   }
   /** Makes room for the repository at every keeper. One that has it says so, which is well. */
   async create() { const r = await Promise.allSettled(this.keepers().map((k) => this.#ask(k, "?create=true", { method: "POST" }))); if (!r.some((x) => x.status === "fulfilled")) throw new KeeperError("unreachable", "No keeper can be reached."); }

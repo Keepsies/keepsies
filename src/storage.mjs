@@ -49,7 +49,7 @@ export class Storage {
     const { recoveryKey: key, keyConfirmed } = this.settings.value; if (this.network || !key || !keyConfirmed) return;
     // Two wallets: a keeper's address is public, and need not say whose backups are whose.
     const n = this.settings.value.machine ?? 0; this.purse = await this.make(coinKey(key, n)); this.earner = await this.make(keeperKey(key, n)); this.namer = await this.make(nameKey(key, n)); this.keeper.money = this.keeper.count.wallet = this.earner;
-    await this.keeper.start(); await this.#files(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null);
+    await this.keeper.start(); await this.#files(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null); network.spread.remember(new Store(join(this.data, "box/sending.json"), { paths: [] }));
     this.server = network.spread.listener().listen(0, "127.0.0.1"); await once(this.server, "listening"); network.apart = () => this.anew; network.begun = () => this.begun; this.network = network;
   }
   /** Public files, both ways: what this box's node holds and serves for apps, and what this box has published. */
@@ -103,10 +103,9 @@ export class Storage {
   /** One at a time: two would hire twice. */
   #round(now = Date.now(), bytes) {
     const r = (this.rounding ?? Promise.resolve()).catch(() => {}).then(async () => {
-      const { network } = this, before = Object.keys(network.members).sort().join(); this.at.round = now; this.wants(); network.bytes = this.#size(bytes); await network.connect(this.list);
+      const { network } = this; this.at.round = now; this.wants(); network.bytes = this.#size(bytes); await network.connect(this.list);
       let paid; try { ({ paid } = await network.round()); } catch (e) { ({ paid } = e); throw e; } finally { // short of coin, some were paid and some hired all the same
         if (paid?.length) this.at.paid = now; this.#doors();
-        if (before && before !== Object.keys(network.members).sort().join()) this.mend = true;
       }
     });
     this.rounding = r; return r;
@@ -189,17 +188,20 @@ export class Storage {
     this.before = { network, close, place: { id: "before", kind: "before", name: "The machine before this one", url: `http://127.0.0.1:${server.address().port}/` } }; this.#doors(); return this.before;
   }
   closeApart() { this.before?.close(); this.before = null; }
-  /** Makes lost parts again. A long job, so the box runs it between others. */
-  /** Whether parts are to be made again: kept over a restart, and tried again after an hour when no keeper took them. */
-  get mend() { return !!this.state.value.mend && Date.now() - (this.at.short ?? -Infinity) >= HOUR; }
-  set mend(on) { this.state.change((s) => { s.mend = on; }); }
-  async repair() {
-    this.state.change((s) => { s.mend = false; s.bears = null; }); // who comes or goes meanwhile asks for another round
-    try { const { made, short, bears } = await this.network.spread.repair(); if (short) { this.at.short = Date.now(); this.mend = true; } this.state.change((s) => { s.bears = bears; }); return { made, short }; }
-    catch (e) { this.at.short = Date.now(); this.mend = true; throw e; }
+  /** Who keeps the backup, and how files are cut for them: what a count is good for. */
+  get #kept() { const { wanted, stretch } = this.settings.value; return JSON.stringify([Object.keys(this.network?.members ?? {}).sort(), wanted, stretch]); }
+  /** Whether the parts are to be counted and made again: they never were for those that keep them now, or some found no place. Tried again after an hour, then two, and so on to a day; at once when others keep them. */
+  get mend() {
+    if (!this.network || !(this.begun || Object.values(this.network.members).some((m) => m.held)) || !Object.keys(this.network.members).length) return false;
+    const { of, short } = this.state.value.parts ?? {}, now = this.#kept; return (of !== now || short > 0) && (this.at.mended !== now || Date.now() >= this.at.again);
   }
-  /** How many of its keepers may fail at once, whichever they are, with all of the backup still there: as last counted, and no more than what was sent since bears. Null while that is not known, as on a machine that took over a backup it never counted. */
-  get bears() { const { mend, bears } = this.state.value, n = Object.keys(this.network?.members ?? {}).length; return mend || typeof bears !== "number" || !n ? null : Math.min(bears, this.network.spread.bears(n)); }
+  /** Makes lost parts again. A long job, so the box runs it between others. */
+  async repair() {
+    const of = this.#kept; this.tries = this.at.mended === of ? this.tries + 1 : 0; Object.assign(this.at, { mended: of, again: Date.now() + Math.min(24, 2 ** this.tries) * HOUR });
+    const r = await this.network.spread.repair(); this.state.change((s) => { s.parts = { ...r, of }; }); return { made: r.made, short: r.short };
+  }
+  /** How many of its keepers may fail at once, whichever they are, with all of the backup still there: as last counted, and no more than what was sent since bears. Null while that is not known. */
+  get bears() { const { of, bears = null } = this.state.value.parts ?? {}; return bears === null || of !== this.#kept ? null : Math.min(bears, this.network.spread.bears()); }
   /** The network as a new box would find it, with a key typed from paper and nothing kept here: { url, close }. */
   async fresh(key) {
     const held = { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, network = this.#network(held, await this.make(coinKey(key, this.settings.value.machine ?? 0)), key);
@@ -234,6 +236,7 @@ export class Storage {
     const list = [], { credit = 0, cost = 0 } = this.network?.left() ?? {}, { low } = this.settings.value, coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);
     if (this.on && this.settings.value.started) {
       if (this.seen.network) list.push({ key: "network", text: `The network: ${this.seen.network}`, patient: true });
+      if (this.state.value.parts?.lost) list.push({ key: "lost", text: `${this.state.value.parts.lost} pieces of your backup on the network are lost: too many of the machines that kept them are gone. What is on this machine now is not touched, but some of what was backed up before may not come back.` });
       // One that earns its own says so only when that does not help.
       if (this.late()) list.push({ key: "coin", text: `This machine has not earned enough for its backups since ${new Date(this.state.value.shortSince).toLocaleDateString("en", { day: "numeric", month: "long" })}${coin === undefined ? ". " : `: it has ${coin} coin and needs ${this.short()} more. `}${this.why()} Sharing spare space earns coin too, or send some to this machine's address, under Settings, Earnings.` });
       else if (!this.earns && cost && coin !== undefined && coin + credit < low * cost) list.push({ key: "coin", text: `What pays for your backups lasts about ${Math.floor((coin + credit) / cost / 1440)} more days: ${coin} coin left, and a day costs ${Math.ceil(cost * 1440)}. This machine's address for more is under Settings, Earnings.` });

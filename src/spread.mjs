@@ -15,6 +15,8 @@ import { HEAD as PART, SEAL, answers, rootOf } from "./shelf.mjs";
 
 const V2 = "application/vnd.x.restic.rest.v2", TYPES = ["data", "index", "keys", "snapshots"], RECENT = 8, HEAD = SEAL + PART;
 const { wanted: WANTED, stretch: STRETCH } = start("network"); // parts of a file, when there are as many keepers; times its size they take
+/** What every keeper can open by itself: any one part is enough. */
+const EACH = /^(config$|keys\/)/;
 /** How a file is cut for so many keepers: any m of n parts make it whole. It takes `stretch` times its room. */
 export const codeFor = (keepers, wanted = WANTED, stretch = STRETCH) => { const n = Math.min(wanted, keepers), m = Math.max(1, Math.floor(n / stretch)); return { m, n, enough: Math.min(n, m + Math.max(1, (n - m) >> 1)) }; };
 /** A file from its one part, when one is enough. Parts of different numbers differ in their bytes, and say the same. */
@@ -35,7 +37,7 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 
 export class Spread {
   /** keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
+  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), unsure: new Set(), wanted: WANTED, stretch: STRETCH }); }
   #code(keepers) { return codeFor(keepers, this.wanted, this.stretch); }
   async #ask(k, path, { method = "GET", body, timeout = this.timeout, headers = {} } = {}) {
     // A box that is gone does not say so: each request to it would wait in vain. One of them finds out if it is back.
@@ -73,21 +75,24 @@ export class Spread {
   async #give(k, path, wrapped) {
     try { await this.#ask(k, path, { method: "POST", body: wrapped }); } catch (e) { if (e.kind !== "refused") throw e; const there = await this.#part(k, path).catch(() => null); if (!there || there.m !== wrapped[33] || (there.m > 1 ? there.i !== wrapped[32] || there.n !== wrapped[34] : !whole(there).equals(whole({ ...this.#head(wrapped), part: wrapped.subarray(HEAD) })))) throw e; }
   }
-  /** Gives these parts out, each to the next keeper in line when one fails. Returns how many were taken. */
+  /** Gives these parts out, each to the next keeper in line when one fails. Returns those taken, and what the keepers that did not said. */
   async #deal(path, wrapped, line) {
-    const errors = [], took = []; let done = 0;
-    await Promise.all(wrapped.map(async (w) => { for (let k; (k = line.shift());) try { await this.#give(k, path, w); this.given.add(k.id); done++; took.push(w); return; } catch (e) { errors.push(e); this.log(`keeper ${k.id}: ${e.message}`); } }));
-    return { done, errors, took };
+    const errors = [], took = [];
+    await Promise.all(wrapped.map(async (w) => { for (let k; (k = line.shift());) try { await this.#give(k, path, w); this.given.add(k.id); took.push(w); return; } catch (e) { e.keeper = k.id; errors.push(e); this.log(`keeper ${k.id}: ${e.message}`); } }));
+    return { errors, took };
   }
+  /** Files whose sending began and is not known to have ended, written down before each is sent: one that broke off leaves parts that nobody can complete, and no keeper deletes them. */
+  remember(store) { this.sending = store; this.unsure = new Set(store.value.paths); }
+  #unsure() { this.sending?.change((s) => { s.paths = [...this.unsure]; }); }
   /** Stores a file with enough keepers to lose several of them, or throws. */
   async put(type, name, body) {
     const config = type === "config", path = config ? type : `${type}/${name}`, each = config || type === "keys"; // any one part of these is enough
     if (!config && sha256(body) !== name) throw new KeeperError("bad", "The file does not match its name.");
     const line = this.order(path), code = this.#code(line.length), { m, n, enough } = each ? { ...code, m: 1 } : code;
     if (!n) throw new KeeperError("unreachable", "There are no keepers.");
-    const { done, errors } = await this.#deal(path, encode(body, m, n).map((p, i) => this.#wrap(path, i, { m, n }, body.length, p)), line);
+    this.unsure.add(path); this.#unsure(); const { took: { length: done }, errors } = await this.#deal(path, encode(body, m, n).map((p, i) => this.#wrap(path, i, { m, n }, body.length, p)), line);
     if (done < enough) throw new KeeperError(errors.every((e) => e.kind === "full") ? "full" : "unreachable", "Too few keepers took it.");
-    this.sizes.set(path, body.length); return done;
+    this.unsure.delete(path); this.sizes.set(path, body.length); return done;
   }
   /** A file made whole from the first good parts, asked of the least busy keepers. */
   async get(type, name) {
@@ -99,7 +104,7 @@ export class Spread {
   }
   /** A file made whole. It may be there cut in more than one way, for fewer keepers and for more: parts of one way go together when it takes as many of them (m). */
   async #gather(path) {
-    const line = this.order(path), likely = line.splice(0, this.#code(line.length).n), ways = new Map(), first = /^(config$|keys\/)/.test(path) ? 1 : this.#code(likely.length + line.length).m; let away = false, length;
+    const line = this.order(path), likely = line.splice(0, this.#code(line.length).n), ways = new Map(), first = EACH.test(path) ? 1 : this.#code(likely.length + line.length).m; let away = false, length;
     const next = () => { const from = likely.length ? likely : line, load = (k) => this.busy.get(k.id) ?? 0; if (!from.length) return null; const k = from.reduce((a, b) => (load(b) < load(a) ? b : a)); from.splice(from.indexOf(k), 1); return k; };
     const lacks = () => (ways.size ? Math.min(...[...ways].map(([m, parts]) => m - parts.size)) : first);
     while (lacks() > 0) {
@@ -159,30 +164,40 @@ export class Spread {
    * Makes missing parts again and gives them to keepers that have none of that file. A part counts as there when it is on its keeper's shelf, under the seal: what is on the shelf is what
    * a keeper can be held to. A file sent when there were fewer keepers was cut for those, and is lost with them. When it bears less than one sent now would, those that have none of it
    * are given parts of it cut anew, if that helps more than filling the gaps: keepers delete nothing, so what there was stays, and it is never less safe on the way.
-   * { made, short: files that want parts no keeper took, bears: how many keepers may fail at once with every file still whole, null when one did not say what it has }
+   * { made, short: files that want parts no keeper took, or keepers that said nothing: worth another try, lost: files too many of whose parts are gone,
+   *   bears: how many keepers may fail at once with every file still whole, null when that is not known }
    */
   async repair() {
-    let made = 0, short = 0, least = Infinity, silent = false, full = false; const files = new Map();
-    await Promise.all(this.keepers().map(async (k) => { try { for (const [path, h] of (await this.shelf(k)).parts) { if (!files.has(path)) files.set(path, []); files.get(path).push([k, h]); } } catch (e) { silent = true; this.log(`keeper ${k.id}: ${e.message}`); } }));
-    // One that no shelf has, though some keeper names it, is a file about to be lost.
+    // out: keepers that can take nothing in this round. Each is passed over by itself, and a file is fetched only when someone is left to give a part to.
+    let made = 0, short = 0, lost = 0, least = Infinity; const files = new Map(), out = new Set();
+    await Promise.all(this.keepers().map(async (k) => { try { for (const [path, h] of (await this.shelf(k)).parts) { if (!files.has(path)) files.set(path, []); files.get(path).push([k, h]); } } catch (e) { out.add(k.id); this.log(`keeper ${k.id}: ${e.message}`); } }));
+    const silent = out.size;
+    // What a keeper names and has on no shelf may be a file about to be lost, or none that ever was.
     for (const type of TYPES) for (const name of (await this.holdings(type)).has.keys()) if (!files.has(`${type}/${name}`)) files.set(`${type}/${name}`, []);
-    for (const [path, holders] of files) {
-      const line = this.order(path), each = /^(config$|keys\/)/.test(path), ways = new Map(), holding = new Set(holders.map(([k]) => k.id)), rest = line.filter((k) => !holding.has(k.id)), now = { ...this.#code(line.length), ...(each && { m: 1 }) };
+    // The small ones first: a keeper with too little room for a large one may have it for those, and nothing opens without them.
+    for (const [path, holders] of [...files].sort(([a], [b]) => a.startsWith("data/") - b.startsWith("data/"))) {
+      const line = this.order(path), each = EACH.test(path), ways = new Map(), holding = new Set(holders.map(([k]) => k.id)), none = line.filter((k) => !holding.has(k.id)), rest = none.filter((k) => !out.has(k.id));
       for (const [, h] of holders) { if (!ways.has(h.m)) ways.set(h.m, { m: h.m, n: 0, there: new Set() }); const w = ways.get(h.m); w.n = Math.max(w.n, h.n); w.there.add(h.i); }
       // To lose it, each way it is cut must be left with too few. No keeper has parts of two.
       const over = ({ m }, n) => Math.max(0, n - m + 1), bears = () => [...ways.values()].reduce((n, w) => n + over(w, w.there.size), -1);
-      const wants = (w) => Math.max(0, Math.min(Math.min(w.n, line.length) - w.there.size, rest.length)), gains = (w) => over(w, w.there.size + wants(w)) - over(w, w.there.size);
-      let way = [...ways.values()].sort((a, b) => b.n - a.n)[0] ?? { ...now, there: new Set() };
-      if (bears() < this.bears(line.length, each)) { const anew = { there: new Set(), ...ways.get(now.m), ...now }; if (gains(anew) > gains(way)) way = anew; }
-      const lacks = wants(way);
-      if (lacks > 0 && full) short++; else if (lacks > 0) try {
-        const { body } = await this.#gather(path), missing = encode(body, way.m, way.n).map((p, i) => [i, p]).filter(([i]) => !way.there.has(i)).slice(0, lacks).map(([i, p]) => [i, this.#wrap(path, i, way, body.length, p)]);
-        const { done, errors, took } = await this.#deal(path, missing.map(([, w]) => w), rest); made += done; for (const w of took) way.there.add(w[SEAL]); ways.set(way.m, way);
-        if (done < missing.length) { short++; full = !done && errors.length > 0 && errors.every((e) => e.kind === "full"); } // nobody has room: the next would only be fetched for nothing
-      } catch (e) { short++; this.log(`repair of ${path.slice(0, 13)}: ${e.message}`); }
-      least = Math.min(least, bears());
+      if (bears() < 0) {
+        if (!silent && this.unsure.has(path)) continue; // never sent whole, so in no backup
+        try { await this.#gather(path); } catch (e) { if (silent || !holders.length && e.kind !== "missing") short++; else if (holders.length) { lost++; this.log(`${path.slice(0, 13)} is lost: too many of its parts are gone`); } continue; }
+        if (!ways.size) { const { m, n } = this.#code(line.length); ways.set(each ? 1 : m, { m: each ? 1 : m, n, there: new Set() }); }
+      }
+      if (this.unsure.delete(path)) this.#unsure();
+      const wants = (w, those) => Math.max(0, Math.min(Math.min(w.n, line.length) - w.there.size, those.length)), gains = (w) => over(w, w.there.size + wants(w, rest)) - over(w, w.there.size);
+      let way = [...ways.values()].sort((a, b) => b.n - a.n)[0];
+      if (bears() < this.bears(line.length, each)) { const anew = { there: new Set(), ...ways.get(this.#code(line.length).m), ...this.#code(line.length), ...(each && { m: 1, there: way.there }) }; if (gains(anew) > gains(way)) way = anew; }
+      const lacks = wants(way, rest), all = wants(way, none); let done = 0;
+      if (lacks > 0) try {
+        const { body } = await this.#gather(path), missing = encode(body, way.m, way.n).map((p, i) => [i, p]).filter(([i]) => !way.there.has(i)).slice(0, lacks).map(([i, p]) => this.#wrap(path, i, way, body.length, p));
+        const { errors, took } = await this.#deal(path, missing, rest); done = took.length; made += done; for (const w of took) way.there.add(w[SEAL]); ways.set(way.m, way);
+        for (const e of errors) if (["full", "unpaid", "unreachable"].includes(e.kind)) out.add(e.keeper);
+      } catch (e) { this.log(`repair of ${path.slice(0, 13)}: ${e.message}`); }
+      if (done < all) short++; least = Math.min(least, bears());
     }
-    return { made, short, bears: silent || least === Infinity ? null : Math.max(0, least) };
+    return { made, short: short + silent, lost, bears: silent || lost || least < 0 || least === Infinity ? null : least };
   }
   /** Makes room for the repository at every keeper. One that has it says so, which is well. */
   async create() { const r = await Promise.allSettled(this.keepers().map((k) => this.#ask(k, "?create=true", { method: "POST" }))); if (!r.some((x) => x.status === "fulfilled")) throw new KeeperError("unreachable", "No keeper can be reached."); }

@@ -173,7 +173,9 @@ for the chance to earn, and every backup goes to the network. The app shows it s
 - **As safe later as it was meant to be** (`repair` in `src/spread.mjs`, 2027-01-01). A file is cut for the keepers there are. What was sent to the first three was lost with those three,
   though there were 25 by then, and the page said any 10 of 25 were enough. Now, whenever keepers come or go, a file that bears less than one sent today would gets more parts: the gaps filled,
   or cut anew for the keepers that have none of it, whichever bears more. Keepers delete nothing, so the first copies stay and are paid for; the file takes more room than 2.5 times, in return for never being less safe on the way.
-  The page shows what was counted on the keepers' own signed shelves, never what the code would give. A repair that found no room, or a keeper only just hired, is tried again after an hour, also after a restart; before, it was not.
+  The page shows what was counted on the keepers' own signed shelves, never what the code would give. A count is kept with who the keepers were and how files were cut: when that is not how things are, it is not shown and a repair is due,
+  so no restart can lose one. Files that found no place are tried again after an hour, then two, up to a day; before, never. A keeper that is full, silent or not yet paid is passed over by itself: when one full keeper ended the round for all, a reviewer lost 23 files of 41 to it.
+  The name of each file is written down before it is sent (`box/sending.json`), for one that broke off leaves parts nobody can complete or delete, and must not pass for a loss. A real loss is said on the page. What could make good for one is not built.
 - **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list
   whether it knows that key. Nothing public says who stores what, and two keepers

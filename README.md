@@ -84,7 +84,8 @@ least 3 keepers to begin; with 25, 15 can vanish and nothing is lost.
 
 Add a line for `/disk` to keep a copy at home too. **Do that while the network is
 young.** The page says **Your backups are safe** once the network has a fresh copy that
-was checked; a disk at home alone does not count, as it burns down with the house.
+was checked, on as many machines as it is meant for (25 unless you choose another number). With
+fewer it says **Backed up, and getting safer**, and how many of them can fail. A disk at home alone does not count, as it burns down with the house.
 
 **Never expose port 8088.** Boxes connect straight to each other, encrypted, with
 [iroh](https://www.iroh.computer). Where two routers will not allow that, the

@@ -190,17 +190,23 @@ for the chance to earn, and every backup goes to the network. The app shows it s
 - **What was lost and is still here is sent again** (2027-01-02). restic takes
   what its indexes name for stored, so after a loss every later backup says
   "saved" and sends none of it. After a proven loss Keepsies writes each index
-  that names some of it anew, without it, leaves the old one out of what restic
-  is shown on this machine, and makes a backup that reads every file again. Then
-  a check of the whole, or, when older versions are gone for good, of the newest
-  backup alone; only that ends the warning, and the page says what was lost.
-  Nothing is deleted: nobody can on the network, and a wrong proof would then
-  cost nothing. `restic repair index` would read much of the backup to learn the
-  same. A machine that has saved nothing there, such as a new one with the key,
-  leaves out what is proven lost when it reads, since restic reads no backup
-  while one is missing. One that has never does so by reading: its newest backup
-  could be what is gone, and the next check would call the rest good. A disk is
-  not repaired this way: what fails there is the disk.
+  that names some of it anew, without it, sets the old one aside on this
+  machine, and makes a backup that reads every file again. Then a check of the
+  whole, or, when older versions are gone for good, of the newest backup alone;
+  only that ends the warning, and the page says what was lost. Nothing is called
+  lost while a keeper does not answer. Nothing is deleted, and a proof can be
+  wrong: a file that can be made whole again counts again, and when more keepers
+  are found all that was set aside is looked at anew. `restic repair index`
+  would read much of the backup to learn the same. Where an index is lost and
+  its data is not, that data is sent again rather than read through; the older
+  versions only it named are given up. A disk is not repaired this way: what
+  fails there is the disk.
+- **Reading goes on with what can be read** (2027-01-02). restic reads no backup
+  while one that is listed cannot be read, so a new machine with the key could
+  get nothing back though its newest backup was whole. A read that failed is
+  tried once more with only the backups and indexes that can be read then, and
+  the page says that there are others. Nothing is noted as lost from it. When
+  none can be read it fails: never is that taken for an empty backup.
 - **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list
   whether it knows that key. Nothing public says who stores what, and two keepers

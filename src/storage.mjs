@@ -49,7 +49,7 @@ export class Storage {
     const { recoveryKey: key, keyConfirmed } = this.settings.value; if (this.network || !key || !keyConfirmed) return;
     // Two wallets: a keeper's address is public, and need not say whose backups are whose.
     const n = this.settings.value.machine ?? 0; this.purse = await this.make(coinKey(key, n)); this.earner = await this.make(keeperKey(key, n)); this.namer = await this.make(nameKey(key, n)); this.keeper.money = this.keeper.count.wallet = this.earner;
-    if (!this.stopped) await this.keeper.start(); await this.#files(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null); network.spread.keepUnsent(join(this.data, "unsent")); network.spread.hidden = () => this.#places(this.state.value).flatMap((p) => p.hidden ?? []);
+    if (!this.stopped) await this.keeper.start(); await this.#files(); const network = this.#network(this.members, this.purse, key, this.#one); await network.connect(null); network.spread.keepUnsent(join(this.data, "unsent")); network.spread.aside = () => { const of = (k) => this.#places(this.state.value).flatMap((p) => p[k] ?? []); return { old: of("old"), gone: of("gone") }; };
     this.server = network.spread.listener().listen(0, "127.0.0.1"); await once(this.server, "listening"); network.apart = () => this.anew; network.begun = () => this.begun; this.network = network;
   }
   /** Public files, both ways: what this box's node holds and serves for apps, and what this box has published. */
@@ -170,7 +170,9 @@ export class Storage {
   /** Begins this machine's backup on the network, the same each time, so that one begun twice is still one. */
   begin() { const { recoveryKey, machine } = this.settings.value; return this.network.spread.begin(beginning(recoveryKey, machine ?? 0)); }
   /** Asks every keeper whether it holds pieces of this owner's: how many do. */
-  async find() { await this.open(); const n = await this.network.recover();
+  async find() { await this.open(); const was = new Set(Object.keys(this.network.members)), n = await this.network.recover();
+    // More that keep it were found: what was set aside as lost may be with them.
+    if (Object.keys(this.network.members).some((id) => !was.has(id)) && this.#places(this.state.value).some((p) => p.old)) this.state.change((s) => { for (const p of this.#places(s)) { if (p.old) p.lost = { at: Date.now(), ...p.lost, anew: true }; delete p.old; delete p.gone; } });
     if (n && this.anew && !this.begun) { this.closeApart(); this.state.change((s) => { delete s.old.apart; s.old.joined = true; }); } // it goes on from the old one
     this.#doors(); return n;
   }

@@ -334,7 +334,8 @@ function networkCard() {
 function placeRow(p) {
   return el("li", {}, el("h3", {}, p.name), el("p", { class: "soft" }, !p.saved && old()?.backups && p.kind === "network" ? "Holds your earlier backup, and nothing of this machine yet." : `Saved ${ago(p.saved)}. Checked ${ago(p.checked)}. Practice restore ${ago(p.practised)}.`),
     p.damage && !p.damage.of && el("p", { class: "bad" }, "Damaged."),
-    p.lost && el("p", { class: "soft" }, p.checked >= p.lost.at ? `Some older versions of your files were lost, found ${ago(p.lost.at)}. All of your last backup is there.` : "Some of your backups were lost. You see those that are left."), el("div", { class: "acts" },
+    p.partly && el("p", { class: "soft" }, "Some of your backups cannot be read right now. You see the others."),
+    p.lost && !p.damage && p.checked >= p.lost.at && el("p", { class: "soft" }, `Some older versions of your files were lost, found ${ago(p.lost.at)}. All of your last backup is there.`), el("div", { class: "acts" },
       button("Check", () => call("check", { id: p.id })),
       p.kind === "disk" && button("Delete old backups", () => call("tidy", { id: p.id }), { ask: "Keeps 7 daily, 4 weekly and 12 monthly backups. Go on?" })),
     // Folded away: a thumb that looks for a backup must not find this, and who looks for it reads first what it does.

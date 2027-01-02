@@ -41,7 +41,7 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 
 export class Spread {
   /** known: how many keepers were ever known, those let go too. keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, missed: 0, hidden: () => [], busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
+  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, missed: 0, aside: () => ({ old: [], gone: [] }), busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
   /** Where files of READ_ALL stay until enough keepers have them: one folder for each key, for what one key locked is nothing to another. */
   keepUnsent(folder) { this.unsent = join(folder, sha256(Buffer.concat([Buffer.from("unsent "), this.seal])).slice(0, 16)); }
   #unsentAt(path) { return this.unsent && READ_ALL.test(path) ? join(this.unsent, path.replace("/", "-")) : null; }
@@ -155,7 +155,8 @@ export class Spread {
   }
   /** The start of a part: enough to know its number and its file's length. Not proof of the rest. */
   async #peek(k, path) { const b = await this.#ask(k, path, { headers: { range: `bytes=0-${HEAD - 1}` } }); if (b.length < HEAD) throw new KeeperError("bad", "gave back something else"); return this.#head(b); }
-  async list(type) {
+  /** As restic is told it. `left`: of indexes and snapshots only what can be read now. `all`: also what was set aside as gone. */
+  async list(type, { left: readable = false, all: every = false } = {}) {
     await this.#sendUnsent(type);
     const { has, away } = await this.holdings(type), all = this.keepers().length;
     // With half of them away, a file could be missing from the list unseen.
@@ -171,17 +172,22 @@ export class Spread {
       if (type !== "data" || has.get(name).length + away.length >= need || await whole()) there.set(name, length);
     } }));
     if (there.size < names.length) this.missed = Date.now();
-    const hidden = new Set(this.hidden()); return names.filter((n) => there.has(n) && !hidden.has(n)).map((name) => ({ name, size: there.get(name) }));
+    // Set aside after a loss: what was written anew, and what is gone for as long as it is. One that can be made whole again is back.
+    const { old, gone } = this.aside(), sure = new Set(gone), some = readable && type !== "data"; for (const n of old) there.delete(n); const asked = new Map(there);
+    await Promise.all([...there.keys()].filter((n) => some || (!every && sure.has(n))).map((n) => this.#gather(`${type}/${n}`).catch((e) => { if (some || e.kind === "missing") there.delete(n); })));
+    const told = some && !there.size ? asked : there; // none that can be read is never told as none: that would be an empty backup
+    return names.filter((n) => told.has(n)).map((name) => ({ name, size: told.get(name) }));
   }
   /**
-   * What is lost: of indexes and snapshots the names nobody can make whole, how many are whole backups (snapshots), and whether a data file is there. Throws while any keeper is away or not found: then nothing is
+   * What is lost: of indexes and snapshots the names nobody can make whole, how many are whole backups (snapshots), all indexes, and whether a data file is there. Throws while any keeper is away or not found: then nothing is
    * proven lost.
    */
   async lost() {
     const sure = async () => { const { away } = await this.holdings("data"); if (this.unfound || away.length || !this.keepers().length) throw new KeeperError("unreachable", "Not every keeper can be asked what it has."); };
-    await sure(); const data = new Set((await this.list("data")).map((x) => x.name)), names = []; let backups = 0;
-    for (const type of ["index", "snapshots"]) for (const { name } of await this.list(type)) try { await this.#gather(`${type}/${name}`); } catch (e) { if (e.kind !== "missing") throw e; names.push(name); if (type === "snapshots") backups++; }
-    await sure(); return { names, backups, has: (name) => data.has(name) };
+    await sure(); const list = async (type) => (await this.list(type, { all: true })).map((x) => x.name), names = []; let backups = 0;
+    const snapshots = await list("snapshots"), indexes = await list("index"), data = new Set(await list("data")); // in this order: another machine with the key may be sending, its data first
+    for (const [type, all] of [["index", indexes], ["snapshots", snapshots]]) for (const name of all) try { await this.#gather(`${type}/${name}`); } catch (e) { if (e.kind !== "missing") throw e; names.push(name); if (type === "snapshots") backups++; }
+    await sure(); return { names, backups, indexes, has: (name) => data.has(name) };
   }
   /** What a keeper lists as held, each file under this owner's seal: { files, root, bytes, parts: Map(path => { i, m, n, length }) }. Throws "bad" for one that is not. */
   async shelf(k) {
@@ -254,7 +260,7 @@ export class Spread {
     const STATUS = { missing: 404, full: 507, refused: 403, bad: 400 };
     return http.createServer(async (req, res) => {
       try {
-        const url = new URL(req.url, "http://x"), [, type, name] = /^\/(\w*)\/?([0-9a-f]{64})?$/.exec(url.pathname) ?? [], chunks = [];
+        const url = new URL(req.url, "http://x"), [, type, name] = /^\/(\w*)\/?([0-9a-f]{64})?$/.exec(url.pathname.replace(/^\/left(?=\/)/, "")) ?? [], left = url.pathname.startsWith("/left/"), chunks = [];
         for await (const c of req) chunks.push(c);
         const body = Buffer.concat(chunks), send = (x, status = 200, headers = {}) => { res.writeHead(status, { "content-length": x.length, ...headers }); res.end(req.method === "HEAD" ? undefined : x); };
         if (type === "" && req.method === "POST") { await this.create(); return send(Buffer.alloc(0)); }
@@ -265,7 +271,7 @@ export class Spread {
           return send(Buffer.alloc(0));
         }
         if (type !== "config" && !TYPES.includes(type)) return send(Buffer.alloc(0), 404);
-        if (type !== "config" && !name) return send(Buffer.from(JSON.stringify(await this.list(type))), 200, { "content-type": V2 });
+        if (type !== "config" && !name) return send(Buffer.from(JSON.stringify(await this.list(type, { left }))), 200, { "content-type": V2 });
         if (req.method === "POST") { await this.put(type, name ?? "config", body); return send(Buffer.alloc(0)); }
         if (req.method === "DELETE") return send(Buffer.alloc(0), 403);
         // "Is it there?" is asked of the keepers anew: what is remembered here would hide that they are gone.

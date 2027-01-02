@@ -101,7 +101,7 @@ export class Node {
     const next = { worker: gpu ? this.programs.gpuWorker : "cpu", workers: gpu ? 1 : threads, batchSize: gpu ? 2_000_000_000 : 50_000_000, recipients: Object.fromEntries(chains.map((c) => [c.path, to[c.path] ?? address])) };
     const file = join(this.root, "miner.json"), old = readJSON(file, {});
     if (["worker", "workers", "batchSize", "recipients"].some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]))) {
-      const changed = old.worker !== next.worker || old.workers !== next.workers;
+      const changed = ["worker", "workers", "recipients"].some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k])); // one miner reads whom it pays again only after the next block
       this.#write("miner.json", { ...old, ...next });
       if (changed && this.miner.wanted) await this.miner.stop();
     }

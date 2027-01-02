@@ -293,7 +293,7 @@ export class Box {
       if (serve >= 1) await this.api.deliver({ on: true, gigabytes: serve, address: was.tunnel === false ? was.at : "" }); else if (was.on) await this.api.deliver({ on: false });
     },
     /** Whether this machine works for its name while it shares. */
-    nameWork: ({ on }) => { this.settings.change((s) => { s.offer.forName = !!on; if (on && !s.offer.nameThreads) s.offer.nameThreads = start("keeper").nameThreads; }); },
+    nameWork: ({ on }) => { this.settings.change((s) => { s.offer.forName = !!on; if (on && !s.offer.nameThreads) s.offer.nameThreads = start("keeper").nameThreads; }); this.#soon(); },
     /** What one other server may owe, by its name on the list; null for what anyone may. */
     trust: ({ id, coin }) => { if (!/^[a-z0-9]{1,200}$/.test(id)) throw new Error("Give its name on the list."); if (coin !== null && !(Number.isSafeInteger(coin) && coin >= 0)) throw new Error("Give a whole number of coin."); this.settings.change((s) => { const l = (s.offer.limits ??= {}); if (coin === null) delete l[id]; else l[id] = coin; }); },
     burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },

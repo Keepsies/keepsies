@@ -54,7 +54,7 @@ other folder with "Add a folder", and press "Protect these". Then it gives you y
 
 ### More than one machine
 
-Install it on each, and on the second choose "Already have a key?" and give the key of the first. Machines
+Install it on each, and on the second choose "Already have a key, or replacing a machine?" and give the key of the first. Machines
 that hold the same key are yours: each finds the others by itself, from behind any router, and any of them
 shows and manages all of them.
 
@@ -124,7 +124,7 @@ go; from a phone or another computer it is downloaded. Nothing you have is repla
 also look through a backup folder by folder, and get a whole folder back.
 
 **If the machine is lost.** Install Keepsies on a new one, choose *Already have a key, or replacing a machine?*, type
-the key, go on, and press *Protect these*: once its node has caught up it finds your old backups and adds to them. If others of your
+the key, go on, and press *Protect these*: once its node has caught up it finds your old backups and adds to them. With nothing on it to protect yet, press *Look for an earlier backup* instead. If others of your
 machines still run, choose *Take the place of* the lost one, and then *Look for my backup*. Your pieces can be
 read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Whole backups…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or

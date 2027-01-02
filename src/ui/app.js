@@ -55,12 +55,12 @@ const HEAD = {
 };
 const pages = {
   files() {
-    const home = s.safety.level === "started" && !s.places.some((p) => p.kind === "network" && p.saved), first = s.safety.level === "none" && s.busy?.what === "backup", earning = !s.busy && !s.storage.late && s.places.find((p) => p.error?.kind === "earning")?.error.message, [head, tone] = first ? [s.busy.sent ? "Your first backup is running" : "Getting your first backup ready", ""] : earning && !s.places.some((p) => p.saved) ? ["Your first backup starts soon", ""] : home ? ["Saved on your own disk only", "warn"] : HEAD[s.safety.level], out = [];
+    const home = s.safety.level === "started" && !s.places.some((p) => p.kind === "network" && p.saved), first = s.safety.level === "none" && s.busy?.what === "backup", earning = !s.busy && !s.storage.late && s.places.find((p) => p.error?.kind === "earning")?.error.message, stale = s.safety.level === "started" && s.places.find((p) => p.kind === "network" && p.saved && p.checked), [head, tone] = stale ? ["Not checked lately", "warn"] : first ? [s.busy.sent ? "Your first backup is running" : "Getting your first backup ready", ""] : earning && !s.places.some((p) => p.saved) ? ["Your first backup starts soon", ""] : home ? ["Saved on your own disk only", "warn"] : HEAD[s.safety.level], out = [];
     out.push(el("section", {}, el("h2", { class: tone }, head),
       !s.keyConfirmed && el("p", {}, `${NAME} keeps copies of your files on other people's machines, locked so that only you can open them. There is no account and no bill.`),
       ...s.safety.reasons.map((r) => el("p", { class: "bad" }, r)), earning && el("p", {}, earning),
       s.safety.level === "safe" && el("p", {}, `Kept by ${s.storage.keepers.length} other people's ${s.storage.keepers.length === 1 ? "machine" : "machines"}, each asked every hour to show that it still has its part.`),
-      home ? el("p", {}, "A fire or a thief would take the disk with this machine. ", s.storage.on ? "A copy away from home is on its way." : button("Keep a copy away from home too", () => call("useNetwork"), { kind: "go" })) : s.safety.level === "started" && el("p", {}, "It counts as safe once the copy was checked where it is kept. That happens by itself, soon after the backup."),
+      home ? el("p", {}, "A fire or a thief would take the disk with this machine. ", s.storage.on ? "A copy away from home is on its way." : button("Keep a copy away from home too", () => call("useNetwork"), { kind: "go" })) : s.safety.level === "started" && el("p", {}, stale ? `The copy was last checked ${ago(stale.checked)}. That is tried again by itself, or press Check under Your copies.` : "It counts as safe once the copy was checked where it is kept. That happens by itself, soon after the backup."),
       first ? el("p", {}, s.busy.step ? `Now ${s.busy.step}.` : "Getting ready…") : s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && !earning && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this machine's Keepsies folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
       s.busy?.sent && progress(s.busy.sent),
       (first || earning) && el("p", { class: "soft" }, "You can close this page. It goes on for as long as this machine is on and awake."),
@@ -68,7 +68,7 @@ const pages = {
     if (!s.keyConfirmed) return [...out, ...(shown.newKey || shown.found ? [keyCard()] : [haveCard(), protectCard()])];
     out.push(protectCard());
     if (s.places.length) out.push(backCard());
-    if (s.started || s.places.length) out.push(networkCard());
+    if (s.started || s.storage.on) out.push(networkCard());
     if (s.places.some((p) => p.saved) || s.disk || (s.places.length && !s.started)) out.push(card("Your copies", el("ul", {}, s.places.map(placeRow)),
       s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("useDisk")))));
     if (s.places.some((p) => p.saved)) out.push(drillCard());
@@ -174,7 +174,7 @@ const WHAT = { backup: "backing up", check: "checking a copy", practise: "a prac
 const lasted = (ms) => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} seconds` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3600_000).toFixed(1)} hours`;
 /** Adds up what there is, behind the page; the sizes it had stay until the new ones are in. */
 /** Whether someone is typing, or has typed a key: then the page is not drawn anew under their hands. */
-const typing = () => main.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea, select") || [...main.querySelectorAll("input[name=key], input[name=end]")].some((x) => x.value);
+const typing = () => main.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea, select") || !s.keyConfirmed && [...main.querySelectorAll("input[name=key], input[name=end]")].some((x) => x.value);
 function weigh() { if (shown.weighing) return; shown.weighing = true; call("weigh").then((w) => { shown.weight = w; }, (e) => { shown.weight ??= { apps: {}, closed: [] }; say(e.message); }).then(() => { shown.weighing = false; if (!typing()) return draw(); }).catch(() => {}); }
 /** A folder as its owner knows it: from their own folder on. */
 const short = (path) => s.home && (path === s.home || path.startsWith(`${s.home}/`)) ? `~${path.slice(s.home.length)}` : path;
@@ -208,9 +208,10 @@ function protectCard() {
         say("Choose the folder in the window that opened. It may be behind this one."); const { name } = await call("pickFolder"); if (name) { say(`${name} is protected.`); weigh(); }
       }))),
     el("p", { class: "total" }, w ? `${size(total)}${s.places.some((p) => p.saved) ? "" : " to protect"}.` : "Adding up what there is…", needs !== null && total > 0 && !s.places.some((p) => p.saved) && (n.coin + (n.credit ?? 0) >= needs ? " This machine has what that takes." : n.earns ? " This machine earns what that takes by itself, with a little work, before it starts." : [" This machine has not earned what that takes yet. ", el("a", { href: "#earn" }, "Share its spare space"), " to earn it."])),
-    !s.started && s.disk && el("p", {}, s.places.some((p) => p.kind === "disk") ? "A copy also goes to the connected disk." : button("Keep a copy on the connected disk too", () => call("useDisk"))),
+    !s.started && s.disk && el("p", {}, s.places.some((p) => p.kind === "disk") ? "Copies go to other people's machines and to the connected disk." : button("Keep a copy on the connected disk too", () => call("useDisk"))),
     !s.started && any && el("p", {}, button("Protect these", protect, { kind: "go" })),
     !s.started && any && el("p", { class: "soft" }, !s.keyConfirmed && "Next you get twelve words to write on paper, so have a pen ready. ", n.earns && "You pay nothing: this machine does a little work for the network instead. That often takes minutes, and can take hours."),
+    !s.started && s.keyConfirmed && !n.on && el("p", {}, button("Look for an earlier backup", async () => { await call("useNetwork"); say("Connecting. Then press Look for my backup, further down."); }), el("span", { class: "soft" }, " For a machine that takes the place of a lost one.")),
     !any && !s.keyConfirmed && el("p", {}, button("Only make my key", protect), el("span", { class: "soft" }, " To share space without backing anything up.")),
     el("p", { class: "soft" }, `Leave out what you could get again, such as films. The settings of ${NAME} itself always go with the rest.`));
 }

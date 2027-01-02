@@ -1,6 +1,6 @@
 // Keeps other people's encrypted pieces for coin (NETWORK.md). An account is a key: it signs each request, and it has an append-only
-// rest-server of its own here and an address that only it is told, so a payment needs no message. Its bill is for the room set
-// aside for it, block by block, and goes on when its credit is used up: who comes back pays what is owed. Nothing at all is
+// rest-server of its own here and an address that only it is told, so a payment needs no message. Its bill is for what this
+// keeper signed that it holds, block by block, and goes on when its credit is used up: who comes back pays what is owed. Nothing at all is
 // done or remembered for one before its first coin: anyone can ask. Without credit nothing more is taken, but what is there can be read until
 // the last promise ends: an owner whose box died must get it back.
 import { createHash, randomBytes } from "node:crypto";
@@ -14,10 +14,10 @@ import { writeFile } from "./files.mjs";
 import { ANSWERS } from "./ledger.mjs";
 import { Kept, freePort, listening } from "./process.mjs";
 import { proxy } from "./proxy.mjs";
-import { Shelf, answers, readRoot, rootOf } from "./shelf.mjs";
+import { Shelf, answers, bytesOf, readRoot, rootOf } from "./shelf.mjs";
 import { collect, income } from "./till.mjs";
 
-const ID = /^[a-z0-9]{1,200}$/, LEAST = 1e6; // bytes of the smallest room
+const ID = /^[a-z0-9]{1,200}$/;
 const refuse = (status, text) => { throw Object.assign(new Error(text), { status }); };
 const folderBytes = (dir) => { let n = 0; if (existsSync(dir)) for (const e of readdirSync(dir, { withFileTypes: true, recursive: true })) if (e.isFile() && e.name !== ".htpasswd") try { n += statSync(join(e.parentPath, e.name)).size; } catch {} return n; };
 
@@ -33,8 +33,10 @@ export class Keeper {
   get height() { return this.count.height; }
   async #now() { this.count.height = await this.money.recent(); return this.height; }
   /** Space not yet anyone's. */
-  free() { return Math.max(0, this.offer.bytes - Object.values(this.accounts).reduce((n, a) => n + a.room, 0)); }
+  free() { return Math.max(0, this.offer.bytes - Object.entries(this.accounts).reduce((n, [id, a]) => n + Math.max(a.used, a.room) + (this.coming.get(id) ?? 0), 0)); }
   #left(id) { const a = this.accounts[id]; return a.received - bill(a, this.height); }
+  /** For how many blocks there has been something here that its owner made no contract for: it costs nothing, so no more is taken then, and it is let go after `hold`. */
+  #loose(id) { const { loose } = this.accounts[id]; return loose === undefined ? 0 : this.height - loose; }
   /** What another keeper has here, and what it is billed a block: its part of the count. */
   credit(peer) { return Object.entries(this.accounts).reduce((n, [id, a]) => n + (a.peer === peer ? this.#left(id) : 0), 0); }
   rate(peer) { return Object.values(this.accounts).reduce((n, a) => n + (a.peer === peer ? per(a) : 0), 0); }
@@ -58,14 +60,13 @@ export class Keeper {
   /** Signs a deal: from `at` on it is this one. */
   #deal(d) { return { ...d, sig: this.money.vouch(dealText(this.money.address, d)) }; }
   /**
-   * What a key asks for: room. For one with nothing here, a signed offer, of which nothing is remembered; shown again as `deal` once it is paid,
-   * it is remembered and its bill begins. For one with room, more of it. word: the request as it was signed, kept so that a new box of its owner's can see what it asked for. as: { id, ...signature } when it is another keeper's own.
+   * For a key with nothing here, a signed offer, of which nothing is remembered; shown again as `deal` once it is paid, it is remembered. No room is kept free for it, and nothing
+   * is billed before `sign`. word: the request as it was signed, kept so that a new box of its owner's can see what it agreed to. as: { id, ...signature } when it is another keeper's own.
    */
-  async open(id, { room, deal, as }, word) {
-    if (!ID.test(id) || (room !== undefined && !(Number.isSafeInteger(room) && room >= LEAST))) refuse(400, "Bad request."); const peer = this.count.whose(as, id), height = await this.#now(), there = this.accounts[id];
+  async open(id, { deal, as }, word) {
+    if (!ID.test(id)) refuse(400, "Bad request."); const peer = this.count.whose(as, id), height = await this.#now(), there = this.accounts[id];
     if (there) {
       if (peer !== there.peer) this.edit(id, (a) => { a.peer = peer; });
-      if (room > there.room && this.offer.on && room - there.room <= this.free()) this.edit(id, (a) => { settle(a, height); a.room = room; a.sig = this.#deal({ ...a, id }).sig; if (word) a.word = word; });
       return this.view(id);
     }
     const address = await this.money.addressFor(id);
@@ -73,14 +74,14 @@ export class Keeper {
       const { hold } = deal; if (deal.address !== address || deal.id !== id || !(height - deal.at <= hold) || !this.money.vouched(this.money.address, dealText(this.money.address, deal), deal.sig ?? {})) refuse(400, "No such offer.");
       const received = await this.money.received(address);
       if (received > 0 || (peer ? this.count.good(peer) : this.limit(id) > 0)) {
-        if (this.accounts[id]) return this.view(id); if (!this.offer.on || deal.room > this.free()) refuse(507, "No room for that here.");
-        const { room, rate, answer, proof } = deal, now = this.#deal({ id, room, rate, answer, hold, proof, address, at: height });
-        this.state.change((s) => { s.accounts[id] = { ...now, peer, word, billed: 0, received, used: 0, since: height, dry: null }; }); await this.#serve(id); return this.view(id);
+        if (this.accounts[id]) return this.view(id); if (!this.offer.on || deal.room !== 0) refuse(507, "No room for that here.");
+        const { rate, answer, proof } = deal, now = this.#deal({ id, room: 0, rate, answer, hold, proof, address, at: height });
+        this.state.change((s) => { s.accounts[id] = { ...now, peer, word, billed: 0, received, used: 0, files: 0, since: height, dry: null }; }); await this.#serve(id); return this.view(id);
       }
       return { deal, held: false, allows: this.#allows(id, peer) };
     }
-    if (!this.offer.on || !(room <= this.free())) refuse(507, "No room for that here.");
-    return { deal: this.#deal({ id, room, rate: this.offer.rate, ...this.promises(), address, at: height }), held: false };
+    if (!this.offer.on || !(this.free() > 0)) refuse(507, "No room for that here.");
+    return { deal: this.#deal({ id, room: 0, rate: this.offer.rate, ...this.promises(), address, at: height }), held: false };
   }
   /** What it promises whoever comes now, and keeps to for them whatever it promises later. */
   promises() { const { answer, hold, proof } = this.offer; return { answer, hold, proof }; }
@@ -98,22 +99,27 @@ export class Keeper {
       const used = folderBytes(this.#folder(id)); this.edit(id, (x) => { x.received = received; x.used = used; }); this.coming.delete(id);
       const good = this.#good(id); if (good ? a.dry !== null : a.dry === null) this.edit(id, (x) => { x.dry = good ? null : height; });
       const { dry, hold, until = 0 } = this.accounts[id]; if (dry !== null && height - dry > hold && until < await this.money.height().catch(() => 0)) await this.close(id); // a slow chain must not make it break its word
+      else if (this.#loose(id) > hold && this.servers.has(id)) { const { shelf } = this.servers.get(id); await shelf.list(); await shelf.trim(this.accounts[id].files ?? 0); this.edit(id, (x) => { delete x.loose; }); }
     }
   }
   async close(id) { await this.#end(this.servers.get(id)); this.servers.delete(id); this.state.change((s) => { delete s.accounts[id]; }); rmSync(this.#folder(id), { recursive: true, force: true }); rmSync(join(this.dir, `${id}.shelf`), { force: true }); }
   /**
-   * Signs a root with an owner that has credit. Until it ends the keeper can be
-   * asked for any block under it; it keeps them until then, paid or not.
+   * The contract: this keeper signs the root of all it holds for an owner that has credit, and from this block on is paid for just that many bytes, as the owner's own
+   * signed request says. Until the root ends the keeper can be asked for any block under it; it keeps them until then, paid or not.
    */
-  sign(id, terms) { const r = this.#signing.then(() => this.#sign(id, terms)); this.#signing = r.catch(() => {}); return r; }
+  sign(id, terms, word) { const r = this.#signing.then(() => this.#sign(id, terms, word)); this.#signing = r.catch(() => {}); return r; }
   #signing = Promise.resolve(); // one at a time: each counts those before it
-  async #sign(id, { files, ...terms }) {
+  async #sign(id, { files, room, deal, ...terms }, word) {
     const a = this.accounts[id]; if (!this.#good(id)) refuse(402, "Out of credit."); const { shelf } = this.servers.get(id), list = await shelf.list();
-    if (!(files > 0 && files <= list.length)) throw new Error("Not so many files.");
+    if (!(files > 0 && files <= list.length)) throw new Error("Not so many files."); if (room !== bytesOf(list, files)) throw new Error("Not so many bytes.");
     if (terms.owner !== id) throw new Error("Bad request."); // the key that has the deal is the one that can ask
     const height = await this.money.height(), good = (a.roots ?? []).filter((u) => u >= height); if (good.length >= this.offer.roots * (1 + (a.hold + a.answer) / this.money.day)) throw new Error("Too many roots.");
     const signed = await this.money.signRoot({ ...terms, files, root: rootOf(list, files), hold: a.hold, answer: a.answer, pay: a.proof }), { until } = readRoot(signed.value);
-    this.edit(id, (x) => { x.until = Math.max(x.until ?? 0, until); x.roots = [...good, until]; }); return signed;
+    this.edit(id, (x) => {
+      x.until = Math.max(x.until ?? 0, until); x.roots = [...good, until]; x.files = Math.max(x.files ?? 0, files); if (files === shelf.files.length && !this.servers.get(id).fresh) delete x.loose;
+      if (room > x.room) { settle(x, this.height); x.room = room; x.sig = this.#deal({ ...x, id }).sig; if (word) x.word = word; }
+    });
+    return { ...signed, deal: this.view(id).deal };
   }
   /** Answers what was asked of it on the chain. One it cannot answer stays there for all to see. */
   async watch() {
@@ -144,18 +150,18 @@ export class Keeper {
         const [, id, rest] = /^\/([a-z0-9]{1,200})\/(.*)$/.exec(path) ?? [], server = this.servers.get(id), a = this.accounts[id];
         if (["account", "shelf", "prove", "sign"].includes(rest)) {
           const t = method === "POST" ? await text() : undefined; if (t === null) return say(413); if (is(mark(t)) !== id) return say(401);
-          if (!a) return say(404); if (rest === "account") return say(200, this.view(id)); if (!server) return say(503); if (rest === "shelf") return say(200, await server.shelf.list());
-          return say(200, rest === "sign" ? await this.sign(id, JSON.parse(t)) : await this.#prove(id, JSON.parse(t)));
+          if (!a) return say(404); if (rest === "account") return say(200, this.view(id)); if (!server) return say(503); if (rest === "shelf") { server.fresh = false; return say(200, await server.shelf.list()); }
+          return say(200, rest === "sign" ? await this.sign(id, JSON.parse(t), { header: req.headers.authorization, body: t, path }) : await this.#prove(id, JSON.parse(t)));
         }
         const length = Number(req.headers["content-length"] ?? NaN); if (!id || is(method === "POST" ? String(length) : "-") !== id) return no(401);
         // Before the first coin there is nothing here; the folders are made with the first file.
         if (!a || !server) return no(!a && rest === "?create=true" ? 200 : a ? 503 : 402);
         // A file must be read whole to answer for it.
         const file = method === "POST" && rest !== "?create=true"; if (file && !(length <= this.offer.largest * 1e6)) return no(413);
-        // 402: out of credit. Its folders may be made, and all of it read.
-        if (file && !this.#good(id)) return no(402);
+        // 402: out of credit, or nothing was signed for what came a day ago. Its folders may be made, and all of it read.
+        if (file && (!this.#good(id) || this.#loose(id) > this.money.day)) return no(402);
         if (file) {
-          const came = this.coming.get(id) ?? 0; if (a.used + came + length > a.room) return no(507); this.coming.set(id, came + length);
+          if (length > this.free()) return no(507); this.coming.set(id, (this.coming.get(id) ?? 0) + length); server.fresh = true; if (a.loose === undefined) this.edit(id, (x) => { x.loose = height; });
           // What is still being written is not signed for: `config` is written in place. Cut off, its last bytes may yet land.
           const { coming } = server.shelf; coming.add(rest); res.on("close", () => { if (res.writableFinished) coming.delete(rest); else setTimeout(() => coming.delete(rest), 5000).unref(); });
         }

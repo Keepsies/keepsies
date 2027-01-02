@@ -13,7 +13,6 @@ export const CHOICES = {
     wanted: [25, "Machines to spread each file over", 1, 255],
     stretch: [2.5, "Times its size a backup takes (more: more machines can be lost, and it costs more)", 1, 255, "any"],
     begin: [3, "Keepers it takes before anything is sent", 1, 255],
-    margin: [10, "Room to pay for beyond what is needed, in percent", 0, MANY],
     away: [3 * DAY, "Blocks a keeper may be away before it is replaced", 1, BLOCKS],
     lateDays: [2, "Days it may have been late with a proof and still be hired", 0, DAYS],
     remember: [90 * DAY, "How many blocks back to count those", 0, BLOCKS],

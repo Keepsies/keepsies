@@ -50,7 +50,10 @@ backup on the network begins with (below, *One key, one backup*).
 - **One file back.** What a person loses is a file, so the page finds one by a part of its
   name in every backup, since a lost file is missing from the newest. It can also be looked
   for by folder and date. It goes where its owner says, by the machine's own folder dialog or
-  as a download. Nothing is replaced: the date is put behind a name that is taken, because
+  as a download. A folder asked for from another device lies in the box's own folder first and is
+  downloaded from there as one zip, stored and not packed, so its length is known and a download
+  that was cut off shows. It is not deleted after that, for someone may be using it there; the
+  page offers to. Nothing is replaced: the date is put behind a name that is taken, because
   the one that is there may be the better one. Reading takes no lock, so it never waits for a
   backup. Every place is looked
   in, since one may have what another never had, and one that does not answer is named. The box's own settings hold the key and are not in any of this. No previews, no

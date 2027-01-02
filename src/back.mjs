@@ -130,7 +130,7 @@ export class Back {
   view() { if (!this.now) return null; const { file, ...now } = this.now; return now; }
   /**
    * Begins to get one back. `where`: asks its owner for a folder; without it, a file waits here to be downloaded, and a folder
-   * goes into this box's own. What comes of it is in view(): { name, app, state: "asking" | "getting" | "done" | "failed", … }.
+   * goes into this box's own, from where it can be downloaded as one zip. What comes of it is in view(): { name, app, state: "asking" | "getting" | "done" | "failed", … }.
    */
   get({ app, path, id }, where) {
     if (this.now && ["asking", "getting"].includes(this.now.state)) throw new Error("It is still getting something back. Wait until that is done.");
@@ -172,13 +172,15 @@ export class Back {
         name = stem + more;
       }
       renameSync(got, join(dir, name)); Object.assign(now, { bytes: folder ? undefined : statSync(join(dir, name)).size, time: snapshot.time });
-      if (waits) { now.id = randomBytes(16).toString("hex"); now.file = join(dir, name); } else { now.name = name; now.where = dir.replace(/(.)\/+$/, "$1"); }
+      if (!to) { now.id = randomBytes(16).toString("hex"); now.file = join(dir, name); now.folder = folder; } if (!waits) { now.name = name; now.where = dir.replace(/(.)\/+$/, "$1"); }
     } finally { this.#sweep(); }
   }
-  /** The file that waits under this id: { path, name }, or null. */
-  waiting(id) { return this.now?.id && this.now.id === id && existsSync(this.now.file) ? { path: this.now.file, name: this.now.name } : null; }
-  /** It was downloaded whole: nothing of it stays here. */
-  taken(id) { if (this.now?.id === id) { rmSync(this.dir, { recursive: true, force: true }); this.now = null; } }
+  /** What waits under this id: { path, name, folder }, or null. */
+  waiting(id) { return this.now?.id && this.now.id === id && existsSync(this.now.file) ? { path: this.now.file, name: this.now.name, folder: this.now.folder } : null; }
+  /** It was downloaded whole: nothing of a file stays here. A folder does, for its owner may be using it where it is. */
+  taken(id) { if (this.now?.id === id && !this.now.folder) { rmSync(this.dir, { recursive: true, force: true }); this.now = null; } }
+  /** Deletes the folder that was got back into this box's own. */
+  drop(id) { if (!this.now?.folder || this.now.id !== id) throw new Error("That is not here any more."); clear(this.now.file); this.now = null; }
   /** Stops getting what is being got, or closes the dialog that asks for a folder. Nothing of it stays. */
   async cancel() { if (this.now && ["asking", "getting"].includes(this.now.state)) { this.stopper.abort(); await this.job; } }
   async stop() { await this.cancel(); rmSync(this.dir, { recursive: true, force: true }); }

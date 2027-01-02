@@ -1,6 +1,7 @@
 // One file or folder back, as a person asks for it, with real restic.
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -29,11 +30,13 @@ test("backups are looked through by folder and date, and hold databases whole an
   const all = await ann.got({ app: "Documents", path: "", id: now.backups[2].id, ask: true }); assert.equal(all.state, "done", all.error); assert.equal(readFileSync(join(desk, "Documents/Taxes/2026/Tax.pdf"), "utf8"), "the tax"); assert.ok(existsSync(join(desk, "Documents/notes.db")));
   assert.match((await ann.call("look", { app: "Documents", path: "nowhere" })).error, /not in this backup/);
 });
-test("without a dialog a file is downloaded, once, and nothing of it stays; a folder goes into the box's own", async () => {
+test("without a dialog a file is downloaded, once, and nothing of it stays; a folder goes into the box's own, and is downloaded as one zip", async () => {
   const [x] = (await ann.call("seek", { name: odd })).found, b = await ann.got({ app: x.app, path: x.path, id: x.versions[0].id }); assert.ok(b.id, JSON.stringify(b)); assert.ok(!JSON.stringify(b).includes(ann.box.data));
   const r = await fetch(`${ann.url}/back/${b.id}`); assert.equal(r.status, 200); assert.equal(decodeURIComponent(r.headers.get("content-disposition").split("''")[1]), odd); assert.equal(await r.text(), "odd");
   await new Promise((r) => setTimeout(r, 50)); assert.equal((await fetch(`${ann.url}/back/${b.id}`)).status, 404); assert.ok(!existsSync(join(ann.box.data, "back")));
   const f = await ann.got({ app: "Documents", path: "Taxes", id: x.versions[0].id }); assert.equal(f.state, "done", f.error); assert.ok(existsSync(join(f.where, f.name, "2026")));
+  for (let i = 0; i < 2; i++) { const z = await fetch(`${ann.url}/back/${f.id}`), to = join(root, `zip${i}`), all = Buffer.from(await z.arrayBuffer()); assert.equal(all.length, Number(z.headers.get("content-length"))); assert.match(z.headers.get("content-disposition"), /Taxes\.zip$/); mkdirSync(to); writeFileSync(join(to, "a.zip"), all); execFileSync("python3", ["-I", "-m", "zipfile", "-e", join(to, "a.zip"), to]); execFileSync("diff", ["-r", join(f.where, f.name), join(to, f.name)]); }
+  assert.ok((await ann.call("dropBack", { id: "x" })).error); assert.ok(existsSync(join(f.where, f.name))); await ann.call("dropBack", { id: f.id }); assert.ok(!existsSync(join(f.where, f.name))); assert.equal((await fetch(`${ann.url}/back/${f.id}`)).status, 404);
   const shut = await make("shut", [], { local: false, chooser: undefined }); assert.equal((await fetch(`${shut.url}/back/${b.id}`)).status, 401); assert.equal((await shut.call("seek", { name: "x" })).status, 401);
 });
 test("the box's own settings, which hold the key, are neither found nor looked at nor got", async () => {

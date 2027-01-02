@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import http from "node:http";
 import { dirname, extname, join, normalize } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { NAME } from "./product.mjs";
 import { NODE_PORT } from "./node.mjs";
 import { pass, proxy } from "./proxy.mjs";
 import { same } from "./box.mjs";
+import { zipped } from "./zip.mjs";
 
 const UI = join(dirname(fileURLToPath(import.meta.url)), "ui");
 /** Which page this is, so that one left open over an update can tell that there is another. */
@@ -61,12 +63,13 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard", home =
         const { origin, cookie, host, ...headers } = req.headers;
         return pass(req, res, `${await box.machines.reach(Number(other[1]), box.machines.key)}${other[2]}`, { ...headers, authorization: `Bearer ${box.machines.token}` }, SLOW.has(other[2]) || other[2].startsWith("/back/") ? 600_000 : undefined);
       }
-      // A file that was got back, once: gone from here when it was sent whole.
+      // What was got back: a file once, for it is gone from here when it was sent whole; a folder as one zip.
       if (path.startsWith("/back/")) {
         if (!signedIn || !own) return send(res, 401, { error: "sign in" });
-        const id = path.slice(6), f = req.method === "GET" && box.back.waiting(id); if (!f) return send(res, 404, { error: "That file is not waiting here any more. Get it back again." });
-        res.writeHead(200, { ...SAFE, "content-type": "application/octet-stream", "content-length": statSync(f.path).size, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}` });
-        createReadStream(f.path).on("error", () => res.destroy()).pipe(res).on("finish", () => box.back.taken(id)); return;
+        const id = path.slice(6), f = req.method === "GET" && box.back.waiting(id); if (!f) return send(res, 404, { error: "That is not waiting here any more. Get it back again." });
+        const zip = f.folder && await zipped(f.path, f.name), name = zip ? `${f.name}.zip` : f.name;
+        res.writeHead(200, { ...SAFE, "content-type": zip ? "application/zip" : "application/octet-stream", "content-length": zip ? zip.length : statSync(f.path).size, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}` });
+        await pipeline(zip ? zip.stream() : createReadStream(f.path), res); return box.back.taken(id);
       }
       if (path.startsWith("/node/")) {
         if (!signedIn || !own) return send(res, 401, { error: "sign in" });

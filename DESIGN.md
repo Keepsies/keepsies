@@ -197,7 +197,9 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   lost while a keeper does not answer: then the page says that the check failed
   and that it is not known yet whether anything is lost. That is trouble, no
   new backup ends it, and it is told like any trouble that lasts; checks, not
-  backups, look into it again, for each backup stays and costs. Nothing is deleted, and a proof can be
+  backups, look into it again, for each backup stays and costs. A
+  check that is good only if a keeper that is away has what the others lack is
+  no good check. Nothing is deleted, and a proof can be
   wrong: a file that can be made whole again counts again, and when more keepers
   are found all that was set aside is looked at anew. `restic repair index`
   would read much of the backup to learn the same. Where an index is lost and

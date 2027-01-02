@@ -68,3 +68,15 @@ test("files that are with keepers that are away are not called lost; a newest ba
   await assert.rejects(backup.practise(place), /newest backup cannot be read/); await assert.rejects(backup.drill(place), /newest backup cannot be read/); assert.equal(backup.due()?.what, "check");
   await box.backup.check(place); assert.ok(now().damage?.proven, JSON.stringify(now())); assert.notEqual(box.backup.safety().level, "safe");
 });
+test("a check that is good only if a keeper that is away has the rest ends no warning; damage noted before this was told apart stays told", async () => {
+  const { box, five, packs, place, spread, st, now } = await twice("short"), { backup } = box; st.network.round = async () => ({ paid: [], dropped: {} }); st.network.show = async () => {};
+  for (const k of five.slice(0, 4)) for (const f of files(k, packs)) rmSync(f); rmSync(join(box.data, "cache"), { recursive: true }); spread.recent.clear();
+  await backup.check(place); assert.ok(now().damage?.proven, JSON.stringify(now()));
+  const { keepers } = spread, away = five[0].id; spread.keepers = () => keepers().map((k) => (k.id === away ? { ...k, url: "http://127.0.0.1:9" } : k));
+  const get = Object.getPrototypeOf(spread).get; spread.get = async (...a) => get.apply(spread, a).catch((e) => { throw Object.assign(e, { kind: "missing" }); });
+  await backup.check(place); assert.ok(now().damage?.proven, JSON.stringify(now())); assert.equal(backup.safety().level, "trouble");
+  // restic reads only what lists the files: of those, all are whole, and of the rest one part is left.
+  const restic = backup.restic; backup.restic = async (at, args, ...more) => { if (args[0] !== "check") return restic.call(backup, at, args, ...more); await spread.list("data"); return { code: 0, out: "" }; };
+  await backup.check(place); assert.ok(now().damage?.proven); assert.ok(now().look); spread.keepers = keepers; spread.silent.clear(); delete spread.get; delete backup.restic;
+  box.state.change((x) => { const p = x.places[place.id]; p.damage = { message: "x", at: 1 }; delete p.look; }); assert.match(backup.issues().map((x) => x.text).join(), /^Part of your backup on the network can no longer be read/); assert.equal(backup.due(Date.now() + 7 * 3.6e6)?.what, "check");
+});

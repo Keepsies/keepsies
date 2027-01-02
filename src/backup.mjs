@@ -281,11 +281,13 @@ export class Backup {
    * keepers are asked for blocks at random every hour, so here the index is enough.
    */
   async check(place) {
-    const { checkParts } = this.settings.value, part = (this.state.value.places[place.id]?.part ?? 0) % checkParts + 1, spread = this.spread(place), newest = Object.values(this.state.value.places[place.id]?.latest ?? {}).filter(Boolean);
+    const { checkParts } = this.settings.value, began = Date.now(), part = (this.state.value.places[place.id]?.part ?? 0) % checkParts + 1, spread = this.spread(place), newest = Object.values(this.state.value.places[place.id]?.latest ?? {}).filter(Boolean);
     try {
       await this.reach(place);
       await this.restic(place, ["check", "--no-cache", ...(place.kind === "disk" ? [`--read-data-subset=${part}/${checkParts}`] : [])]);
       if (spread && newest.length) { const there = new Set((await spread.list("snapshots")).map((x) => x.name)); if (newest.some((n) => !there.has(n))) throw new BackupError("failed", "The newest backup is not there any more."); }
+      // Good only if those that are away have what the others lack: that ends no warning, and is asked again.
+      if (spread?.assumed >= began) { this.log(`check of ${place.name}: good if those that are away have their part`); this.#note(place, (p) => { p.checkTried = Date.now(); p.look = true; }); return; }
       this.#good(place, (p) => { p.part = part; });
       // A backup that is gone as a whole is not missed by restic.
       const { gone = [], lost } = this.state.value.places[place.id]; if (lost && spread) { const { names } = gone.length ? await spread.lost().catch(() => ({ names: gone })) : { names: [] }; this.#note(place, (p) => { if (!gone.some((n) => names.includes(n))) delete p.lost; }); }
@@ -297,7 +299,7 @@ export class Backup {
       const failed = e.kind === "failed"; let proven = !spread;
       if (failed && spread) try {
         await spread.lost(); proven = true; const { damage, lost } = this.state.value.places[place.id] ?? {};
-        if (newest.length && (damage?.done || lost)) { await this.restic(place, ["check", "--no-cache", ...newest]); this.#good(place, (p) => { p.lost = { at: damage?.at ?? lost.at }; }); return; }
+        if (newest.length && (damage?.done || lost)) { const from = Date.now(); await this.restic(place, ["check", "--no-cache", ...newest]); if (spread.assumed >= from) throw new BackupError("unreachable", "Not every keeper can be asked what it has."); this.#good(place, (p) => { p.lost = { at: damage?.at ?? lost.at }; }); return; }
       } catch (x) { e = x; }
       const { kind, found, of } = e, damaged = failed || ["gone", "unfound"].includes(kind);
       this.log(`check of ${place.name}: ${e.message}`);
@@ -424,8 +426,8 @@ export class Backup {
       const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "wrongKey", "coin", "few"].includes(p.error.kind);
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
       if (p.damage?.of) list.push({ key: `${id} unfound`, text: ofAll(p.damage), patient: true });
-      if (p.damage && !p.damage.of && !p.damage.proven && kind !== "disk") list.push({ key: `${id} unsure`, text: "The last check of your backup on the network failed, and not every machine that keeps it answers. Whether some of it is lost is not known yet. The files on this machine are fine, and you need do nothing: it is checked again by itself every few hours.", patient: true });
-      else if (p.damage && !p.damage.of) list.push({ key: `${id} damage`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. The files on this machine are fine. But if you lost it now, some of them might not come back${kind === "disk" ? ", and a new backup may not mend that" : ". What is still on this machine is sent again by itself, and this message goes once that is done and checked"}. Keep another copy of what matters, such as on a disk.` });
+      if (p.look && p.damage && !p.damage.of && !p.damage.proven) list.push({ key: `${id} unsure`, text: "The last check of your backup on the network failed, and not every machine that keeps it answers. Whether some of it is lost is not known yet. The files on this machine are fine, and you need do nothing: it is checked again by itself every few hours.", patient: true });
+      else if (p.damage && !p.damage.of) list.push({ key: `${id} damage`, instead: `${id} unsure`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. The files on this machine are fine. But if you lost it now, some of them might not come back${kind === "disk" ? ", and a new backup may not mend that" : ". What is still on this machine is sent again by itself, and this message goes once that is done and checked"}. Keep another copy of what matters, such as on a disk.` });
       // A copy that waits for coin this machine is earning is no trouble yet: Storage.issues says when it takes too long.
       else if (p.error && p.error.kind !== "earning" && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
       if (p.saved && (!p.damage || p.damage.of) && now - p.saved > this.#stale()) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });

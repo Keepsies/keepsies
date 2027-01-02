@@ -335,7 +335,7 @@ function networkCard() {
 }
 function placeRow(p) {
   return el("li", {}, el("h3", {}, p.name), el("p", { class: "soft" }, !p.saved && old()?.backups && p.kind === "network" ? "Holds your earlier backup, and nothing of this machine yet." : `Saved ${ago(p.saved)}. Checked ${ago(p.checked)}. Practice restore ${ago(p.practised)}.`),
-    p.damage && !p.damage.of && el("p", { class: "bad" }, p.kind === "disk" ? "Damaged." : p.damage.proven ? "Part of it can no longer be read." : "The last check failed. It is checked again by itself."),
+    p.damage && !p.damage.of && el("p", { class: "bad" }, p.kind === "disk" ? "Damaged." : p.damage.proven || !p.look ? "Part of it can no longer be read." : "The last check failed. It is checked again by itself."),
     el("div", { class: "acts" },
       button("Check", () => call("check", { id: p.id })),
       p.kind === "disk" && button("Delete old backups", () => call("tidy", { id: p.id }), { ask: "Keeps 7 daily, 4 weekly and 12 monthly backups. Go on?" })),

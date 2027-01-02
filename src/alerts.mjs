@@ -17,6 +17,7 @@ const encodeHeader = (t) => /^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${Buffer.f
  * What to say now. `known` is what was seen before: { key: { since, told, text } }.
  * A patient issue, such as keepers being away, is told once it has lasted
  * `tellAfter` days; any other at once; and each again every `tellAgain`.
+ * One that takes the place of another (`instead`: its key) does not make that one solved.
  * Returns { known, tell: [text], fixed }: `known` as it is once that is sent.
  */
 export function news(known, issues, now = Date.now(), { tellAfter, tellAgain } = start("alerts")) {
@@ -27,6 +28,6 @@ export function news(known, issues, now = Date.now(), { tellAfter, tellAgain } =
     if (due) tell.push(text);
     next[key] = { since: was.since, told: due ? now : was.told, text };
   }
-  const gone = Object.entries(known).filter(([key, k]) => k.told && !next[key]);
+  const gone = Object.entries(known).filter(([key, k]) => k.told && !next[key] && !issues.some((x) => x.instead === key));
   return { known: next, tell, fixed: gone.map(([, k]) => k.text) };
 }

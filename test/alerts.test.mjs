@@ -10,3 +10,7 @@ test("damage is told at once, once, then weekly, then solved", () => {
 test("a keeper that is off for a night is not worth a message", () => {
   assert.deepEqual(story([[0, [off]], [10, [off]], [11, []], [20, [off]], [43, [off]], [44, [off]]]), ["", "", "", "", "", "off"]);
 });
+test("trouble that turns into worse is not told as solved", () => {
+  const { known } = news({}, [{ key: "a", text: "not known yet" }], 1e12); assert.deepEqual(news(known, [{ key: "b", instead: "a", text: "lost" }], 1e12 + 1), { known: { b: { since: 1e12 + 1, told: 1e12 + 1, text: "lost" } }, tell: ["lost"], fixed: [] });
+  assert.deepEqual(news(known, [], 1e12 + 1).fixed, ["not known yet"]);
+});

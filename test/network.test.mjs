@@ -9,7 +9,7 @@ import { Count } from "../src/count.mjs";
 import { SETTINGS, STATE } from "../src/defaults.mjs";
 import { Store } from "../src/files.mjs";
 import { coinKey } from "../src/identity.mjs";
-import { Network, draw, usualRate } from "../src/network.mjs";
+import { Network, draw, fixed, usualRate } from "../src/network.mjs";
 import { Storage } from "../src/storage.mjs";
 import { town } from "./town.mjs";
 
@@ -18,6 +18,18 @@ test("coin burned is the chance to be hired: a name split in ten gains nothing, 
   const one = count([...honest, { id: "x", burned: 200 }]), ten = count([...honest, ...Array.from({ length: 10 }, (_, i) => ({ id: `x${i}`, burned: 20 }))]);
   assert.ok(Math.abs(one - 0.2) < 0.03 && Math.abs(ten - 0.2) < 0.03, `${one} ${ten}`);
   assert.deepEqual(draw([{ id: "a", burned: 0 }]), []);
+});
+test("names that never leave do not fill an owner's places as others come and go", () => {
+  const N = 25, held = (chance, owner) => {
+    let honest = Array.from({ length: 80 }, (_, i) => ({ id: `h${owner} ${i}`, burned: 10 })); const stay = Array.from({ length: 80 }, (_, i) => ({ id: `x${owner} ${i}`, burned: 2.5 })), mine = new Map(draw([...honest, ...stay], chance).slice(0, N).map((e) => [e.id, e]));
+    for (let gone = 0; gone < 400; gone++) { const i = gone % 80; mine.delete(honest[i].id); honest = honest.with(i, { id: `h${owner} ${80 + gone}`, burned: 10 }); for (const e of draw([...honest, ...stay].filter((x) => !mine.has(x.id)), chance).slice(0, N - mine.size)) mine.set(e.id, e); }
+    return [...mine.keys()].filter((id) => id[0] === "x").length / N;
+  }, mean = (f) => Array.from({ length: 40 }, (_, i) => f(i)).reduce((a, b) => a + b) / 40;
+  const own = mean((i) => held(fixed(`owner ${i}`), i)), anew = mean((i) => held(undefined, i)); assert.ok(own < 0.36, `${own} of the places with 20% of the coin`); assert.ok(anew > 0.5, `${anew} when drawn anew each time`);
+});
+test("the same words put keepers in the same order on a new machine, and others in another", () => {
+  const list = Array.from({ length: 30 }, (_, i) => ({ id: `k${i}`, burned: 1 + i % 3 })), net = (recoveryKey, machine = 0) => draw(list, new Network({ ledger: {}, recoveryKey, machine, state: { value: { members: {} } }, bytes: 1 }).chance).map((e) => e.id);
+  const [a, b] = [newKey(), newKey()]; assert.deepEqual(net(a), net(a)); assert.notDeepEqual(net(a), net(b)); assert.notDeepEqual(net(a), net(a, 1));
 });
 test("the usual rate is not moved by names without coin behind them", () => {
   const list = [{ rate: 5, burned: 10 }, { rate: 6, burned: 10 }, { rate: 7, burned: 10 }];

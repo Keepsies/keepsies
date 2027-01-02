@@ -3,11 +3,11 @@
 // for all to see, for what it could not show. One that is silent for longer than it promised to take is asked there at once:
 // a promise to be quick is worth no more than what happens when it is broken. It pays by its own
 // count, never by a keeper's word.
-import { randomInt } from "node:crypto";
+import { createHmac, randomInt } from "node:crypto";
 import { start } from "./choices.mjs";
 import { Count } from "./count.mjs";
 import { FRESH, asker, bill, cost, dealText, mark, near, per, plain, settle, signed } from "./deal.mjs";
-import { sealKey } from "./identity.mjs";
+import { orderKey, sealKey } from "./identity.mjs";
 import { PROOF, mayTake, rootOf } from "./shelf.mjs";
 import { Spread, codeFor, pick } from "./spread.mjs";
 
@@ -21,11 +21,17 @@ export const times = (keepers, wanted, stretch) => { const { m, n } = codeFor(Ma
  * An order to hire in, drawn by chance: twice the coin burned is twice the
  * chance to come next. So many false names win nothing over one, and to hold most
  * of anyone's parts takes about half of all the coin ever burned. None burned, no chance.
+ * chance: a number from 0 to 1 for each.
  */
-export function draw(list, random = Math.random) {
+export function draw(list, chance = Math.random) {
   // The smallest of -log(u)/weight comes first with chance weight / all weights.
-  return list.filter((e) => e.burned > 0).map((e) => [-Math.log(1 - random()) / e.burned, e]).sort(([a], [b]) => a - b).map(([, e]) => e);
+  return list.filter((e) => e.burned > 0).map((e) => [-Math.log(1 - chance(e.id)) / e.burned, e]).sort(([a], [b]) => a - b).map(([, e]) => e);
 }
+/**
+ * One chance for each name, always the same for this key, that nobody else can know. Drawn anew for each place that falls free, names that never leave would
+ * fill them all in time, as each place is another try. So a name has one try with an owner, and another costs coin burned again.
+ */
+export const fixed = (key) => (id) => createHmac("sha256", key).update(id).digest().readUIntBE(0, 6) / 2 ** 48;
 /** The rate that half the burned coin stands at or below. Coin buys a chance to be hired, not any price. */
 export function usualRate(list) {
   const by = list.filter((e) => e.burned > 0).sort((a, b) => a.rate - b.rate), half = by.reduce((n, e) => n + e.burned, 0) / 2; let sum = 0;
@@ -37,7 +43,7 @@ export class Network {
   /** state: { members: { id: { at, deal, since, paid, sent, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why } }; deal: as its keeper signed it, with what was billed. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. count: this box's with the keepers it knows by name. With it each keeper is told which one this owner is, and what is kept for it in return costs no coin. */
   constructor({ ledger, recoveryKey, machine = 0, state, bytes, reach = async (at) => at, not = [], count = new Count(), log = () => {}, ...wants }) {
     this.spread = new Spread({ keepers: () => this.keepers(), known: () => new Set([this.members, this.state.value.dropped, this.state.value.left ?? {}].flatMap(Object.keys)).size, seal: sealKey(recoveryKey, machine), log });
-    Object.assign(this, WANTS, wants, { ledger, state, bytes, reach, not, log, urls: new Map() }); this.count = count;
+    Object.assign(this, WANTS, wants, { chance: fixed(orderKey(recoveryKey, machine)), ledger, state, bytes, reach, not, log, urls: new Map() }); this.count = count;
   }
   #count; #keys = new Map();
   get count() { return this.#count; }
@@ -126,14 +132,14 @@ export class Network {
   short() { return Math.max(0, this.fast - Object.values(this.members).filter((m) => this.#quick(m.deal)).length); }
   #hireable(all) { const most = this.#most(all); return all.filter((e) => this.suits(e) && !this.members[e.id] && !this.state.value.dropped[e.id] && e.rate <= most(e) && e.free >= LEAST); }
   /**
-   * Hires, by a draw, until there are as many keepers as parts and room for
+   * Hires, in its own order, until there are as many keepers as parts and room for
    * `bytes`, however much that is. More data later is more keepers, or more room with
    * those there are; nothing moves.
    * Returns the bytes there is no room for.
    */
   async fill(all) {
     all ??= await this.#list(); let free = this.#hireable(all); if (this.apart?.()) { const fresh = await Promise.all(free.map((e) => this.#isNew(e))); free = free.filter((_, i) => fresh[i]); }
-    const most = this.#most(all), drawn = draw(free), first = this.fast ? drawn.filter((e) => this.#quick(e)).slice(0, this.short()) : [];
+    const most = this.#most(all), drawn = draw(free, this.chance), first = this.fast ? drawn.filter((e) => this.#quick(e)).slice(0, this.short()) : [];
     // The quick ones first; past those, one is hired for what it costs beside the slow.
     const list = [...first, ...drawn.filter((e) => !first.includes(e) && e.rate <= most(e, false))];
     const count = () => Object.keys(this.members).length, many = Math.min(this.wanted, count() + list.length), left = () => this.bytes * this.#spare * this.times(Math.max(many, count())) - this.room();

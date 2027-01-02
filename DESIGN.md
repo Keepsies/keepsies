@@ -170,6 +170,10 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   known, and nothing about it need be written down anywhere.
 - **Any amount.** More data is more keepers, each holding what it has room for. Nothing
   stored has to move when one joins.
+- **As safe later as it was meant to be** (`repair` in `src/spread.mjs`, 2027-01-01). A file is cut for the keepers there are. What was sent to the first three was lost with those three,
+  though there were 25 by then, and the page said any 10 of 25 were enough. Now, whenever keepers come or go, a file that bears less than one sent today would gets more parts: the gaps filled,
+  or cut anew for the keepers that have none of it, whichever bears more. Keepers delete nothing, so the first copies stay and are paid for; the file takes more room than 2.5 times, in return for never being less safe on the way.
+  The page shows what was counted on the keepers' own signed shelves, never what the code would give. A repair that found no room, or a keeper only just hired, is tried again after an hour, also after a restart; before, it was not.
 - **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list
   whether it knows that key. Nothing public says who stores what, and two keepers

@@ -98,7 +98,7 @@ export class Box {
     await this.alert();
     if (!this.busy && this.storage.mend) return this.job("mend", null, () => this.storage.repair());
     const due = !this.busy && (this.#earned() ?? this.backup.due(Date.now(), allowed));
-    if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.backup.backUp(o) : this.backup[due.what](due.place));
+    if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.#backUp(o) : this.backup[due.what](due.place));
     else if (!this.busy && this.#seeks()) this.job("find", null, () => this.#find());
     if (!this.looking && this.#seeksApart()) this.looking = this.#findApart().catch((e) => this.log(`an earlier backup: ${e.message}`)).finally(() => { this.looking = null; });
   }
@@ -139,6 +139,8 @@ export class Box {
     finally { this.alerting = false; }
   }
   /** Runs one long job at a time, behind the answer to the request that asked for it. */
+  /** A backup, and a count of how well it is kept when there is none yet. */
+  async #backUp(o) { const r = await this.backup.backUp(o); if (this.storage.begun && this.storage.bears === null) try { await this.storage.repair(); } catch (e) { this.log(`count: ${e.message}`); } return r; }
   job(what, place, work) {
     if (this.busy) throw new Error("It is busy with something else. Try again when that is done.");
     this.busy = { what, place: place?.name, since: Date.now() };
@@ -319,7 +321,7 @@ export class Box {
     choose: ({ group, ...given }) => { if (["keeper", "network"].includes(group)) throw new Error("No such settings."); const now = chosen(group, given); this.settings.change((s) => { Object.assign(s, now); }); this.#soon(); },
     weigh: () => this.backup.weigh(),
     /** The first one is the owner's to start, once they have seen what it will send. From then on it is daily. */
-    backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down your key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, (o) => this.backup.backUp(o)); },
+    backUp: () => { if (!this.settings.value.keyConfirmed) throw new Error("Write down your key first."); this.settings.change((s) => { s.started = true; }); this.job("backup", null, (o) => this.#backUp(o)); },
     check: ({ id }) => { const p = this.#place(id); this.job("check", p, () => this.backup.check(p)); },
     practise: ({ id }) => { const p = this.#place(id); this.job("practise", p, () => this.backup.practise(p)); },
     /** The key is typed from paper: a drill that used the one kept here would not show that the paper is right. */

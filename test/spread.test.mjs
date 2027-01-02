@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,6 +74,22 @@ test("more than any keeper has room for: spread over 30 small ones, 15 may go, a
   for (const k of keepers.slice(0, 5)) await k.stop(); now.splice(0, 5);
   const r = await spread.repair(); assert.ok(r.made > 0); assert.equal(r.short, 0); assert.equal((await spread.repair()).made, 0);
   for (const k of now.slice(0, 10)) await k.stop(); await same((await open(now.slice(10))).restic);
+});
+test("what was sent when there were three keepers is as safe as the rest once there are more, and how many may fail is counted", async (t) => {
+  const at = mkdtempSync(join(root, "few-")), all = await Promise.all(Array.from({ length: 12 }, (_, i) => keeper(at, `k${i}`))), now = all.slice(0, 3), spread = new Spread({ keepers: () => now, seal }), early = randomBytes(1e6), late = randomBytes(1e6), key = randomBytes(100), name = (b) => createHash("sha256").update(b).digest("hex");
+  await spread.create(); await spread.begin({ config: randomBytes(100), keys: { [name(key)]: key } }); await spread.put("data", name(early), early);
+  assert.deepEqual(await spread.repair(), { made: 0, short: 0, bears: 2 }); const few = now.slice();
+
+  now.push(...all.slice(3)); await Promise.all(now.slice(3).map((k) => new Spread({ keepers: () => [k], seal }).create())); await spread.put("data", name(late), late);
+  const r = await spread.repair(); assert.equal(r.short, 0); assert.ok(r.made > 0); assert.ok(r.bears >= spread.bears(12), `${r.bears} of 12`); assert.equal((await spread.repair()).made, 0, "once");
+  // Those three gone, and as many more as it says in all.
+  const left = now.filter((k) => !few.includes(k)).slice(r.bears - 3), then = new Spread({ keepers: () => left, seal }); for (const b of [early, late]) assert.deepEqual(await then.get("data", name(b)), b); await then.get("config");
+  // One whole copy beside a few parts of the other way is enough, whichever answers first.
+  for (const one of few) for (const k of left) assert.deepEqual(await new Spread({ keepers: () => [one, k], seal }).get("data", name(early)), early);
+  // Some are replaced: the gaps are filled, which bears as much here as a new cut for those that came, and takes less.
+  const six = all.slice(0, 6), other = randomBytes(1e6); await new Spread({ keepers: () => six, seal }).put("data", name(other), other); const after = all.slice(4); await new Spread({ keepers: () => after, seal }).repair();
+  const holds = (await Promise.all(after.map((k) => spread.shelf(k)))).map((x) => x.parts.get(`data/${name(other)}`)); assert.deepEqual(holds.filter(Boolean).map((h) => h.m), Array(6).fill(2));
+  const quiet = new Spread({ keepers: () => [...now, { id: "gone", url: "http://127.0.0.1:9/" }], seal }); assert.equal((await quiet.repair()).bears, null, "not known while one says nothing");
 });
 test("a keeper that alters or drops what it holds is found out, and what it gives back is never used", async (t) => {
   const { keepers, now, open, same, spread } = await backedUp(t);

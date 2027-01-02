@@ -143,7 +143,7 @@ export class Backup {
   async restic(place, args, options = {}) {
     // On a slow line a file takes a while to reach every keeper; restic would begin it again after five minutes.
     const began = Date.now(), r = await run(this.program, place.kind === "disk" ? args : [...args, "--stuck-request-timeout", "1h"], { env: this.#env(place, options.left), ...options });
-    if (args[0] === "snapshots" && r.code === 0 && this.settings.value.places.some((p) => p.id === place.id) && !!this.state.value.places[place.id]?.partly !== !!options.left) this.#note(place, (p) => { if (options.left) p.partly = true; else delete p.partly; });
+    if (args[0] === "snapshots" && r.code === 0 && this.settings.value.places.some((p) => p.id === place.id) && !!this.state.value.places[place.id]?.partly !== !!options.left) this.#note(place, (p) => { if (options.left) { p.partly = true; if (p.saved) p.look = true; } else delete p.partly; });
     if (r.code === 0 || options.accept?.includes(r.code)) return r;
     const said = r.err.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 400);
     if (/HTTP response \(507\)/.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
@@ -424,8 +424,8 @@ export class Backup {
       const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "wrongKey", "coin", "few"].includes(p.error.kind);
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
       if (p.damage?.of) list.push({ key: `${id} unfound`, text: ofAll(p.damage), patient: true });
-      if (p.damage && !p.damage.of && !p.damage.proven && kind !== "disk") list.push({ key: `${id} unsure`, text: "The last check of your backup on the network failed, and not every machine that keeps it answers. Whether some of it is lost is not known yet. The files on this machine are fine, and it is checked again by itself.", patient: true });
-      else if (p.damage && !p.damage.of) list.push({ key: `${id} damage`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. The files on this machine are fine. But if you lost it now, some of them might not come back${kind === "disk" ? ", and a new backup may not mend that" : ". What is lost and still on this machine is sent again by itself"}. Keep another copy of what matters, such as on a disk.` });
+      if (p.damage && !p.damage.of && !p.damage.proven && kind !== "disk") list.push({ key: `${id} unsure`, text: "The last check of your backup on the network failed, and not every machine that keeps it answers. Whether some of it is lost is not known yet. The files on this machine are fine, and you need do nothing: it is checked again by itself every few hours.", patient: true });
+      else if (p.damage && !p.damage.of) list.push({ key: `${id} damage`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. The files on this machine are fine. But if you lost it now, some of them might not come back${kind === "disk" ? ", and a new backup may not mend that" : ". What is still on this machine is sent again by itself, and this message goes once that is done and checked"}. Keep another copy of what matters, such as on a disk.` });
       // A copy that waits for coin this machine is earning is no trouble yet: Storage.issues says when it takes too long.
       else if (p.error && p.error.kind !== "earning" && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
       if (p.saved && (!p.damage || p.damage.of) && now - p.saved > this.#stale()) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });

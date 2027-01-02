@@ -1,0 +1,37 @@
+// Trouble in a window of the machine's own, for an owner who gave no address and does not look at the page.
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Box } from "../src/box.mjs";
+import { serve } from "../src/server.mjs";
+
+const root = mkdtempSync(join(tmpdir(), "screen-")), shown = join(root, "shown"), answer = join(root, "answer"), program = join(root, "window"), boxes = [], DAY = 86400e3;
+writeFileSync(program, `#!/bin/sh\nprintf '%s|' "$@" >> "${shown}"\nwhile [ ! -e "${answer}" ]; do sleep 0.05; done\nread c < "${answer}"; rm "${answer}"; exit $c\n`); chmodSync(program, 0o755);
+const windows = () => (existsSync(shown) ? readFileSync(shown, "utf8") : ""), until = async (is) => { for (let i = 0; i < 200 && !is(); i++) await new Promise((r) => setTimeout(r, 25)); assert.ok(is()); };
+const opens = async (b) => { rmSync(shown, { force: true }); await b.tick(); await until(windows); return windows(); };
+const quiet = async (b) => { rmSync(shown, { force: true }); await b.tick(); await new Promise((r) => setTimeout(r, 200)); assert.equal(windows(), ""); };
+const answers = async (b, code = 0) => { writeFileSync(answer, `${code}\n`); await until(() => !b.alerting); };
+async function make(trouble, more) {
+  const box = new Box({ data: join(root, "box"), apps: join(root, "none"), local: true, withNode: false, webPort: 9, log: () => {}, reach: async () => "http://127.0.0.1:9", screen: (title, text) => [program, title, text], ...more }); await box.start(); clearInterval(box.timer); clearTimeout(box.soon);
+  box.backup.issues = () => trouble; box.storage.issues = () => []; const page = serve(box); await new Promise((r) => page.listen(0, "127.0.0.1", r)); boxes.push({ box, page });
+  return { box, call: async (what, args = {}) => (await fetch(`http://127.0.0.1:${page.address().port}/api/${what}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) })).json() };
+}
+after(async () => { for (const { box, page } of boxes) { await box.stop(); page.closeAllConnections(); page.close(); } rmSync(root, { recursive: true, force: true }); });
+
+test("trouble opens a window; nothing waits for its answer, and it counts as told only once answered, also over a restart", async () => {
+  const trouble = [{ key: "a", text: 'The disk "x" is $(full)' }], first = await make(trouble), { box } = first;
+  assert.equal(await opens(box), 'My machine: needs your attention|The disk "x" is $(full)|'); await quiet(box); assert.equal((await first.call("status")).alerts.error, null);
+  await box.stop(); const next = await make(trouble), b = next.box; await opens(b); await answers(b); await quiet(b);
+  b.state.change((s) => { s.alerts.a.told -= 8 * DAY; }); await opens(b); // the same again after a while
+  trouble.push({ key: "b", text: "And worse" }); await b.tick(); await until(() => !b.alerting); assert.match(await opens(b), /full.*And worse/s);
+  trouble.length = 0; await b.tick(); await until(() => !b.alerting); await quiet(b); // solved while it was open
+  trouble.push({ key: "c", text: "Away", patient: true }); await quiet(b); b.state.change((s) => { s.alerts.c.since -= 2 * DAY; }); assert.match(await opens(b), /Away/);
+  await answers(b, 1); assert.match((await next.call("status")).alerts.error, /did not open/); await opens(b);
+  assert.ok((await next.call("alerts", { kind: "ntfy", url: "" })).error); assert.equal((await next.call("alerts", { kind: "off" })).error, undefined); await until(() => !b.alerting); await quiet(b);
+  trouble.push({ key: "d", text: "New" }); await quiet(b); await next.call("alerts", { kind: "screen" }); assert.match(await opens(b), /New/);
+});
+test("a machine that can open no window says so, and keeps trouble on its page", async () => {
+  const { box, call } = await make([{ key: "a", text: "x" }], { screen: null, data: join(root, "other") }); await quiet(box); assert.equal((await call("status")).alerts.screen, false); assert.ok((await call("alerts", { kind: "screen" })).error);
+});

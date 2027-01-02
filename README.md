@@ -113,7 +113,8 @@ page says which app has none.
 its folders weigh. You pay for films, downloads and
 camera footage for as long as they are there; an app's settings and your own files are what matter.
 
-**Alerts.** Under **Settings**, give an [ntfy](https://ntfy.sh) address, or a
+**Alerts.** On a Mac, trouble opens a window that stays until you answer it. To hear
+of it on a phone, or from a server, go to **Settings** and give an [ntfy](https://ntfy.sh) address, or a
 webhook such as Home Assistant's, which gets `{"title", "message", "ok"}` as JSON.
 Damage, too few keepers or too little coin is told at once; keepers that do not answer,
 after a day. **A box that has died cannot say so**: nobody tells you yet.

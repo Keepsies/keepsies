@@ -187,6 +187,12 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   found, and the others are looked for at once. Not seen: a file cut for fewer than there are keepers (`wanted`), when those found are as many as it was cut for; and a
   new machine that found one and then hired others, who hold none of it. It is trouble like a loss and stays until a check is good: only the words differ.
   A new backup may mend what was damaged, so a check follows it at once.
+- **Trouble opens a window on a Mac** (2027-01-02), for an owner who gave no address
+  and does not look at the page. Not a notification: that needs a permission, is
+  gone after seconds, and one that was not delivered gives no error. The window
+  needs none and stays. Nothing waits for it, and it takes no keyboard from
+  anybody. It counts as told once answered; when what it says is no longer so it
+  closes. That trouble has ended is not told in a window.
 - **What was lost and is still here is sent again** (2027-01-02). restic takes
   what its indexes name for stored, so after a loss every later backup says
   "saved" and sends none of it. After a proven loss Keepsies writes each index

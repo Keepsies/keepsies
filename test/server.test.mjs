@@ -77,7 +77,7 @@ test("a backup to the network, a restore and a fire drill, all from the page", a
     const files = readdirSync(s.last.result.path, { recursive: true }); assert.ok(files.some((f) => f.endsWith(x.app === "notes" ? "a.txt" : "settings.json")), files.join()); }
   assert.equal(readFileSync(join(root, "ann/apps/notes/a.txt"), "utf8"), "remember");
   assert.match((await ann.call("drill", { id: s.places[0].id, key: "legal winner thank year wave sausage worth useful legal winner thank yellow" })).error, /not this machine's key/);
-  assert.match((await ann.call("drill", { id: s.places[0].id, key: key.replace(/^\w+/, "keepsies") })).error, /12 words/, "a misspelt word is said to be one");
+  assert.match((await ann.call("drill", { id: s.places[0].id, key: key.replace(/^\w+/, "keepsies") })).error, /"keepsies" is not a word/, "a misspelt word is said to be one");
   await ann.call("drill", { id: s.places[0].id, key: key.toUpperCase() }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
   assert.deepEqual([s.places[0].drill.apps.sort(), s.places[0].drill.failed, s.places[0].drill.gaps], [["This machine's settings", "notes"], [], []]);
 });
@@ -85,6 +85,24 @@ test("a lost box comes back from the network with only the key on paper", async 
   const key = ann.box.settings.value.recoveryKey, fresh = await make("ann2"); await fresh.call("pair", { code: fresh.box.code });
   await fresh.call("useKey", { key: key.toLowerCase().replaceAll("-", " ") }); await fresh.call("useNetwork"); await fresh.call("find"); let s = await settled(fresh); assert.equal(s.last.result, 3, s.last.error);
   const id = s.places[0].id, { snapshots } = await fresh.call("snapshots", { id }); await fresh.call("restore", { id, snapshot: snapshots.find((x) => x.app === "notes").id }); s = await settled(fresh); assert.equal(readFileSync(join(s.last.result.path, "a.txt"), "utf8"), "remember");
+});
+test("a machine given the key of a lost one finds its backup by itself, says how recent it is, and gives a file back before it has one of its own", async () => {
+  const key = ann.box.settings.value.recoveryKey, heir = await make("heir", { local: true, reach: async () => "http://127.0.0.1:9" }); assert.equal((await heir.call("join", { key })).first, true);
+  assert.deepEqual((await heir.call("status")).old, {}, "it says it is looking"); await heir.box.tick(); let s = await settled(heir);
+  assert.equal(s.last.what, "find"); assert.equal(s.old.found, 3, s.last.error); assert.ok(s.old.backups > 0 && s.old.apps.includes("notes"), JSON.stringify(s.old)); assert.equal(s.started, false); assert.equal(s.safety.level, "none", "found is not backed up");
+  const id = s.places[0].id, { snapshots } = await heir.call("snapshots", { id }); assert.equal(s.old.newest, snapshots[0].time);
+  await heir.call("restore", { id, snapshot: snapshots.find((x) => x.app === "notes").id }); s = await settled(heir); assert.equal(readFileSync(join(s.last.result.path, "a.txt"), "utf8"), "remember");
+});
+test("a search for an old backup that fails waits an hour, and never holds up the first backup", async (t) => {
+  const key = ann.box.settings.value.recoveryKey, heir = await make("heir2", { local: true, reach: async () => "http://127.0.0.1:9" }); await heir.call("join", { key });
+  let reads = 0; const { backup } = heir.box; t.mock.method(backup, "snapshots", async () => { reads++; throw new Error("Too many keepers are away."); });
+  for (let i = 0; i < 3; i++) { await heir.box.tick(); await settled(heir); } assert.equal(reads, 1); let s = await heir.call("status"); assert.match(s.old.error, /are away/);
+  heir.box.state.change((st) => { st.old.at -= 3600_000; }); await heir.box.tick(); await settled(heir); assert.equal(reads, 2, "an hour later it looks again");
+  heir.box.state.change((st) => { st.old.at = 0; }); heir.box.settings.change((st) => { st.started = true; }); await heir.box.tick(); s = await settled(heir); assert.equal(s.last.what, "backup");
+});
+test("a machine that finds no backup with its key says so", async () => {
+  const none = await make("none", { local: true, reach: async () => "http://127.0.0.1:9" }); await none.call("join", { key: "letter advice cage absurd amount doctor acoustic avoid letter advice cage above" }); await none.box.tick();
+  const s = await settled(none); assert.equal(s.last.ok, true, s.last.error); assert.equal(s.old.found, 0); assert.ok(s.old.at > 0);
 });
 test("a box offers room, burns kindling for its name, is hired, and what it earns reaches its owner", async () => {
   const { key } = await bob.call("makeKey"); await bob.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await bob.call("name", { name: "Bob" }); assert.equal((await bob.call("reach", { address: bob.keepURL })).status, 200);

@@ -28,10 +28,10 @@ const button = (label, work, { kind, done, ask } = {}) => el("button", { type: "
 } }, label);
 /** A form: `fields` are elements with a name; `work` gets their values. */
 const form = (fields, label, work, done) => el("form", { onsubmit: async (e) => {
-  e.preventDefault(); const b = e.submitter; if (b) b.disabled = true;
-  try { await work(Object.fromEntries([...e.target.elements].filter((x) => x.name).map((x) => [x.name, x.type === "checkbox" ? x.checked : x.type === "number" ? x.valueAsNumber : x.value]))); if (done) say(done); e.target.contains(document.activeElement) && document.activeElement.blur(); await draw(); } catch (x) { say(x.message); }
+  e.preventDefault(); const b = e.submitter, wrong = e.target.querySelector("[role=alert]"); wrong.textContent = ""; if (b) b.disabled = true;
+  try { await work(Object.fromEntries([...e.target.elements].filter((x) => x.name).map((x) => [x.name, x.type === "checkbox" ? x.checked : x.type === "number" ? x.valueAsNumber : x.value]))); if (done) say(done); e.target.contains(document.activeElement) && document.activeElement.blur(); await draw(); } catch (x) { wrong.textContent = x.message; say(x.message); }
   if (b) b.disabled = false;
-} }, fields, el("button", { class: "go" }, label));
+} }, fields, el("p", { class: "bad", role: "alert" }), el("button", { class: "go" }, label));
 const field = (label, props) => el("label", {}, label, el(props.rows ? "textarea" : "input", props));
 /** The settings of one group, as the box lists them, but for those named. */
 const choices = (group, ...not) => s.choices[group].filter((c) => !not.includes(c.name)).map(({ label, ...c }) => field(label, { type: "number", required: true, ...c }));
@@ -55,19 +55,24 @@ const HEAD = {
 };
 const pages = {
   files() {
-    const home = s.safety.level === "started" && !s.places.some((p) => p.kind === "network" && p.saved), first = s.safety.level === "none" && s.busy?.what === "backup", earning = !s.busy && !s.storage.late && s.places.find((p) => p.error?.kind === "earning")?.error.message, stale = s.safety.level === "started" && s.places.find((p) => p.kind === "network" && p.saved && p.checked), [head, tone] = stale ? ["Not checked lately", "warn"] : first ? [s.busy.sent ? "Your first backup is running" : "Getting your first backup ready", ""] : earning && !s.places.some((p) => p.saved) ? ["Your first backup starts soon", ""] : home ? ["Saved on your own disk only", "warn"] : HEAD[s.safety.level], out = [];
+    const home = s.safety.level === "started" && !s.places.some((p) => p.kind === "network" && p.saved), first = s.safety.level === "none" && s.busy?.what === "backup", earning = !s.busy && !s.storage.late && s.places.find((p) => p.error?.kind === "earning")?.error.message, stale = s.safety.level === "started" && s.places.find((p) => p.kind === "network" && p.saved && p.checked), hollow = s.safety.level === "safe" && empty(), [head, tone] = hollow ? ["Your folders are empty: nothing new is backed up", "warn"] : old() && s.safety.level === "none" && !s.busy && !s.started ? ["This machine is not backed up yet", "warn"] : stale ? ["Not checked lately", "warn"] : first ? [s.busy.sent ? "Your first backup is running" : "Getting your first backup ready", ""] : earning && !s.places.some((p) => p.saved) ? ["Your first backup starts soon", ""] : home ? ["Saved on your own disk only", "warn"] : HEAD[s.safety.level], out = [];
     out.push(el("section", {}, el("h2", { class: tone }, head),
       !s.keyConfirmed && el("p", {}, `${NAME} keeps copies of your files on other people's machines, locked so that only you can open them. There is no account and no bill.`),
       ...s.safety.reasons.map((r) => el("p", { class: "bad" }, r)), earning && el("p", {}, earning),
-      s.safety.level === "safe" && el("p", {}, `Kept by ${s.storage.keepers.length} other people's ${s.storage.keepers.length === 1 ? "machine" : "machines"}, each asked every hour to show that it still has its part.`),
+      s.safety.level === "safe" && el("p", {}, `${hollow ? "What was backed up before is still there. " : ""}Kept by ${others(s.storage.keepers.length)}, each asked every hour to show that it still has its part.`),
       home ? el("p", {}, "A fire or a thief would take the disk with this machine. ", s.storage.on ? "A copy away from home is on its way." : button("Keep a copy away from home too", () => call("useNetwork"), { kind: "go" })) : s.safety.level === "started" && el("p", {}, stale ? `The copy was last checked ${ago(stale.checked)}. That is tried again by itself, or press Check under Your copies.` : "It counts as safe once the copy was checked where it is kept. That happens by itself, soon after the backup."),
       first ? el("p", {}, s.busy.step ? `Now ${s.busy.step}.` : "Getting ready…") : s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && !earning && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this machine's Keepsies folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
       s.busy?.sent && progress(s.busy.sent),
       (first || earning) && el("p", { class: "soft" }, "You can close this page. It goes on for as long as this machine is on and awake."),
       !s.busy && !(earning && !s.places.some((p) => p.saved)) && s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every ${s.backupEvery > 1 ? `${s.backupEvery} days` : "day"} at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
-    if (!s.keyConfirmed) return [...out, ...(shown.newKey || shown.found ? [keyCard()] : [haveCard(), protectCard()])];
+    if (!s.keyConfirmed) return shown.found ? [keyCard()] : [...out, ...(shown.newKey ? [keyCard()] : [haveCard(), protectCard()])];
+    if (old()) {
+      // Nothing else to say yet: then only what became of the old backup is said.
+      if (!s.started && !s.safety.reasons.length && (s.busy ? s.busy.what === "find" : !s.last || s.last.what === "find" && s.last.ok)) out.length = 0;
+      out.unshift(oldCard()); if (old().backups) out.push(backCard());
+    }
     out.push(protectCard());
-    if (s.places.length) out.push(backCard());
+    if (s.places.length && !old()?.backups) out.push(backCard());
     if (s.started || s.storage.on) out.push(networkCard());
     if (s.places.some((p) => p.saved) || s.disk || (s.places.length && !s.started)) out.push(card("Your copies", el("ul", {}, s.places.map(placeRow)),
       s.disk && !s.places.some((p) => p.kind === "disk") && el("p", {}, button("Use the connected disk too", () => call("useDisk")))));
@@ -175,7 +180,9 @@ const lasted = (ms) => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} seco
 /** Adds up what there is, behind the page; the sizes it had stay until the new ones are in. */
 /** Whether someone is typing, or has typed a key: then the page is not drawn anew under their hands. */
 const typing = () => main.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea, select") || !s.keyConfirmed && [...main.querySelectorAll("input[name=key], input[name=end]")].some((x) => x.value);
-function weigh() { if (shown.weighing) return; shown.weighing = true; call("weigh").then((w) => { shown.weight = w; }, (e) => { shown.weight ??= { apps: {}, closed: [] }; say(e.message); }).then(() => { shown.weighing = false; if (!typing()) return draw(); }).catch(() => {}); }
+/** Whether all that is chosen is known to hold nothing. What could not be read or asked is not known. */
+const empty = () => { const w = shown.weight, on = s.apps.filter((a) => a.on); return !!w && on.length > 0 && on.every((a) => w.apps[a.name] === 0 && !w.closed.includes(a.name)); };
+function weigh() { if (shown.weighing) return; shown.weighing = true; call("weigh").then((w) => { shown.weight = w; shown.weighed = Date.now(); }, (e) => { shown.weight ??= { apps: {}, closed: [] }; say(e.message); }).then(() => { shown.weighing = false; if (!typing()) return draw(); }).catch(() => {}); }
 /** A folder as its owner knows it: from their own folder on. */
 const short = (path) => s.home && (path === s.home || path.startsWith(`${s.home}/`)) ? `~${path.slice(s.home.length)}` : path;
 const toggle = (label, checked, onchange) => el("label", { class: "check" }, el("input", { type: "checkbox", role: "switch", checked, onchange }), label);
@@ -186,10 +193,10 @@ async function protect() {
 }
 /** What is protected: all that was found, on unless its owner switched it off, and what it comes to. Before the first backup this is the whole first step. */
 function protectCard() {
-  if (!shown.weight) weigh();
+  if (!shown.weight || empty() && Date.now() - shown.weighed > 60_000) weigh();
   const w = shown.weight, n = s.storage, bytes = (a) => w?.apps[a.name], total = s.apps.reduce((sum, a) => sum + (a.on ? bytes(a) ?? 0 : 0), 0), again = async (work) => { try { await work(); await draw(); weigh(); } catch (x) { say(x.message); } };
   // What all of it would cost for the blocks paid ahead, against what this machine has: said as whether it can, never as a price.
-  const needs = n.on && n.usual && n.coin !== undefined && w ? n.usual * total / 1e12 * n.times * n.ahead : null, pick = shown.pick, any = s.apps.some((a) => a.on);
+  const needs = n.on && n.usual && n.coin !== undefined && w ? n.usual * total / 1e12 * n.times * n.ahead : null, pick = shown.pick, any = s.apps.some((a) => a.on), missing = old() && old().apps?.filter((name) => !s.apps.some((a) => a.on && a.name === name));
   return card(s.places.some((p) => p.saved) ? "What is protected" : "What to protect", !s.started && el("p", {}, s.apps.length ? "This is what was found on this machine. Switch off what you do not want." : "", any && " Nothing is sent before you press the button.", s.dialog && !at && " Your Mac may ask whether it may be read."),
     s.apps.length ? el("ul", {}, [...s.apps].sort((a, b) => (bytes(b) ?? 0) - (bytes(a) ?? 0)).map((a) => el("li", {}, el("div", { class: "row" }, toggle(a.name, a.on, (e) => again(() => call("chooseApp", { name: a.name, on: e.target.checked }))), el("span", { class: "soft" }, bytes(a) === undefined ? "adding up…" : size(bytes(a)))),
       w?.closed.includes(a.name) && el("p", { class: "warn" }, "This machine did not let Keepsies read it. If it asked you and you said no, allow it under Privacy & Security, Files and Folders, in System Settings."),
@@ -209,11 +216,23 @@ function protectCard() {
       }))),
     el("p", { class: "total" }, w ? `${size(total)}${s.places.some((p) => p.saved) ? "" : " to protect"}.` : "Adding up what there is…", needs !== null && total > 0 && !s.places.some((p) => p.saved) && (n.coin + (n.credit ?? 0) >= needs ? " This machine has what that takes." : n.earns ? " This machine earns what that takes by itself, with a little work, before it starts." : [" This machine has not earned what that takes yet. ", el("a", { href: "#earn" }, "Share its spare space"), " to earn it."])),
     !s.started && s.disk && el("p", {}, s.places.some((p) => p.kind === "disk") ? "Copies go to other people's machines and to the connected disk." : button("Keep a copy on the connected disk too", () => call("useDisk"))),
+    empty() && el("p", { class: "warn" }, "There is nothing in what you chose yet."),
+    !s.started && missing?.length > 0 && el("p", { class: "warn" }, `${missing.join(", ")}: in your earlier backup, and not chosen here. Get your files back first, then add where you put them.`),
     !s.started && any && el("p", {}, button("Protect these", protect, { kind: "go" })),
     !s.started && any && el("p", { class: "soft" }, !s.keyConfirmed && "Next you get twelve words to write on paper, so have a pen ready. ", n.earns && "You pay nothing: this machine does a little work for the network instead. That often takes minutes, and can take hours."),
-    !s.started && s.keyConfirmed && !n.on && el("p", {}, button("Look for an earlier backup", async () => { await call("useNetwork"); say("Connecting. Then press Look for my backup, further down."); }), el("span", { class: "soft" }, " For a machine that takes the place of a lost one.")),
+    !s.started && s.keyConfirmed && !old() && el("p", {}, button("Look for an earlier backup", () => call("find")), el("span", { class: "soft" }, " If this machine takes the place of a lost one.")),
     !any && !s.keyConfirmed && el("p", {}, button("Only make my key", protect), el("span", { class: "soft" }, " To share space without backing anything up.")),
     el("p", { class: "soft" }, `Leave out what you could get again, such as films. The settings of ${NAME} itself always go with the rest.`));
+}
+/** The backup of a machine this one takes the place of, for as long as this one has none of its own. */
+const others = (n) => `${n} other people's ${n === 1 ? "machine" : "machines"}`, old = () => s.storage.on && !s.places.some((p) => p.saved) && s.old;
+function oldCard() {
+  const o = s.old, n = s.storage;
+  if (o.backups) return card(null, el("h2", { class: "good" }, "Your earlier backup was found"), el("p", {}, `From ${moment(o.newest)}, on ${others(o.found)}${o.apps.length ? `: ${o.apps.join(", ")}` : ""}.`),
+    el("p", {}, button("Look through it", async () => { shown.hunt = { look: await call("look"), args: {} }; await draw(); document.getElementById("back").scrollIntoView({ behavior: "smooth" }); }, { kind: "go" })),
+    !s.started && el("p", {}, n.blocks > 0 ? `It stays there for ${days(n.blocks)} more, and for as long as this machine goes on from it. ` : n.open && n.cost > 0 && el("span", { class: "bad" }, n.credit > 0 ? "Some of the machines that keep it are not paid any more: get your files back soon. " : "It is not paid for any more, and may be deleted soon: get your files back now. "), "Get your files back first. Then press Protect these, and new backups are added to it: nothing in it is replaced, and your paper stays the same."));
+  if (s.busy?.what === "find" || !o.at) return card("Looking for your earlier backup", el("p", {}, n.open ? "Asking the machines on the network which of them know your key." : "Connecting to the network first. The first time this can take a while. You can close this page."));
+  return card(null, el("h2", { class: "warn" }, o.error ? "Your earlier backup could not be read yet" : o.found ? "Your words are known, but no finished backup was found" : "No earlier backup was found yet"), el("p", {}, o.error ? ended(o.error) : o.found ? "The lost machine may never have finished one." : "The machines that keep it may be off just now, or it was made with other words.", " This machine looks again every hour."), el("p", {}, button("Look again now", () => call("find"))));
 }
 /** One file or folder back: by its name, or by looking through. */
 const on = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
@@ -225,17 +244,17 @@ function backCard() {
     el("p", { class: "soft" }, `In ${[x.app, ...x.path.split("/").slice(0, -1)].filter(Boolean).join(" › ")}. `, gone && el("span", { class: "good" }, `Deleted or moved since ${on(versions[0].time)}. It is still here.`)),
     versions.length > 1 ? el("label", {}, `${versions.length} versions`, el("select", { onchange: (e) => { shown[key] = e.target.value; } }, versions.map((v, i) => el("option", { value: v.id, selected: v.id === shown[key] }, `${i ? "Earlier" : gone ? "Last" : "Newest"}: ${moment(v.time)}${x.folder ? "" : `, ${size(v.bytes)}`}${v.place ? `, ${v.place}` : ""}`)))) : el("p", { class: "soft" }, `As it was on ${moment(versions[0].time)}${x.folder ? "" : `, ${size(versions[0].bytes)}`}.`)); };
   const h = shown.hunt, l = h?.look, crumbs = l?.backup && [h.args.app, ...(h.args.path ? h.args.path.split("/") : [])];
-  return card("Get a file back", el("p", {}, "Deleted or changed something? Get it back, or an older version of it."), b && !(b.at && b.at === shown.read) && el("p", { class: b.state === "failed" ? "bad" : b.state === "done" ? "good" : "" }, {
+  return card("Get a file back", el("span", { id: "back" }), el("p", {}, old()?.backups ? "From your earlier backup: one file, or a whole folder." : "Deleted or changed something? Get it back, or an older version of it."), b && !(b.at && b.at === shown.read) && el("p", { class: b.state === "failed" ? "bad" : b.state === "done" ? "good" : "" }, {
       asking: `Choose where to put ${b.name}, in the window that opened.`, getting: `Getting ${b.name} back…`, failed: `${b.name} did not come back: ${b.error}`,
-      done: b.where ? `${b.name}${b.time ? `, as it was on ${moment(b.time)},` : ""} is in ${short(b.where).replace(/^~\//, "").replace(/^~$/, "your home folder")}.` : `${b.name}, as it was on ${moment(b.time)}, is ready, but not saved yet.` }[b.state], ["asking", "getting"].includes(b.state) && [" ", button("Cancel", () => call("stopBack"))]),
-    b?.state === "done" && b.id && b.at !== shown.read && el("p", {}, el("a", { class: "go", href: `${at}back/${b.id}`, download: b.name }, "Save it on this device")),
+      done: b.where ? `${b.name}${b.time ? `, as it was on ${moment(b.time)},` : ""} is in ${short(b.where).replace(/^~\//, "").replace(/^~$/, "your home folder")}.` : shown.taken === b.at ? `${b.name} was sent to the downloads of this device.` : `${b.name}, as it was on ${moment(b.time)}, is ready. Press the button to save it.` }[b.state], ["asking", "getting"].includes(b.state) && [" ", button("Cancel", () => call("stopBack"))]),
+    b?.state === "done" && b.id && b.at !== shown.read && el("p", {}, el("a", { class: "go", href: `${at}back/${b.id}`, download: b.name, onclick: () => { shown.taken = b.at; setTimeout(() => draw().catch(() => {}), 500); } }, "Save it on this device")),
     form([field("Part of its name", { name: "name", autocomplete: "off", spellcheck: false, required: true, value: h?.name ?? "" })], "Find it", async ({ name }) => { say("Looking through every backup…"); shown.read = b?.at; shown.hunt = { name, ...(await call("seek", { name })) }; say(""); }),
     el("p", {}, button("Or look through your backups", () => show({}))),
     h?.found && (h.found.length ? el("ul", {}, h.found.map((x) => row(x, x.versions, x.gone))) : el("p", {}, `Nothing called "${h.name}" was found. Try a shorter part of the name.`)), (h?.missed ?? l?.missed)?.length > 0 && el("p", { class: "warn" }, `Not everywhere was looked in. ${(h.missed ?? l.missed).join(" ")} `, h.found && button("Keep looking", async () => { say("Looking everywhere, however long it takes…"); const name = h.name; shown.hunt = { name, ...(await call("seek", { name, patient: true })) }; say(""); })), h?.more > 0 && el("p", { class: "warn" }, `And ${number(h.more)} more. Type more of the name.`),
     l && el("div", { class: "pick" }, crumbs && el("p", {}, button("All", () => show({}), { kind: "link" }), crumbs.map((c, i) => [" › ", button(c, () => show({ ...h.args, path: crumbs.slice(1, i + 1).join("/") }), { kind: "link" })])),
       l.backup && el("label", {}, "As it was on", el("select", { onchange: (e) => { const id = e.target.value; show({ ...h.args, id }).then(draw, (x) => { say(x.message); return draw(); }); } }, l.backups.map((v) => el("option", { value: v.id, selected: v.id === l.backup.id }, `${moment(v.time)}${v.place ? `, ${v.place}` : ""}`)))),
       el("ul", {}, l.things.map((x) => { const name = x.path.split("/").pop() || x.app; return el("li", { class: "row" }, x.folder ? button(`${name} ›`, () => show({ app: x.app, path: x.path, id: l.backup?.id }), { kind: "link" }) : el("span", {}, name, " ", el("span", { class: "soft" }, `${size(x.bytes)}, changed ${on(x.changed)}`)),
-        !x.folder && button("Other dates", async () => { const v = await call("versions", { app: x.app, path: x.path }); shown.hunt = { name: name, found: [v], more: 0, missed: v.missed }; }), l.backup && button("Get it back", () => get(x, l.backup.id))); }), !l.things.length && el("li", { class: "soft" }, "Nothing in here.")),
+        !x.folder && button("Other dates", async () => { const v = await call("versions", { app: x.app, path: x.path }); shown.hunt = { name: name, found: [v], more: 0, missed: v.missed }; }), l.backup && button("Get it back", () => get(x, l.backup.id))); }), !l.things.length && el("li", { class: "soft" }, l.backups?.length > 1 ? "Nothing in here on this date. Choose an earlier one above." : "Nothing in here.")),
       l.backup && el("p", {}, button("Get all of this folder back", () => get({ app: h.args.app, path: h.args.path ?? "" }, l.backup.id)))),
     el("p", { class: "soft" }, "Nothing you have is replaced: if the name is taken, the date is put behind it."));
 }
@@ -255,14 +274,14 @@ function keyCard() {
   if (shown.newKey) return card("Write these twelve words on paper", el("p", {}, "They are your key: they open your copies on any machine, if this one is gone. Whoever finds them can open your files too, so keep the paper safe. Nobody can make them again. While this machine works you can see them in Settings."), words(shown.newKey),
     form([field("Type the last two words, from the paper", { name: "end", autocomplete: "off", required: true })], s.apps.some((a) => a.on) ? "I have it on paper, protect my files" : "I have it on paper", async (v) => { await call("confirmKey", v); shown.newKey = null; s.keyConfirmed = true; try { if (s.apps.some((a) => a.on)) await protect(); } catch (x) { say(x.message); } }),
     el("p", {}, button("Back", async () => { shown.newKey = null; })));
-  return card("Your machines", shown.found.length ? el("p", {}, "These hold that key and answer now.") : el("p", { class: "warn" }, "No other machine of yours answers. If this is your first or your only one, go on. Otherwise turn one of them on and look again: two machines must not take the same place."),
-    button(shown.found.length ? "Add this machine to them" : "Go on as my first machine", async () => { await call("join", { key: shown.key2 }); shown.found = shown.key2 = null; }, { kind: "go" }),
-    shown.found.map((m) => el("p", {}, button(`Take the place of ${m.name}, which is lost`, async () => { await call("join", { key: shown.key2, replace: m.n }); shown.found = shown.key2 = null; await call("useNetwork"); say("Now press Look for my backup."); }, { ask: `${m.name} must never run again with this key.` }))),
+  return card(shown.found.length ? "Your machines" : "Is this your only machine now?", shown.found.length ? el("p", {}, "These hold that key and answer now.") : el("p", {}, "The words are right. If you lost the only machine you had, go on, and its backup is looked for. If you still have another, turn it on first, then press Back and try again, so that the two do not get in each other's way."),
+    el("p", {}, button(shown.found.length ? "Add this machine to them" : "Yes, look for my backup", async () => { await call("join", { key: shown.key2 }); shown.found = shown.key2 = null; }, { kind: "go" })),
+    shown.found.map((m) => el("p", {}, button(`Take the place of ${m.name}, which is lost`, async () => { await call("join", { key: shown.key2, replace: m.n }); shown.found = shown.key2 = null; }, { ask: `${m.name} must never run again with this key.` }))),
     el("p", {}, button("Back", async () => { shown.found = shown.key2 = null; })));
 }
 /** For one who has a key from another machine, or from paper. */
-const haveCard = () => el("section", {}, fold("Already have a key, or replacing a machine?", el("p", {}, "Every machine that holds your key is yours, and each can see and manage the others."),
-  form([field("Your key, from another machine or from paper", { name: "key", autocomplete: "off", spellcheck: false, required: true })], "Look for my machines", async (v) => { shown.found = (await call("lookFor", v)).machines; shown.key2 = v.key; })));
+const haveCard = () => el("section", {}, fold("Lost your computer, or already have your twelve words?", el("p", {}, "With the twelve words on your paper, your files come back from the machines that keep them. They also add this machine to others of yours."),
+  form([field("Your twelve words", { name: "key", autocomplete: "off", spellcheck: false, required: true })], "Go on", async (v) => { shown.found = (await call("lookFor", v)).machines; shown.key2 = v.key; })));
 const openFolder = async (app, path) => { const key = `in ${app}/${path}`; try { shown[key] = (await call("folders", { app, path })).folders; } catch (e) { shown[key] = `This folder could not be read, so it may not be protected: ${ended(e.message)}`; } };
 /** An app's folders, opened one level at a time. */
 function folderList(app, path) {
@@ -282,11 +301,11 @@ const days = (blocks) => { const n = Math.floor(blocks / DAY); return n > 730 ? 
 const number = (n) => n === undefined ? "…" : Math.floor(n).toLocaleString();
 /** Where the backup is kept: one line in plain words, and what it costs and who keeps it folded away. */
 function networkCard() {
-  const n = s.storage, held = n.keepers.length, kept = s.places.some((p) => p.kind === "network" && p.saved), look = !held && n.open && el("p", {}, button("Look for my backup", () => call("find"), { done: "Looking for it." }), el("span", { class: "soft" }, " For a new machine with an old key."));
+  const n = s.storage, held = n.keepers.length, kept = s.places.some((p) => p.kind === "network" && p.saved), look = !held && n.open && !old() && el("p", {}, button("Look for my backup", () => call("find"), { done: "Looking for it." }), el("span", { class: "soft" }, " For a new machine with an old key."));
   if (!n.on) return card("Where it is kept", el("p", {}, "Only on your own disk so far. It can also be kept away from home: locked with your key, in pieces, on many other people's machines. None of them can read it, and it comes back even when many of them are gone."), button("Keep it on the network", () => call("useNetwork"), { kind: "go" }));
   const wrong = Object.entries(n.errors).filter(([k]) => k !== "keeping").map(([, x]) => x);
   // Hired and paid comes before the first piece is sent: only a backup that went through whole is kept there.
-  const many = `${held} other people's ${held === 1 ? "machine" : "machines"}`, line = held && !kept ? (s.busy?.what === "backup" ? `On its way to ${many}. Not safe there yet.` : `${many} ${held === 1 ? "is" : "are"} ready to keep it, locked with your key: none of them can open it. Nothing is there yet.`) : held ? `On ${many}, encrypted.${n.blocks > 0 ? n.earns && !n.late && !wrong.length ? ` This machine keeps it paid for. Were this machine gone, it would stay there for ${days(n.blocks)} more: before then, give a new machine your key and press Protect these.` : ` Paid for ${days(n.blocks)}.` : ""}` : !n.open ? "Connecting to the network. The first time this can take a while." : wrong.length ? "The network does not answer. This machine keeps trying." : "Connected. Nothing is kept there yet.";
+  const many = `${held} other people's ${held === 1 ? "machine" : "machines"}`, line = held && !kept ? (s.busy?.what === "backup" ? `On its way to ${many}. Not safe there yet.` : old()?.backups ? `Your earlier backup is on ${many}, locked with your key.` : `${many} ${held === 1 ? "is" : "are"} ready to keep it, locked with your key: none of them can open it. Nothing is there yet.`) : held ? `On ${many}, encrypted.${n.blocks > 0 ? n.earns && !n.late && !wrong.length ? ` This machine keeps it paid for. Were this machine gone, it would stay there for ${days(n.blocks)} more: before then, give a new machine your key and press Protect these.` : ` Paid for ${days(n.blocks)}.` : ""}` : !n.open ? "Connecting to the network. The first time this can take a while." : wrong.length ? "The network does not answer. This machine keeps trying." : "Connected. Nothing is kept there yet.";
   return card("Where it is kept", el("p", { class: held && wrong.length ? "warn" : "" }, held && wrong.length ? `${line} The network does not answer right now. This machine keeps trying.` : line), !s.started && look,
     el("details", { open: !!shown.network, ontoggle: (e) => { shown.network = e.target.open; } }, el("summary", {}, "Details and cost"),
       el("p", {}, `Your backup is cut into up to ${n.wanted} pieces. Any ${Math.max(1, Math.floor(n.wanted / n.stretch))} of ${n.wanted} bring it back. The room it takes is paid for in coin, block by block. Coin is what machines here earn by working: no bank or card is involved.`),
@@ -301,7 +320,7 @@ function networkCard() {
 }
 function placeRow(p) {
   const list = shown[`list${p.id}`];
-  return el("li", {}, el("h3", {}, p.name), el("p", { class: "soft" }, `Saved ${ago(p.saved)}. Checked ${ago(p.checked)}. Practice restore ${ago(p.practised)}.`),
+  return el("li", {}, el("h3", {}, p.name), el("p", { class: "soft" }, !p.saved && old()?.backups && p.kind === "network" ? "Holds your earlier backup, and nothing of this machine yet." : `Saved ${ago(p.saved)}. Checked ${ago(p.checked)}. Practice restore ${ago(p.practised)}.`),
     p.damage && el("p", { class: "bad" }, "Damaged."), el("div", { class: "row" }, el("span"),
       button("Check", () => call("check", { id: p.id })), button("Whole backups…", async () => { shown[`list${p.id}`] = list ? null : (await call("snapshots", { id: p.id })).snapshots; }),
       p.kind === "disk" && button("Delete old backups", () => call("tidy", { id: p.id }), { ask: "Keeps 7 daily, 4 weekly and 12 monthly backups. Go on?" }),

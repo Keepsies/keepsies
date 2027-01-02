@@ -33,7 +33,7 @@ test("the key alone gives the coin, and a keeper's name that does not show whose
   const key = newKey(); assert.equal(key.split(" ").length, 12); assert.deepEqual(coinKey(key), coinKey(cleanKey(key.toUpperCase()))); assert.equal(coinKey(key).length, 32); assert.notDeepEqual(coinKey(key), keeperKey(key)); assert.notDeepEqual(coinKey(key), coinKey(newKey()));
   assert.notDeepEqual(coinKey(key, 1), coinKey(key)); assert.notDeepEqual(keeperKey(key, 1), keeperKey(key)); assert.notDeepEqual(homeKey(key, 1), homeKey(key, 0)); assert.equal(setToken(key), setToken(key)); assert.notEqual(setToken(key), setToken(newKey()));
   // A word left out, a word that is none of them, and right words whose check does not come out.
-  for (const bad of [key.split(" ").slice(1).join(" "), key.replace(/\w+$/, "keepsies"), "abandon ".repeat(12).trim(), ""]) assert.throws(() => cleanKey(bad), /12 words/);
+  for (const bad of [key.split(" ").slice(1).join(" "), key.replace(/\w+$/, "keepsies"), "abandon ".repeat(12).trim(), ""]) assert.throws(() => cleanKey(bad), /12 words|is not a word|do not belong together/);
 });
 // Frozen in the Lattice wallet (Selfhold, test/accounts.test.ts): the same words there and here are the same accounts.
 // Changing any of these moves every person's coin: never update them to make a test pass.

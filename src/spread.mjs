@@ -41,7 +41,7 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 
 export class Spread {
   /** known: how many keepers were ever known, those let go too. keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
+  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, missed: 0, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
   /** Where files of READ_ALL stay until enough keepers have them: one folder for each key, for what one key locked is nothing to another. */
   keepUnsent(folder) { this.unsent = join(folder, sha256(Buffer.concat([Buffer.from("unsent "), this.seal])).slice(0, 16)); }
   #unsentAt(path) { return this.unsent && READ_ALL.test(path) ? join(this.unsent, path.replace("/", "-")) : null; }
@@ -138,6 +138,7 @@ export class Spread {
       }));
     }
     const [m, parts] = [...ways].find(([m, parts]) => parts.size >= m) ?? []; // When each of them has answered, asking again brings nothing: restic would do so for a quarter of an hour.
+    if (!m && !away) this.missed = Date.now();
     if (!m) throw new KeeperError(away || !this.keepers().length ? "unreachable" : "missing", "Too few keepers have it.");
     const body = decode(parts, m, length); if (path !== "config" && sha256(body) !== path.split("/")[1]) throw new KeeperError("bad", "It does not match its name.");
     return { body };
@@ -169,6 +170,7 @@ export class Spread {
       const parts = new Map(), whole = async () => { for (const k of has.get(name)) try { const { i, m } = await this.#peek(k, path); if (!parts.has(m)) parts.set(m, new Set()); if (parts.get(m).add(i).size + away.length >= m) return true; } catch {} return false; };
       if (type !== "data" || has.get(name).length + away.length >= need || await whole()) there.set(name, length);
     } }));
+    if (there.size < names.length) this.missed = Date.now();
     return names.filter((n) => there.has(n)).map((name) => ({ name, size: there.get(name) }));
   }
   /** What a keeper lists as held, each file under this owner's seal: { files, root, bytes, parts: Map(path => { i, m, n, length }) }. Throws "bad" for one that is not. */

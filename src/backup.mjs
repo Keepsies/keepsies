@@ -22,8 +22,10 @@ const DEAD = 30 * 60_000;
 const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
+const ofAll = ({ found, of }) => `Only ${found} of at least ${of} machines that hold your backup are found so far. Some of it cannot be read now: it may be with the others, which are looked for again each time.`;
+
 export class Backup {
-  /** url: where restic finds a place that is no disk; ready(place, bytes, step): called before anything is sent there; unfound(place): asked when it cannot be read, whether not all who hold it are known: { found, of }, and looks for them; begin(place): makes an empty backup there, restic's own way unless said. dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
+  /** url: where restic finds a place that is no disk; ready(place, bytes, step): called before anything is sent there; unfound(place, since): asked when it could not be read since then, whether not all who hold it are known: { found, of }, and looks for them; begin(place): makes an empty backup there, restic's own way unless said. dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
   constructor({ dirs, restic = "restic", url = (place) => place.url, ready = async () => {}, unfound = async () => null, begin, settings, state, log = () => {} }) {
     Object.assign(this, { dirs, program: restic, url, ready, unfound, begin: begin ?? ((place) => this.restic(place, ["init"])), settings, state, log });
     rmSync(dirs.drill, { recursive: true, force: true }); // from a drill that was cut short
@@ -135,7 +137,7 @@ export class Backup {
   }
   async restic(place, args, options = {}) {
     // On a slow line a file takes a while to reach every keeper; restic would begin it again after five minutes.
-    const r = await run(this.program, place.kind === "disk" ? args : [...args, "--stuck-request-timeout", "1h"], { env: this.#env(place), ...options });
+    const began = Date.now(), r = await run(this.program, place.kind === "disk" ? args : [...args, "--stuck-request-timeout", "1h"], { env: this.#env(place), ...options });
     if (r.code === 0 || options.accept?.includes(r.code)) return r;
     const said = r.err.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 400);
     if (/HTTP response \(507\)/.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
@@ -143,8 +145,8 @@ export class Backup {
     if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another key.`);
     if (EXIT[r.code] === "busy" && !options.again && await this.#unlocked(place, options.signal)) return this.restic(place, args, { ...options, again: true });
     if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use. If this machine was just switched off, it is free again in half an hour.`);
-    const some = !/no space left/i.test(r.err) && await this.unfound(place);
-    if (some) { this.log(`${place.name}: ${said}`); throw new BackupError("unfound", `Only ${some.found} of at least ${some.of} machines that hold your backup are found so far. Some of it cannot be read now: it may be with the others, which are looked for again each time.`); }
+    const some = !/no space left/i.test(r.err) && await this.unfound(place, began);
+    if (some) { this.log(`${place.name}: ${said}`); throw Object.assign(new BackupError("unfound", ofAll(some)), some); }
     throw new BackupError("failed", said || `restic ended with ${r.code}`);
   }
   /**
@@ -255,9 +257,9 @@ export class Backup {
     } catch (e) {
       // Out of reach is not damage: a place that went away during the check is asked again later.
       if (e.kind === "failed") await this.reach(place).catch((x) => { e = x; });
-      const damaged = e.kind === "gone" || e.kind === "failed";
+      const { kind, found, of } = e, damaged = ["gone", "failed", "unfound"].includes(kind);
       this.log(`check of ${place.name}: ${e.message}`);
-      this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now() }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; if (e.kind === "unfound") delete p.damage; });
+      this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now(), ...(kind === "unfound" && (!p.damage || p.damage.of) && { found, of }) }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
     }
   }
   async snapshots(place, signal) {
@@ -352,7 +354,7 @@ export class Backup {
     if (!s.started || !s.keyConfirmed || !s.places.length) return null;
     if (now >= this.next()) return { what: "backup" };
     for (const place of s.places) {
-      const p = st.places[place.id]; if (p?.damage && p.saved > p.damage.at) return { what: "check", place }; // a new backup may have mended it
+      const p = st.places[place.id]; if (p?.damage && p.saved > p.damage.at && p.saved > (p.checkTried ?? 0)) return { what: "check", place }; // a new backup may have mended it
       if (!p?.saved || now - (p.checkTried ?? 0) < s.recheckHours * HOUR) continue;
       const age = now - (p.checked ?? 0);
       // Its time, or twice that when heavy work is not allowed: a check is never put off for good.
@@ -368,7 +370,8 @@ export class Backup {
     for (const { id, name, kind } of s.places) {
       const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "wrongKey", "coin", "few"].includes(p.error.kind);
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
-      if (p.damage) list.push({ key: `${id} damage`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. The files on this machine are fine. But if you lost it now, some of them might not come back, and a new backup may not mend that. Keep another copy of what matters, such as on a disk.` });
+      if (p.damage?.of) list.push({ key: `${id} unfound`, text: ofAll(p.damage), patient: true });
+      else if (p.damage) list.push({ key: `${id} damage`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. The files on this machine are fine. But if you lost it now, some of them might not come back, and a new backup may not mend that. Keep another copy of what matters, such as on a disk.` });
       // A copy that waits for coin this machine is earning is no trouble yet: Storage.issues says when it takes too long.
       else if (p.error && p.error.kind !== "earning" && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
       if (p.saved && !p.damage && now - p.saved > this.#stale()) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });

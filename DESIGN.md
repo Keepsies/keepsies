@@ -184,7 +184,8 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   and sends what is left over when restic next asks for the list. It is never read from here: a backup that only this machine can read would pass for a safe one. Leaving them out of the list was not chosen: a new machine that found too few of the keepers would take the backup for empty.
 - **A loss is told only when it is proven** (2027-01-02). "I do not have it" from every keeper known proves nothing while others are not found, as on a new
   machine. Each part says under the seal for how many it was made: when that is more than were ever known here, those let go included, the page says how many are
-  found, and the others are looked for at once. Not seen: a file cut for fewer than there are keepers (`wanted`), when those found are as many as it was cut for.
+  found, and the others are looked for at once. Not seen: a file cut for fewer than there are keepers (`wanted`), when those found are as many as it was cut for; and a
+  new machine that found one and then hired others, who hold none of it. It is trouble like a loss and stays until a check is good: only the words differ.
   A new backup may mend what was damaged, so a check follows it at once.
 - **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list

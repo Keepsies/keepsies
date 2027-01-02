@@ -37,7 +37,7 @@ COPY --from=hearth /usr/local/lib/node_modules/@hearthnet /usr/local/lib/node_mo
 ADD https://github.com/acorndrop/acorndrop-dashboard.git#4c633f4c942422b511875f8b69b8d314e2d39c4e /usr/share/acorndrop-dashboard
 COPY src /usr/local/lib/acorndrop
 
-FROM ghcr.io/0xlattice/lattice-miner-gpu:main@sha256:7c9446c8d2f64c2613c2dffc67204ff11743d1757e29a712636e72bbfc7f7c18 AS gpu
+FROM ghcr.io/0xlattice/lattice-miner-gpu:main@sha256:ce8daefc46c2892791e63ae6f86abcd8b9ee5a21c090c38789c6d8f9db696ab1 AS gpu
 RUN useradd --uid 1000 --create-home lattice
 COPY --from=node /usr/local/bin/lattice /usr/local/bin/lattice-node /usr/local/bin/
 COPY --from=parts / /

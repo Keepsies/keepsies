@@ -103,7 +103,7 @@ export class Network {
   async #add(e, room) {
     await this.#connect(e.id, e.at);
     try {
-      const a = await this.ask(e.id, "/open", { room, ...this.count.vouch(e.id, this.#who(e.id).id) }), d = a.deal; if (a.held) return await this.#take(e, a, Infinity);
+      const a = await this.ask(e.id, "/open", { room, ...this.count.vouch(e.id, this.#who(e.id).id) }), d = a.deal; if (a.held) { if (this.apart?.()) throw new Error("keeps an earlier backup, which is left as it is"); return await this.#take(e, a, Infinity); }
       if (!this.#payable(d.address)) throw new Error("gave no address of its own"); if (!(d.rate >= 0 && d.rate <= e.rate)) throw new Error("asks more than it lists"); if (!mayTake(d.answer) || d.answer > e.answer || !mayTake(d.hold) || d.hold < e.hold || !mayTake(d.proof) || d.proof > e.proof) throw new Error("promises less than it lists");
       if (d.id !== this.#who(e.id).id || d.room !== room || !this.#signed(e.id, d)) throw new Error("signed something else");
       this.state.change((s) => { s.members[e.id] = { at: e.at, deal: { ...plain(d), billed: 0, on: false }, since: this.height, paid: 0, bytes: 0, seen: this.height }; });

@@ -181,10 +181,11 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   same each time. Begun twice by this version or a later one, it is still one: everything either put in it is there, in one list. It is as secret as before: only the words
   open it. It is not made from the machine's coin key, which a wallet can give out by itself. Nonces come from the text they are used for, so no two texts share one. Not chosen: another machine number for a second beginning, as
   two could still meet on one number; and keeping the two apart by a mark, as then one of them has to be looked for.
-  Once a machine has a backup of its own it looks for the old one no more, and the old keepers join it only as any other
-  does, when it hires. Taking them up at any time was built and taken out again: one that came back alone, or held a backup begun by chance,
-  stopped a healthy backup, and the bill for both could leave its own keepers unpaid. Still open: ordinary hiring can
-  take up such keepers too, and a backup begun by chance, with 0.2.0 or earlier, still mixes with a new one then.
+- **An old backup that comes back late is read beside the new one** (`apart` in `src/storage.mjs`), decided 2027-01-01. A machine that had to begin anew
+  still looks for the old one every hour. When all of it can be read it is one more place to get files back from. Those that keep it do not
+  join: they get no coin and nothing to keep, and are not hired. Letting them join was tried, and one that came back alone, or held a
+  backup begun by chance (0.2.0 or earlier), stopped a healthy backup. So the old one lasts as long as it is paid for, and the page says so. The next machine
+  with the same words finds both as one, unless the old one was begun by chance: then they still mix there.
 - **The list** (`src/ledger.mjs`) is on that chain: `storage/<address>`, one entry a
   keeper, that only it can write, with where it is, its price and its room.
 - **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so

@@ -95,6 +95,14 @@ test("one that was only away can be hired again, as a newcomer and after as long
     height += 60; await net.round(); assert.equal(!!net.members.k, again, why); assert.equal("k" in net.state.value.dropped, !again); if (again) assert.ok(net.credit("k") >= 0 && net.members.k.deal.hold >= 14 * DAY, `${why}: nothing is owed from before`);
   }
 });
+test("a keeper that is paid and then has no room is paid once; one that was not paid yet may be asked again", async () => {
+  for (const [paid, most] of [[true, 1], [false, Infinity]]) for (const status of [507, 400]) {
+    let height = 0, sent = 0, offered = 0; const list = [says({ id: "k", at: "http://k" })], good = offers(list, () => ({ address: `a${offered}` })), got = {};
+    const net = buyer({ keepers: async () => list, recent: async () => height, received: async (a) => got[a] ?? 0, pay: async (all) => { if (!paid) throw Object.assign(new Error("no coin"), { kind: "coin", need: 1e9, has: 0 }); for (const { to, amount } of all) { got[to] = (got[to] ?? 0) + amount; sent++; } } }, { bytes: 1e9, ask: async (id, path, q) => { if (q?.deal) throw Object.assign(new Error("No room for that here."), { status }); offered++; return good(id, path, q); } });
+    for (let h = 0; h < 48; h++) { height += 60; await net.round().catch((e) => { if (e.kind !== "coin") throw e; }); }
+    assert.equal(sent, paid ? 1 : 0, `paid ${sent} times`); assert.ok(offered <= most, `asked ${offered} times`); assert.ok(paid || offered > 1); assert.equal("k" in net.state.value.dropped, paid);
+  }
+});
 test("a keeper that signs for something else than was asked, or not at all, is not hired", async () => {
   const list = [says({ id: "k", at: "http://k" })], hired = async (ask) => { const net = buyer({ keepers: async () => list }, { ask }); await net.fill(); return !!net.members.k; }, good = offers(list); assert.ok(await hired(good)); for (const wrong of [{ room: 1e15 }, { room: 1 }, { id: "other" }]) assert.ok(!await hired(offers(list, () => wrong)), JSON.stringify(wrong));
   assert.ok(!await hired(async (...x) => { const v = await good(...x); v.deal.sig = undefined; return v; })); assert.ok(!await hired(async (...x) => { const v = await good(...x); v.deal.sig.signature = "0"; return v; }));

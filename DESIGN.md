@@ -298,6 +298,9 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   the old account, as an honest one does by itself some time after its coin ran out. With the old account it would be paid for the time it was away.
   One that lost something, or took coin and never began, stays out. One that is silent after each payment can still be paid
   ahead once in each such wait: less than an honest one earns, and it must hold the data to answer for its signature on the chain.
+- **One that was paid for an offer and then has no room is out for good** (2027-01-02). It was forgotten as if nothing had passed between them, and hired and paid
+  ahead again in the same round: 51 times in two days, in a test. An honest keeper whose room went to another between its offer and the payment
+  is out with that owner too. It has the coin, and the owner cannot tell the two apart.
 - **Two wallets from one key** (`src/storage.mjs`). A keeper's address is on a public list; the one
   that pays for the owner's own backup is another. They do meet: the first lends the
   second its first fees, and gets what it earns. It fetches only what was used up, so an

@@ -91,8 +91,8 @@ export class Network {
     const { deal } = this.members[id]; let a;
     try { a = await this.ask(id, "/open", { deal: plain(deal), ...(room && { room }), ...this.count.vouch(id, this.#who(id).id) }); } catch (e) {
       this.log(`keeper ${id}: ${e.message}`);
-      // An offer that is over, or whose room went to another: there is no deal, and nothing it could be asked for.
-      if (deal.on === false && [400, 507].includes(e.status)) { this.urls.delete(id); this.state.change((s) => { delete s.members[id]; (s.left ??= {})[id] = true; }); } return null;
+      // An offer that is over, or whose room went to another: there is no deal, and nothing it could be asked for. One that was paid for it is not asked again, or it could take coin for an offer every hour.
+      if (deal.on === false && [400, 507].includes(e.status)) { if (this.members[id].paid > 0) this.drop(id, "was paid and then had no room"); else { this.urls.delete(id); this.state.change((s) => { delete s.members[id]; (s.left ??= {})[id] = true; }); } } return null;
     }
     if (!this.members[id]) return null; const now = this.height, its = a.deal ?? {}, at = near(its.at, now) ? its.at : now;
     this.#edit(id, (m) => {

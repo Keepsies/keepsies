@@ -14,6 +14,8 @@ export const keeperKey = (key, n = 0) => from(account(key, n), "keeper");
 export const nameKey = (key, n = 0) => from(account(key, n), "name");
 /** What seals each part it gives out, so that it knows its own. */
 export const sealKey = (key, n = 0) => from(account(key, n), "seal");
+/** What puts keepers in this machine's own order (network.mjs). Whoever knows it could find names that come first. */
+export const orderKey = (key, n = 0) => from(account(key, n), "order");
 /** The key of the door machine n opens to the person's other machines. */
 export const homeKey = (key, n) => from(account(key, n), "home");
 /** What one machine shows another to be let in: only a holder of the key can make it. */

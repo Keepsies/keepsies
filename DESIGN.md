@@ -270,11 +270,25 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   nothing either: homes behind one tunnel company share theirs. So no such rule was added: it would
   only look like safety. What helps is more coin burned by others, and more keepers. One with 30% of
   all burned coin holds enough to destroy 1 backup in 37 with 3 keepers, 1 in 94 with 10 and 1 in 2,205
-  with 25; with 40%, 1 in 16, 18 and 76 (calculated, each keeper drawn by itself), at the first hiring. Over the years it is worse: honest
-  keepers leave and are drawn anew, and a cheat's names can stay. Once every honest one was replaced once, 30% of
-  the coin has about 51% of the places, and 1 backup in 5 to 8 is at risk with 3 to 25 keepers; with 20%, 1 in 21 with
-  3, 33 with 10, 246 with 25. Once a cheat has more than about 60% of the places, more keepers make it worse. Not solved. It can destroy, not read.
+  with 25; with 40%, 1 in 16, 18 and 76 (calculated, each keeper drawn by itself), at the first hiring.
+  It can destroy, not read.
   So three keepers are enough to try it, not to be a person's only copy.
+- **Each owner has an order of its own, and keeps it** (`fixed` in `src/network.mjs`), decided 2027-01-02. Keepers were drawn
+  anew for every place that fell free. Honest ones come and go, and a cheat's names can stay: each free place was
+  another try for them, until they had nearly all. Now what a name draws with an owner is made from the
+  owner's twelve words and the name: always the same, and nobody else can know it. Another try takes another name, and coin burned for it. This is rendezvous hashing,
+  long in use to spread data over servers. Simulated, 100 honest keepers, a cheat whose names never leave, 25 places:
+
+  | Share of burned coin | Every honest one replaced | Drawn anew: ever enough to destroy | Own order |
+  |---|---|---|---|
+  | 20% | 5 times | 1 in 1.2 | 1 in 42,000 |
+  | 30% | once | 1 in 7 (calculated, at that time) | 1 in 455 |
+  | 30% | 5 times | nearly all | 1 in 135 |
+
+  The order is used when a place is free, and nothing is moved for it. The cheat's part of the places still grows, slowly: from 21% to 31% after 20
+  times. Moving a place to each newcomer that comes before it stops that, for twice the traffic, and destroyed as many
+  backups. Swapping places at random, each once a year, left 1 in 115 with 20% and 1 in 3 with 30%. At 40% nothing tried is enough. Those hired
+  before this keep their places.
 - **Two wallets from one key** (`src/storage.mjs`). A keeper's address is on a public list; the one
   that pays for the owner's own backup is another. They do meet: the first lends the
   second its first fees, and gets what it earns. It fetches only what was used up, so an

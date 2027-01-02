@@ -110,6 +110,8 @@ export class Storage {
     });
     this.rounding = r; return r;
   }
+  /** Makes contracts with the keepers for what they were just sent. Short of coin or not: what was paid before counts, and the next round says so. */
+  async agree() { if (this.network) try { await this.#round(); } catch (e) { this.log(`contracts: ${e.message}`); } }
   /** Whether this machine mines the coin its own backup is short of: it has a node (`mines`, said by the box), and its owner lets it. */
   get earns() { return !!this.mines && this.on && this.settings.value.started && this.settings.value.workThreads > 0; }
   /**

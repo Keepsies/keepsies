@@ -69,7 +69,7 @@ export class Network {
   /** What is left of what a keeper was paid, what it is owed a block, and how much of that is always paid ahead: this side of the count. */
   credit(id) { const m = this.members[id]; return m ? m.paid - bill(m.deal, this.height) : 0; }
   rate(id) { const m = this.members[id]; return !m ? 0 : m.paid > 0 || m.deal.room > 0 ? per(m.deal) : cost(m.plan ?? 0, m.deal.rate); }
-  advance(id) { return this.members[id]?.paid > 0 ? this.rate(id) * this.ahead + 1 : 0; }
+  advance(id) { const m = this.members[id]; return m?.paid > 0 ? Math.max(per(m.deal), m.deal.room ? 0 : cost(m.plan ?? 0, m.deal.rate)) * this.ahead + 1 : 0; }
   keepers() { return Object.keys(this.members).filter((id) => this.urls.has(id)).map((id) => { const who = this.#who(id); return { id, url: `${this.urls.get(id)}/${who.id}/`, quick: this.#quick(this.members[id].deal), who, height: () => this.#now() }; }); }
   #quick(x) { return x.answer <= this.quick; }
   async #connect(id, at) { this.urls.set(id, (await this.reach(at)).replace(/\/*$/, "")); }

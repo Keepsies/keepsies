@@ -142,7 +142,7 @@ export class Keeper {
   /** What the network reaches: POST /open; and for an account's owner its account, its shelf, proofs, a signature, and its files. Each is signed. */
   listener() {
     const server = http.createServer(async (req, res) => {
-      const say = (status, o = {}) => { res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(o)); }, no = (status) => { req.resume(); say(status); };
+      const say = (status, o = {}) => { res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(o)); }, no = (status) => { if (req.complete) return say(status); req.resume().on("end", () => say(status)); }; // heard out first: a line closed on who still sends looks like a keeper that is gone
       try {
         const height = await this.#now(), { method, url: path } = req, is = (mark) => asker(this.money, req.headers.authorization, { method, path, mark, height });
         const text = async () => { let t = ""; for await (const c of req) if ((t += c).length > 20_000) return null; return t; };

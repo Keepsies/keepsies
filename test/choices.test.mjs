@@ -58,6 +58,11 @@ test("an owner decides how often to back up, check and practise, and when to be 
   assert.equal(looks({}, 5), undefined); assert.equal(looks({ checkDays: 4 }, 5), "check"); assert.equal(looks({ practiseDays: 4 }, 5), "practise"); assert.equal(looks({ checkDays: 90, practiseDays: 90 }, 60), undefined);
   const late = (o, days) => box(o, { saved: now - days * DAY }).issues(now).length; assert.equal(late({}, 3), 1); assert.equal(late({ staleDays: 4 }, 3), 0); assert.equal(late({ backupEvery: 7 }, 7), 0, "one a week is not late after a week"); assert.equal(late({ backupEvery: 7 }, 9), 1);
   const failed = (o) => box(o, { saved: now - 2 * DAY, checked: now }, { tried: now - 3 * HOUR }).due(now)?.what; assert.equal(failed({}), "backup"); assert.notEqual(failed({ retryHours: 5 }), "backup");
+  // What was found damaged is looked at again as soon as there is a new backup, and not before.
+  const mended = (saved, hurt) => box({}, { saved, checked: now, checkTried: hurt, practised: now, damage: { at: hurt } }, { tried: now }).due(now)?.what; assert.equal(mended(now, now - HOUR / 2), "check"); assert.equal(mended(now - HOUR, now - HOUR / 2), undefined);
+  assert.equal(box({}, { saved: now - HOUR, checked: now - HOUR, checkTried: now - HOUR / 2, practised: now, damage: { at: now - 2 * HOUR } }, { tried: now }).due(now), null, "one that could not be looked at waits");
+  // That not all are found hides no other trouble.
+  const told2 = box({}, { saved: now - 19 * DAY, damage: { at: now, found: 1, of: 5 }, error: { kind: "full", message: "no room", at: now } }).issues(now).map((x) => x.key); assert.deepEqual(told2, ["n unfound", "n full", "n old"]);
   // The clocks go forward: on the next day it is its hour again.
   const before = new Date(2026, 2, 7, 3).getTime(), first = box({}, { saved: before }, { tried: before }).next(), second = box({}, { saved: first + HOUR }, { tried: first + HOUR }).next(); assert.deepEqual([new Date(second).getDate(), new Date(second).getHours()], [9, 2]);
   // What the page says of the next one is when it is due: not before, and just after.

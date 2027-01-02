@@ -182,6 +182,11 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   misses what a backup needs and nothing else. When a count finds less than the one before, that check is due at once, in the owner's hours or not, and the number waits for it. Noting down each file that is being sent was built first: it hid a real loss and told a false one. What could make good for a loss is not built.
   An index or a snapshot is another matter, for restic reads every one it is told of before it does anything, and one it cannot read stops all that comes after. So the machine keeps each of these, small as they are, until enough keepers have it,
   and sends what is left over when restic next asks for the list. It is never read from here: a backup that only this machine can read would pass for a safe one. Leaving them out of the list was not chosen: a new machine that found too few of the keepers would take the backup for empty.
+- **A loss is told only when it is proven** (2027-01-02). "I do not have it" from every keeper known proves nothing while others are not found, as on a new
+  machine. Each part says under the seal for how many it was made: when that is more than were ever known here, those let go included, the page says how many are
+  found, and the others are looked for at once. Not seen: a file cut for fewer than there are keepers (`wanted`), when those found are as many as it was cut for; and a
+  new machine that found one and then hired others, who hold none of it. It is trouble like a loss and stays until a check is good: only the words differ.
+  A new backup may mend what was damaged, so a check follows it at once.
 - **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list
   whether it knows that key. Nothing public says who stores what, and two keepers

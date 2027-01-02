@@ -88,6 +88,11 @@ test("a keeper that is silent is sent nothing meanwhile; one that takes coin and
   const { t_, all: [a, b], pass } = await boxes(t, { a: { known: false, away: 500 }, b: { known: false } }); b.net.wanted = 0; await pass(); await pass(100); const ask = a.net.ask, had = a.spent(); a.net.ask = async () => { throw new Error("cannot be reached"); }; await pass(400); assert.equal(a.spent(), had); assert.ok(only(a)); await pass(200); assert.equal(only(a), undefined);
   a.net.state.value.dropped = {}; a.net.ask = async function (id, path, q) { const v = await ask.call(this, id, path, q); return q?.deal ? { deal: q.deal, held: false } : { ...v, held: false }; }; t_.books.height += 1; a.net.not = [a.id]; await a.net.round(); assert.ok(only(a) === undefined || only(a).deal.on === false); await pass(700); assert.ok(a.spent() - had < 250, "no more than was paid ahead");
 });
+test("every keeper there ever was counts as known, however it went: files were made for it too", async (t) => {
+  const { all: [a], pass } = await boxes(t, { a: { known: false }, b: { known: false } }); await pass(); const [id] = Object.keys(a.net.members); assert.ok(id); const { known } = a.net.spread; assert.equal(known(), 1);
+  a.net.state.change((s) => { s.members[id].deal.on = false; }); a.net.ask = async () => { throw Object.assign(new Error("no room"), { status: 507 }); }; a.net.not = [a.id, id]; a.net.at = {}; await a.net.round().catch(() => {}); await pass();
+  assert.equal(a.net.members[id], undefined); assert.deepEqual(a.net.state.value.dropped, {}); assert.equal(known(), 1);
+});
 test("a denial never costs more than if nothing were kept, and time on a count does not go back", () => {
   const c = new Count({ address: "me" }); c.holders.push({ credit: () => -500, rate: () => 5, accounts: {} }); c.buyers.push({ credit: () => 30, rate: () => 1, advance: () => 0 }); assert.equal(c.left("x", 30), 530);
   c.heard("x", { good: false, stands: -1e9 }); assert.equal(c.left("x", 30), 30); c.buyers[0].credit = () => -50; c.heard("x", { good: false, stands: -20 }); assert.equal(c.left("x", -50), -20, "nor more than it says"); c.height = 9; c.height = 5; assert.equal(c.height, 9);

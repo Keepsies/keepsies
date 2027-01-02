@@ -36,7 +36,7 @@ export function usualRate(list) {
 export class Network {
   /** state: { members: { id: { at, deal, since, paid, sent, bytes, seen, held } }, disputes: { id: { terms, signed, file, block } }, dropped: { id: why } }; deal: as its keeper signed it, with what was billed. reach: entry's `at` to a URL. not: names never to hire, such as this box's own. count: this box's with the keepers it knows by name. With it each keeper is told which one this owner is, and what is kept for it in return costs no coin. */
   constructor({ ledger, recoveryKey, machine = 0, state, bytes, reach = async (at) => at, not = [], count = new Count(), log = () => {}, ...wants }) {
-    this.spread = new Spread({ keepers: () => this.keepers(), seal: sealKey(recoveryKey, machine), log });
+    this.spread = new Spread({ keepers: () => this.keepers(), known: () => new Set([this.members, this.state.value.dropped, this.state.value.left ?? {}].flatMap(Object.keys)).size, seal: sealKey(recoveryKey, machine), log });
     Object.assign(this, WANTS, wants, { ledger, state, bytes, reach, not, log, urls: new Map() }); this.count = count;
   }
   #count; #keys = new Map();
@@ -86,7 +86,7 @@ export class Network {
     try { a = await this.ask(id, "/open", { deal: plain(deal), ...(room && { room }), ...this.count.vouch(id, this.#who(id).id) }); } catch (e) {
       this.log(`keeper ${id}: ${e.message}`);
       // An offer that is over, or whose room went to another: there is no deal, and nothing it could be asked for.
-      if (deal.on === false && [400, 507].includes(e.status)) { this.urls.delete(id); this.state.change((s) => { delete s.members[id]; }); } return null;
+      if (deal.on === false && [400, 507].includes(e.status)) { this.urls.delete(id); this.state.change((s) => { delete s.members[id]; (s.left ??= {})[id] = true; }); } return null;
     }
     if (!this.members[id]) return null; const now = this.height, its = a.deal ?? {}, at = near(its.at, now) ? its.at : now;
     this.#edit(id, (m) => {
@@ -262,7 +262,8 @@ export class Network {
     this.state.change((s) => { s.members[e.id] = { at: e.at, deal: { ...d, address: deal.address, at: now, billed: paid - left, on: true }, since: now, paid, bytes: 0, seen: now }; });
   }
   /** A new box with only the paper: asks every keeper on the list whether it holds this owner's pieces. */
-  async recover() {
+  recover() { return this.seeking ??= this.#recover().finally(() => { this.seeking = null; }); } // one at a time: a second would forget the way to those the first just took
+  async #recover() {
     const all = await this.#list(), most = this.#most(all), own = this.apart?.() && this.begun?.(); await this.#now(); // one that began anew takes back only those that were its own
     await Promise.all(all.filter((e) => !this.not.includes(e.id) && (!own || this.state.value.dropped[e.id]) && !this.members[e.id]).map(async (e) => {
       try { await this.#connect(e.id, e.at); await this.#take(e, await this.ask(e.id, `/${this.#who(e.id).id}/account`), most(e)); } catch { this.urls.delete(e.id); }

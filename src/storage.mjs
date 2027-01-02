@@ -208,8 +208,12 @@ export class Storage {
   }
   /** What is noted of the backups on the network. */
   #places(state) { return this.settings.value.places.filter((p) => p.kind === "network" && state.places[p.id]).map((p) => state.places[p.id]); }
-  /** How many of its keepers may fail at once, whichever they are, with all of the backup still there: as last counted, and no more than what was sent since bears. Null while that is not known. */
-  get bears() { const { of, bears = null, doubt = 0 } = this.state.value.parts ?? {}; return bears === null || of !== this.#kept || this.#places(this.state.value).some((p) => p.damage || p.error?.kind === "gone" || (p.checked ?? 0) < doubt) ? null : Math.min(bears, this.network.spread.bears()); }
+  /** How many of its keepers may fail at once, whichever they are, with all of the backup still there: as last counted, no more than what was sent since bears, and less those that do not answer now. Null while that is not known. */
+  get bears() { const { of, bears = null, doubt = 0 } = this.state.value.parts ?? {}; return bears === null || of !== this.#kept || this.#places(this.state.value).some((p) => p.damage || p.error?.kind === "gone" || (p.checked ?? 0) < doubt) ? null : Math.max(0, Math.min(bears, this.network.spread.bears()) - this.quiet); }
+  /** How many of its keepers do not answer now. */
+  get quiet() { return Object.values(this.network?.members ?? {}).filter((m) => m.silent).length; }
+  /** Whether it is as safe as its owner wants: on so many that it bears what a file sent to all of `wanted` does. One that is only away for now changes that when no other could fail. */
+  get full() { const { bears } = this; return bears !== null && (bears > 0 || !this.quiet) && bears + this.quiet >= this.network.spread.bears(this.settings.value.wanted); }
   /** The network as a new box would find it, with a key typed from paper and nothing kept here: { url, close }. */
   async fresh(key) {
     const held = { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, network = this.#network(held, await this.make(coinKey(key, this.settings.value.machine ?? 0)), key);
@@ -229,7 +233,7 @@ export class Storage {
     const h = this.host, web = { on: false, bytes: 0, at: "", tunnel: false, ...this.settings.value.offer.web, able: !!h, releases: Object.keys(h?.releases ?? {}).length, used: Object.values(h?.releases ?? {}).reduce((n, r) => n + r.bytes, 0), accounts: Object.keys(h?.accounts ?? {}).length };
     const me = this.earner?.address, mine = this.list?.find((e) => e.id === me), k = this.keeper, burned = this.list?.reduce((n, e) => n + e.burned, 0), held = this.network ? Object.entries(this.network.members) : [];
     return {
-      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, bears: this.bears, late: this.late(), short: this.short(), address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
+      on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, bears: this.bears, full: this.full, quiet: this.quiet, uneven: (this.state.value.parts?.short ?? 0) > 0, late: this.late(), short: this.short(), address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
       listed: this.list?.length, hireable: this.network && this.list?.filter((e) => this.network.suits(e)).length,
       keepers: held.map(([id, m]) => ({ id, rate: m.deal.rate, room: m.deal.room, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
       keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine, waits: this.waits, names: this.names, canName: !!this.mines, working: !!this.working && !!this.miner?.(), trouble: this.offer.on && (!!(this.seen.keeping || this.seen.coin) && !this.waits || !!mine?.broken),

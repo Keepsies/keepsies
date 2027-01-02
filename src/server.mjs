@@ -1,5 +1,6 @@
 // The page, its API, and the node's own dashboard behind the same sign-in.
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import http from "node:http";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,8 @@ import { pass, proxy } from "./proxy.mjs";
 import { same } from "./box.mjs";
 
 const UI = join(dirname(fileURLToPath(import.meta.url)), "ui");
+/** Which page this is, so that one left open over an update can tell that there is another. */
+const PAGE = readdirSync(UI).filter((x) => statSync(join(UI, x)).isFile()).sort().reduce((h, x) => h.update(x).update(readFileSync(join(UI, x))), createHash("sha256")).digest("hex").slice(0, 16);
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
 const SAFE = { "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-store" };
 
@@ -47,7 +50,7 @@ export function serve(box, { dashboard = "/usr/share/keepsies-dashboard", home =
         const name = path.slice(5), open = Object.hasOwn(box.open, name) && box.open[name], call = open || (Object.hasOwn(box.api, name) && box.api[name]);
         if (!call) return send(res, 404, { error: "no such call" });
         if (!open && !signedIn) return send(res, 401, { error: "sign in" });
-        const { session: made, ...answer } = (await call(await body(req))) ?? {};
+        const { session: made, ...answer } = (await call(await body(req))) ?? {}; if (name === "status") answer.page = PAGE;
         return send(res, 200, answer, made ? { "set-cookie": `box=${made}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000` } : {});
       }
       // Another of the person's machines, as if its page were this one's.

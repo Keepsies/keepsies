@@ -44,7 +44,7 @@ const more = (...rest) => fold("More choices", ...rest);
 const ended = (x) => /[.!?]$/.test(x) ? x : `${x}.`;
 const card = (title, ...rest) => el("section", {}, title && el("h2", {}, title), ...rest);
 
-let s, shown = {};
+let s, shown = {}, loaded; // loaded: which page this is, as the machine named it first
 /** The pages for those who want more, listed at the end of Settings. */
 const ADVANCED = { earn: ["Earnings", "price, promises and coin"], publish: ["Publish", "a folder as public files"], power: ["Power and mining", "cheap hours, and what may use them"], hosting: ["Hosting", "other people's apps"], node: ["Node", "the Lattice node inside"] };
 /** The twelve words, numbered as they go on paper. */
@@ -61,7 +61,7 @@ const pages = {
       ...s.safety.reasons.map((r) => el("p", { class: "bad" }, r)), earning && el("p", {}, earning),
       s.safety.level === "safe" && el("p", {}, `${hollow ? "What was backed up before is still there. " : ""}Kept by ${others(s.storage.keepers.length)}, each asked every hour to show that it still has its part.`),
       home ? el("p", {}, "A fire or a thief would take the disk with this machine. ", s.storage.on ? "A copy away from home is on its way." : button("Keep a copy away from home too", () => call("useNetwork"), { kind: "go" })) : s.safety.level === "started" && el("p", {}, stale ? `The copy was last checked ${ago(stale.checked)}. That is tried again by itself, or press Check under Your copies.` : "It counts as safe once the copy was checked where it is kept. That happens by itself, soon after the backup."),
-      first ? el("p", {}, s.busy.step ? `Now ${s.busy.step}.` : "Getting ready…") : s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && !earning && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this machine's Keepsies folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
+      first ? el("p", {}, s.busy.step ? `Now ${s.busy.step}.` : "Getting ready…") : s.busy ? el("p", {}, `Now: ${WHAT[s.busy.what]}${s.busy.place ? ` (${s.busy.place})` : ""}, began ${ago(s.busy.since)}${s.busy.step ? `. Now ${s.busy.step}` : ""}.`) : s.last && !earning && el("p", { class: s.last.ok ? "soft" : "bad" }, s.last.ok ? `Last finished: ${WHAT[s.last.what]}, ${ago(s.last.at)}.${s.last.what === "restore" ? ` It is in restore/${s.last.result.name} in this machine's Keepsies folder.` : ""}` : `${WHAT[s.last.what]} failed: ${s.last.error}`),
       s.busy?.sent && progress(s.busy.sent),
       (first || earning) && el("p", { class: "soft" }, "You can close this page. It goes on for as long as this machine is on and awake."),
       !s.busy && !(earning && !s.places.some((p) => p.saved)) && s.started && s.keyConfirmed && s.places.length > 0 && el("div", { class: "row" }, el("span", { class: "soft" }, `Backs up every ${s.backupEvery > 1 ? `${s.backupEvery} days` : "day"} at ${String(s.backupHour).padStart(2, "0")}:00, ${s.zone}.`), button("Back up now", () => call("backUp"), { kind: "go" }))));
@@ -81,7 +81,7 @@ const pages = {
   },
   share() {
     const k = s.storage.keep, e = s.storage.errors, says = k.canName && k.forName !== false && k.nameThreads > 0 && (!k.on || k.forName === undefined); // what pressing the button starts
-    if (!s.keyConfirmed) return [card("Share spare space", el("p", {}, "Make your key first, under ", el("a", { href: "#files" }, "My files"), ". What you earn is kept behind it."))];
+    if (!s.keyConfirmed) return [card("Share spare space", el("p", {}, "First choose what to protect under ", el("a", { href: "#files" }, "My files"), ". There you get twelve words to write on paper, and what you earn is kept behind them."))];
     return [card("Share this machine's spare space", el("p", {}, "One switch: other people's backups are kept here in locked pieces, and apps have their public files, such as a website, sent from here. What that earns pays for your own backup. Nothing of yours is shared."),
       k.on && el("p", { class: k.listed && k.burned ? "good" : "warn" }, !k.listed ? "Getting ready…" : k.burned ? `Sharing ${size(k.bytes + (k.web.on ? k.web.bytes : 0))}.` : k.forName ? "Ready. People come once this machine has a good name." : "Ready, but nobody will come yet: people come only to machines with a good name."), k.waits ? el("p", { class: "soft" }, "This machine first earns what its own backup costs, and then takes its place on the list.") : k.on && (e.keeping || e.coin) && el("p", { class: "warn" }, `${ended(e.keeping || e.coin)}${e.coin || e.network ? "" : " Your own files are not affected by this."}`), k.broken > 0 && el("p", { class: "bad" }, "This machine did not show a piece it was asked for in time. Nobody new comes until it does."), k.accounts > 0 && el("p", {}, `${k.accounts} ${k.accounts === 1 ? "person keeps" : "people keep"} something here, ${size(k.room)} in all.`),
       !k.canName ? !k.burned && el("p", {}, "People come only to machines with a good name, and this one cannot earn one by itself: it has no node. ", el("a", { href: "#earn" }, "How else")) : says && el("p", {}, "People come only to machines with a good name. Once you share, this machine earns one by working quietly in the background", s.power.windows.length ? ", in your cheap hours" : "", ". That uses some electricity. The first of it can take weeks, and it goes on while there is room nobody took, for a better name brings more people. What it earns that way goes into the name and cannot be had back. You can stop that work at any time and go on sharing."),
@@ -92,7 +92,7 @@ const pages = {
   },
   publish() {
     const n = s.storage;
-    if (!n.canPublish) return [card("Publish", el("p", {}, s.keyConfirmed ? "This needs this machine's Lattice node." : "Make your key first, under My files. What you pay with is kept behind it."))];
+    if (!n.canPublish) return [card("Publish", el("p", {}, s.keyConfirmed ? "This needs this machine's Lattice node." : ["First choose what to protect under ", el("a", { href: "#files" }, "My files"), ". There you get twelve words to write on paper, and what you pay with is kept behind them."]))];
     return [card("Publish a folder", el("p", {}, "A folder of one of your apps becomes a release: public files that keepers on the network hold and send to anyone who asks, such as a website. Each keeper is paid for the room at its price, and the rest of what you give goes to the fastest ones."),
       form([el("label", {}, "App", el("select", { name: "app" }, s.apps.map((a) => el("option", { value: a.name }, a.name)))), field("Folder inside it (empty: all of it)", { name: "path", spellcheck: false }), field("Coin for a block, for all keepers together", { name: "budget", type: "number", min: 0, step: "any", value: 0.003, required: true }),
         more(choices("publish"))], "Publish", (v) => call("publish", v), "Reading the files."), el("p", { class: "soft" }, `Paid from this machine's coin: ${number(n.coin ?? 0)}. Everything in the folder becomes public, and copies others make cannot be taken back.`)),
@@ -102,7 +102,7 @@ const pages = {
   },
   earn() {
     const k = s.storage.keep, e = s.storage.errors;
-    if (!s.keyConfirmed) return [card("Earnings", el("p", {}, "Make your key first, under ", el("a", { href: "#files" }, "My files"), ". What you earn is kept behind it."))];
+    if (!s.keyConfirmed) return [card("Earnings", el("p", {}, "First choose what to protect under ", el("a", { href: "#files" }, "My files"), ". There you get twelve words to write on paper, and what you earn is kept behind them."))];
     return [card("Your offer", el("p", {}, "Other people's machines store encrypted pieces of their backups here and pay you in coin for the room, block by block. You cannot read what is in them."),
       k.on && el("p", { class: k.listed ? "good" : "warn" }, k.listed ? "On the public list." : "Not on the public list yet."), k.on && (e.keeping || e.coin) && el("p", { class: "bad" }, e.keeping || e.coin),
       form([field("Room to give, in GB", { name: "gigabytes", type: "number", min: 1, value: Math.round(k.bytes / 1e9), required: true }), field(`Your price: coin for a TB for a block${s.storage.usual ? ` (usual: ${s.storage.usual})` : ""}`, { name: "rate", type: "number", min: 0, step: "any", value: k.rate, required: true }), el("p", { class: "soft" }, `At ${k.rate} coin, 100 GB full of other people's pieces earns about ${number(k.rate * 0.1 * MONTH)} coin in 30 days. You are paid for the room they take, whether they fill it or not.`), more(choices("keeper"),
@@ -303,7 +303,7 @@ const number = (n) => n === undefined ? "…" : Math.floor(n).toLocaleString();
 /** Where the backup is kept: one line in plain words, and what it costs and who keeps it folded away. */
 function networkCard() {
   const n = s.storage, held = n.keepers.length, kept = s.places.some((p) => p.kind === "network" && p.saved), look = !held && n.open && !old() && el("p", {}, button("Look for my backup", () => call("find"), { done: "Looking for it." }), el("span", { class: "soft" }, " For a new machine with an old key."));
-  if (!n.on) return card("Where it is kept", el("p", {}, "Only on your own disk so far. It can also be kept away from home: locked with your key, in pieces, on many other people's machines. None of them can read it, and it comes back even when many of them are gone."), button("Keep it on the network", () => call("useNetwork"), { kind: "go" }));
+  if (!n.on) return card("Where it is kept", el("p", {}, s.places.some((p) => p.kind === "disk") ? "Only on your own disk so far. It can also be kept away from home: " : "Nowhere yet. It can be kept away from home: ", "locked with your key, in pieces, on many other people's machines. None of them can read it, and it comes back even when many of them are gone."), button("Keep it on the network", () => call("useNetwork"), { kind: "go" }));
   const wrong = Object.entries(n.errors).filter(([k]) => !["keeping", "name"].includes(k)).map(([, x]) => x);
   // Hired and paid comes before the first piece is sent: only a backup that went through whole is kept there.
   const many = `${held} other people's ${held === 1 ? "machine" : "machines"}`, line = held && !kept ? (s.busy?.what === "backup" ? `On its way to ${many}. Not safe there yet.` : old()?.backups ? `Your earlier backup is on ${many}, locked with your key.` : `${many} ${held === 1 ? "is" : "are"} ready to keep it, locked with your key: none of them can open it. Nothing is there yet.`) : held ? `On ${many}, encrypted.${n.blocks > 0 ? n.earns && !n.late && !wrong.length ? ` This machine keeps it paid for. Were this machine gone, it would stay there for ${days(n.blocks)} more: before then, give a new machine your key and press Protect these.` : ` Paid for ${days(n.blocks)}.` : ""}` : !n.open ? "Connecting to the network. The first time this can take a while." : wrong.length ? "The network does not answer. This machine keeps trying." : "Connected. Nothing is kept there yet.";
@@ -313,7 +313,7 @@ function networkCard() {
       wrong.map((x) => el("p", { class: "bad" }, x)),
       n.open && el("p", {}, `${number(n.coin)} coin. ${n.cost ? `Your backup costs about ${number(Math.ceil(n.cost * MONTH))} in 30 days: with what is already paid, enough for ${(n.coin + n.credit) / n.cost > 3650 * DAY ? "many years" : days((n.coin + n.credit) / n.cost)}.` : ""}`),
       n.blocks > 0 && el("p", {}, `Paid for ${number(n.blocks)} more blocks, ${days(n.blocks)}.`),
-      n.open && el("p", { class: "soft" }, `${n.hireable} keepers can be hired. ${held} hold your backup.${n.dropped ? ` ${n.dropped} let go because they failed or went away.` : ""}`),
+      n.open && el("p", { class: "soft" }, `${n.hireable} keepers can be hired. ${kept ? `${held} hold your backup.` : `${held} are ready for yours.`}${n.dropped ? ` ${n.dropped} let go because they failed or went away.` : ""}`),
       n.open && el("p", { class: "soft" }, el("a", { href: "#earn" }, "Your coin")),
       form([field(`The most to pay: coin for a TB for a block (empty: ${n.over} times the usual${n.usual ? `, ${n.usual}` : ""})`, { name: "maxRate", type: "number", min: 0, step: "any", value: n.maxRate ?? "" }), choices("network").slice(0, 1), el("p", { class: "soft" }, "More blocks keep your backup safe for longer if you lose this machine. Coin paid ahead does not come back if a keeper fails. Under 14,400, some ten days, a short time without this machine can end it, and you pay more often."),
         more(choices("network", "ahead"), el("p", { class: "soft" }, "The stricter these are, the fewer keepers there are to hire."))], "Save", (v) => call("useNetwork", { ...v, maxRate: v.maxRate || null }), "Saved."),
@@ -322,15 +322,17 @@ function networkCard() {
 function placeRow(p) {
   const list = shown[`list${p.id}`];
   return el("li", {}, el("h3", {}, p.name), el("p", { class: "soft" }, !p.saved && old()?.backups && p.kind === "network" ? "Holds your earlier backup, and nothing of this machine yet." : `Saved ${ago(p.saved)}. Checked ${ago(p.checked)}. Practice restore ${ago(p.practised)}.`),
-    p.damage && el("p", { class: "bad" }, "Damaged."), el("div", { class: "row" }, el("span"),
+    p.damage && el("p", { class: "bad" }, "Damaged."), el("div", { class: "acts" },
       button("Check", () => call("check", { id: p.id })), button("Whole backups…", async () => { shown[`list${p.id}`] = list ? null : (await call("snapshots", { id: p.id })).snapshots; }),
-      p.kind === "disk" && button("Delete old backups", () => call("tidy", { id: p.id }), { ask: "Keeps 7 daily, 4 weekly and 12 monthly backups. Go on?" }),
-      button("Remove", () => call("removePlace", { id: p.id }), { kind: "danger", ask: p.kind === "disk" ? "This machine stops using it. The copy stays on the disk." : "This machine stops paying. The keepers delete what they hold when your credit has ended and their last promise is over, after about two weeks at least. Go on?" })),
-    list && el("ul", {}, list.length ? list.slice(0, 60).map((x) => el("li", { class: "row" }, el("span", {}, `${x.app === "_box" ? "This machine's settings and keys" : x.app}, ${new Date(x.time).toLocaleString()}`), button("Restore", () => call("restore", { id: p.id, snapshot: x.id }), { done: "Restoring into a new folder. Nothing you have is changed." }))) : el("li", {}, "No backups there yet.")));
+      p.kind === "disk" && button("Delete old backups", () => call("tidy", { id: p.id }), { ask: "Keeps 7 daily, 4 weekly and 12 monthly backups. Go on?" })),
+    list && el("ul", {}, list.length ? list.slice(0, 60).map((x) => el("li", { class: "row" }, el("span", {}, `${x.app === "_box" ? "This machine's settings and keys" : x.app}, ${new Date(x.time).toLocaleString()}`), button("Restore", () => call("restore", { id: p.id, snapshot: x.id }), { done: "Restoring into a new folder. Nothing you have is changed." }))) : el("li", {}, "No backups there yet.")),
+    // Folded away: a thumb that looks for a backup must not find this, and who looks for it reads first what it does.
+    fold(p.kind === "disk" ? `Stop using ${p.name}` : "Stop keeping it on the network", el("p", {}, p.kind === "disk" ? "This machine writes nothing more to it. The copy stays on the disk, and your files here are not touched." : "This machine stops paying. The machines that keep it delete it once what was paid and what they promised have run out, after about two weeks at least. Your files here are not touched.", s.places.length === 1 && " It is the only copy, so nothing is backed up after that."),
+      button("Stop", () => call("removePlace", { id: p.id }), { kind: "danger", ask: p.kind === "disk" ? "Stop using this disk?" : "Stop keeping your backup on the network?" })));
 }
 async function draw() {
   s = await call("status"); const page = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "files", deep = Object.hasOwn(ADVANCED, page);
-  if (!at) mine = s.machine;
+  if (!at) { mine = s.machine; loaded ??= s.page; }
   const others = s.machines.length > 1 && el("select", { "aria-label": "Machine", onchange: (e) => { at = Number(e.target.value) === mine ? "" : `m/${e.target.value}/`; shown = {}; draw().catch((x) => { at = ""; say(x.message); draw(); }); } }, s.machines.map((m) => el("option", { value: m.n, selected: m.n === s.machine }, m.n === mine ? `${m.name} (this machine)` : m.name)));
   top_.replaceChildren(el("h1", {}, s.name), others || "", el("nav", {}, Object.entries({ files: "My files", share: ["Share space", s.storage.keep.trouble && el("span", { class: "warn", title: "Needs a look" }, " ●")], settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === (deep ? "settings" : page) && "page" }, ...[v].flat()))));
   main.replaceChildren(...[deep && el("p", {}, el("a", { href: "#settings" }, "‹ Settings")), pages[page]()].flat().flat().filter(Boolean)); later();
@@ -344,5 +346,5 @@ async function start() {
 }
 addEventListener("hashchange", () => { shown = {}; draw().catch((e) => say(e.message)); });
 // Kept fresh, and sooner while something runs, but never under someone's fingers.
-let next; function later() { clearTimeout(next); next = setTimeout(() => { later(); if (s && !document.hidden && !main.contains(document.activeElement) && !typing() && !shown.windows?.length) draw().catch(() => {}); }, s?.busy || ["asking", "getting"].includes(s?.back?.state) ? 1500 : 10000); }
+let next; function later() { clearTimeout(next); next = setTimeout(() => { later(); if (s && !document.hidden && !main.contains(document.activeElement) && !typing() && !shown.windows?.length) draw().then(() => { if (!at && s.page !== loaded && !shown.newKey && !typing()) location.reload(); }).catch(() => {}); }, s?.busy || ["asking", "getting"].includes(s?.back?.state) ? 1500 : 10000); }
 draw().catch(() => start().catch((e) => say(e.message)));

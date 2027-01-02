@@ -23,9 +23,9 @@ const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
 export class Backup {
-  /** url: where restic finds a place that is no disk; ready(place, bytes, step): called before anything is sent there; begin(place): makes an empty backup there, restic's own way unless said. dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
-  constructor({ dirs, restic = "restic", url = (place) => place.url, ready = async () => {}, begin, settings, state, log = () => {} }) {
-    Object.assign(this, { dirs, program: restic, url, ready, begin: begin ?? ((place) => this.restic(place, ["init"])), settings, state, log });
+  /** url: where restic finds a place that is no disk; ready(place, bytes, step): called before anything is sent there; unfound(place): asked when it cannot be read, whether not all who hold it are known: { found, of }, and looks for them; begin(place): makes an empty backup there, restic's own way unless said. dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
+  constructor({ dirs, restic = "restic", url = (place) => place.url, ready = async () => {}, unfound = async () => null, begin, settings, state, log = () => {} }) {
+    Object.assign(this, { dirs, program: restic, url, ready, unfound, begin: begin ?? ((place) => this.restic(place, ["init"])), settings, state, log });
     rmSync(dirs.drill, { recursive: true, force: true }); // from a drill that was cut short
     for (const d of ["staging", "cache", "restore"]) mkdirSync(dirs[d], { recursive: true });
   }
@@ -143,6 +143,8 @@ export class Backup {
     if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another key.`);
     if (EXIT[r.code] === "busy" && !options.again && await this.#unlocked(place, options.signal)) return this.restic(place, args, { ...options, again: true });
     if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use. If this machine was just switched off, it is free again in half an hour.`);
+    const some = !/no space left/i.test(r.err) && await this.unfound(place);
+    if (some) { this.log(`${place.name}: ${said}`); throw new BackupError("unfound", `Only ${some.found} of at least ${some.of} machines that hold your backup are found so far. Some of it cannot be read now: it may be with the others, which are looked for again each time.`); }
     throw new BackupError("failed", said || `restic ended with ${r.code}`);
   }
   /**
@@ -255,7 +257,7 @@ export class Backup {
       if (e.kind === "failed") await this.reach(place).catch((x) => { e = x; });
       const damaged = e.kind === "gone" || e.kind === "failed";
       this.log(`check of ${place.name}: ${e.message}`);
-      this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now() }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
+      this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now() }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; if (e.kind === "unfound") delete p.damage; });
     }
   }
   async snapshots(place, signal) {
@@ -350,7 +352,8 @@ export class Backup {
     if (!s.started || !s.keyConfirmed || !s.places.length) return null;
     if (now >= this.next()) return { what: "backup" };
     for (const place of s.places) {
-      const p = st.places[place.id]; if (!p?.saved || now - (p.checkTried ?? 0) < s.recheckHours * HOUR) continue;
+      const p = st.places[place.id]; if (p?.damage && p.saved > p.damage.at) return { what: "check", place }; // a new backup may have mended it
+      if (!p?.saved || now - (p.checkTried ?? 0) < s.recheckHours * HOUR) continue;
       const age = now - (p.checked ?? 0);
       // Its time, or twice that when heavy work is not allowed: a check is never put off for good.
       if (age > s.checkDays * DAY && (heavy || age > 2 * s.checkDays * DAY)) return { what: "check", place };

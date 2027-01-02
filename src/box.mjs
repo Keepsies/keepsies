@@ -40,7 +40,7 @@ export class Box {
     this.homeDoor = new Door({ settings: this.settings, as, log, program: programs.dumbpipe });
     this.machines = new Machines({ settings: this.settings, log, reach: reach ?? (async (n, key) => this.homeDoor.way(await this.homeDoor.ticketOf(homeKey(key, n).toString("hex")))) });
     this.outside = !reach;
-    this.backup = new Backup({ url: (place) => place.url ?? this.storage.url, ready: async (place, bytes, step) => { if (place.kind === "network") await this.storage.ready(bytes, step); }, begin: (place) => place.kind === "network" ? this.storage.begin() : this.backup.restic(place, ["init"]), settings: this.settings, state: this.state, log, restic: programs.restic, dirs: {
+    this.backup = new Backup({ url: (place) => place.url ?? this.storage.url, unfound: async (place) => { const some = place.kind === "network" && this.storage.network?.spread.unfound; if (some) await this.storage.find().catch((e) => this.log(`the other keepers: ${e.message}`)); return some; }, ready: async (place, bytes, step) => { if (place.kind === "network") await this.storage.ready(bytes, step); }, begin: (place) => place.kind === "network" ? this.storage.begin() : this.backup.restic(place, ["init"]), settings: this.settings, state: this.state, log, restic: programs.restic, dirs: {
       // Its settings and its keys, not the chains: the network has those.
       apps, volumes, folders, start: browse, chooser, data, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
       staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore"), drill: join(data, "drill") } });

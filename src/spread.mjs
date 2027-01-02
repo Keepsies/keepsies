@@ -40,8 +40,8 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 });
 
 export class Spread {
-  /** keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, timeout, log, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
+  /** known: how many keepers were ever known, those let go too. keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
+  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
   /** Where files of READ_ALL stay until enough keepers have them: one folder for each key, for what one key locked is nothing to another. */
   keepUnsent(folder) { this.unsent = join(folder, sha256(Buffer.concat([Buffer.from("unsent "), this.seal])).slice(0, 16)); }
   #unsentAt(path) { return this.unsent && READ_ALL.test(path) ? join(this.unsent, path.replace("/", "-")) : null; }
@@ -87,8 +87,13 @@ export class Spread {
   #head(b, at = SEAL) { return { i: b[at], m: b[at + 1], n: b[at + 2], length: b.readUInt32BE(at + 4) }; }
   #open(path, b) {
     if (b.length < HEAD || !timingSafeEqual(b.subarray(0, 32), this.#mac(path, b.subarray(32)))) throw new KeeperError("bad", "gave back something else");
-    return { ...this.#head(b), part: b.subarray(HEAD) };
+    const head = this.#head(b); this.split = Math.max(this.split, head.n); return { ...head, part: b.subarray(HEAD) };
   }
+  /**
+   * That not all who hold this are found: a part, under the seal, was made for more keepers than were ever known here. What those known do not have may
+   * then be with the others, and is no proven loss. { found, of } or null.
+   */
+  get unfound() { const found = this.known(); return this.split > found ? { found, of: this.split } : null; }
   async #part(k, path) { return this.#open(path, await this.#ask(k, path)); }
   /** Gives a keeper a part. An append-only server refuses a file it has: then what it has must be in order. */
   async #give(k, path, wrapped) {

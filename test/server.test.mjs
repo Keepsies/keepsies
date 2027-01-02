@@ -129,6 +129,11 @@ test("a machine that can go on from the old backup after all does, and takes the
   const all = await Promise.all(["p1", "p2", "p3", "p4", "p5"].map((n) => old.keeper(n))), lost = await make("lost2", far), { key } = await lost.call("makeKey"); await lost.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await lost.call("useNetwork"); await lost.box.storage.tick(); await pay(lost); await lost.call("backUp"); let s = await settled(lost); assert.equal(s.last.ok, true, s.last.error);
   const at = all.map((k) => [k.id, old.books.list.get(k.id)]), back = (n) => { for (const [id, e] of at.slice(0, n)) old.books.list.set(id, e); }; for (const [id] of at) old.books.list.delete(id);
   const heir = await make("after2", far); await heir.call("join", { key }); await heir.call("useDisk"); await heir.box.tick(); await settled(heir); await pay(heir); await heir.call("backUp"); s = await settled(heir); assert.ok(s.places.find((p) => p.kind === "disk").saved, JSON.stringify(s.places));
+  // One of the five is not enough to read it. That is no loss while the others are not found.
+  const part = await make("after3", { ...far, net: old }); back(1); await part.call("join", { key }); await part.box.storage.tick(); await part.box.storage.find(); const net = () => part.box.settings.value.places.find((p) => p.kind === "network");
+  part.box.state.change((x) => { (x.places[net().id] ??= {}).saved = Date.now() - 1000; }); await part.box.backup.check(net()); let p = part.box.state.value.places[net().id]; assert.equal(p.damage, undefined, JSON.stringify(p)); assert.equal(p.error?.kind, "unfound"); assert.match(part.box.backup.issues().map((x) => x.text).join(), /^Only 1 of at least 5 machines/);
+  back(5); await part.box.backup.check(net()); await part.box.backup.check(net()); p = part.box.state.value.places[net().id]; assert.ok(p.checked && !p.damage, JSON.stringify(p));
+  for (const [id] of at) old.books.list.delete(id);
   back(3); heir.box.lookedApart = 0; await heir.box.tick(); await heir.box.looking; await settled(heir); await heir.call("backUp"); s = await settled(heir); assert.equal(s.storage.keepers.length, 3); assert.ok(s.old.joined && !s.old.apart); assert.equal(s.storage.before, null);
   back(5); await heir.call("backUp"); s = await settled(heir); assert.equal(s.storage.keepers.length, 5); assert.ok(s.places.find((p) => p.kind === "network").saved);
 });
@@ -311,7 +316,7 @@ test("how many may fail is told once counted; what is really lost is found by it
   await mia.call("backUp"); s = await settled(mia); assert.ok(!s.busy, "it still waits"); assert.equal(s.last.ok, true, s.last.error); assert.ok(!s.places[0].error, JSON.stringify(s.places[0].error));
   // A practice restore that fails again and again holds no repair up.
   const { backup } = mia.box; backup.due = () => ({ what: "practise", place: mia.box.settings.value.places[0] }); backup.practise = async () => { throw new Error("no"); };
-  const four = five.slice(0, 4); for (const k of four) { await k.stop(); books.books.list.delete(k.id); } st.members.change((m) => { for (const k of four) delete m.members[k.id]; });
+  const four = five.slice(0, 4); for (const k of four) { await k.stop(); books.books.list.delete(k.id); } st.members.change((m) => { for (const k of four) { delete m.members[k.id]; m.dropped[k.id] = "gone"; } });
   s = await round(); assert.equal(s.last.what, "mend"); assert.equal(s.storage.bears, null); delete backup.practise; delete backup.due; for (let i = 0; i < 4 && s.safety.level !== "trouble"; i++) s = await round();
   assert.equal(s.safety.level, "trouble", JSON.stringify(s.safety)); assert.match(s.safety.reasons.join(), /^Part of your backup on the network can no longer be read\./); assert.equal(s.storage.bears, null);
 });

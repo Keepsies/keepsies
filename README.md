@@ -122,8 +122,9 @@ from before you deleted it. Pick the date, press *Get it back*, and say where it
 go; from a phone or another computer it is downloaded. Nothing you have is replaced. You can
 also look through a backup folder by folder, and get a whole folder back.
 
-**If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
-key, wait for the node to catch up, and press *Look for my backup*. Your pieces can be
+**If the machine is lost.** Install Keepsies on a new one, choose *Already have a key?*, type
+the key, go on, and press *Protect these*: once its node has caught up it finds your old backups and adds to them. If others of your
+machines still run, choose *Take the place of* the lost one, and then *Look for my backup*. Your pieces can be
 read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Whole backups…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.

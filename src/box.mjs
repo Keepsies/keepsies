@@ -44,7 +44,7 @@ export class Box {
       // Its settings and its keys, not the chains: the network has those.
       apps, volumes, folders, start: browse, chooser, data, own: [join(data, "box"), join(root, "wallet.json"), join(root, "identity"), join(root, "hearth")],
       staging: join(data, "staging"), cache: join(data, "cache"), restore: join(data, "restore"), drill: join(data, "drill") } });
-    this.back = new Back({ backup: this.backup, dir: join(data, "back"), log });
+    this.back = new Back({ backup: this.backup, dir: join(data, "back"), log, also: () => this.storage.before && this.state.value.old?.apart ? [this.storage.before.place] : [] });
     // Friends' boxes were places once. There is one network now.
     if (this.settings.value.places.some((p) => p.kind === "friend")) this.settings.change((s) => { s.places = s.places.filter((p) => p.kind !== "friend"); });
     this.storage = new Storage({ data, settings: this.settings, state: this.state, door: this.door, node: `http://127.0.0.1:${PUBLIC_READ}`, read: PUBLIC_READ, as, log,
@@ -98,16 +98,24 @@ export class Box {
     const due = !this.busy && (this.#earned() ?? this.backup.due(Date.now(), allowed));
     if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.backup.backUp(o) : this.backup[due.what](due.place));
     else if (!this.busy && this.#seeks()) this.job("find", null, () => this.#find());
+    if (!this.looking && this.#seeksApart()) this.looking = this.#findApart().catch((e) => this.log(`an earlier backup: ${e.message}`)).finally(() => { this.looking = null; });
+  }
+  /** This machine began anew without the backup of the one before it: that one is looked for every hour still, and opened again after a restart. Beside everything else: it holds nothing up. */
+  #seeksApart(now = Date.now()) { return this.storage.anew && this.storage.begun && !this.storage.before && this.storage.on && !!this.storage.counted && now - (this.lookedApart ?? 0) >= 3600_000; }
+  async #findApart() {
+    this.lookedApart = Date.now(); const b = await this.storage.apart(); let all = []; // what was known of it stays so when too few are there to read it
+    try { if (b) all = await this.backup.snapshots(b.place, AbortSignal.timeout(120_000)); } finally { if (!all.length) this.storage.closeApart(); } // restic alone would go on trying for a quarter of an hour
+    this.state.change((s) => { s.old = { at: Date.now(), found: 0, backups: all.length, ...(all.length && { apart: true, newest: all[0].time }), apps: [...new Set(all.map((x) => x.app))].filter((a) => a !== "_box").sort() }; });
   }
   /** Whether to look for the backup of a machine this one takes the place of: until it is found, and every hour. */
-  #seeks(now = Date.now()) { const { old, places } = this.state.value; return !!old && !old.backups && this.storage.on && !!this.storage.counted && now - (old.at ?? 0) >= 3600_000 && !Object.values(places).some((p) => p.saved); }
+  #seeks(now = Date.now()) { const { old } = this.state.value; return !!old && !old.backups && this.storage.on && !!this.storage.counted && now - (old.at ?? 0) >= 3600_000 && !this.storage.begun; }
   /** Looks for it, and at what is in it: { found: machines that know the key, backups, newest, apps, at }. */
   async #find() {
     let found = 0, all = [], error;
     try { found = await this.storage.find(); if (found) all = await this.backup.snapshots(this.settings.value.places.find((p) => p.kind === "network")); }
     catch (e) { if (e.kind !== "gone") error = e; } // none there: one that was never finished
     if (error && !this.storage.counted) throw error; // not connected yet: looked for as soon as it is
-    this.state.change((s) => { s.old = { at: Date.now(), found, error: error?.message, backups: all.length, newest: all[0]?.time, apps: [...new Set(all.map((x) => x.app))].filter((a) => a !== "_box").sort() }; });
+    this.state.change((s) => { s.old = { joined: s.old?.joined, at: Date.now(), found, error: error?.message, backups: all.length, newest: all[0]?.time, apps: [...new Set(all.map((x) => x.app))].filter((a) => a !== "_box").sort() }; });
     if (error) throw error; return found;
   }
   /** A backup waited for coin, and what it takes is there, or its owner changed whether this machine earns it. */

@@ -27,7 +27,8 @@ const same = (x) => x.normalize("NFC").toLowerCase();
 const there = (path) => { try { lstatSync(path); return true; } catch (e) { if (e.code === "ENOENT") return false; throw e; } };
 
 export class Back {
-  constructor({ backup, dir, log = () => {} }) { Object.assign(this, { backup, dir, log, now: null, mark: `${dir}.part` }); rmSync(dir, { recursive: true, force: true });
+  /** also: places to look in that are not among this machine's own. */
+  constructor({ backup, dir, also = () => [], log = () => {} }) { Object.assign(this, { backup, dir, also, log, now: null, mark: `${dir}.part` }); rmSync(dir, { recursive: true, force: true });
     this.#sweep();
   }
   /** Deletes what was half got, now or when this machine stopped. What cannot be deleted yet, as on a disk that is away, stays noted. */
@@ -36,7 +37,7 @@ export class Back {
     const left = noted.filter((x) => { if (!existsSync(dirname(x))) return true; try { clear(x); return false; } catch (e) { this.log(`half got: ${e.message}`); return true; } });
     if (left.length) writeFileSync(this.mark, left.map((x) => `${x}\0`).join(""), { mode: 0o600 }); else rmSync(this.mark, { force: true });
   }
-  get #places() { return [...this.backup.settings.value.places].sort((a, b) => (b.kind === "disk") - (a.kind === "disk")); }
+  get #places() { return [...this.backup.settings.value.places].sort((a, b) => (b.kind === "disk") - (a.kind === "disk")).concat(this.also()); }
   /** What a place holds of what its owner protects. This box's own files hold its key, so they are not among it. None yet is no fault. */
   async #in(place, signal) {
     try { return (await this.backup.snapshots(place, signal)).filter((x) => x.app !== "_box").map((x) => ({ ...x, place })); }

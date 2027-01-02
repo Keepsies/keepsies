@@ -8,4 +8,4 @@ export const SETTINGS = {
   mining: { on: false, address: "", threads: 1, gpu: false },
   hosting: { state: "off", price: 1000, url: "" }, nodeToken: null,
 };
-export const STATE = { places: {}, problems: {}, tried: 0, weight: 0, alerts: {}, alertError: null };
+export const STATE = { places: {}, problems: {}, tried: 0, weight: 0, alerts: {}, alertError: null, old: null };

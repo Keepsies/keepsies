@@ -124,8 +124,9 @@ go; from a phone or another computer it is downloaded. Nothing you have is repla
 also look through a backup folder by folder, and get a whole folder back.
 
 **If the machine is lost.** Install Keepsies on a new one, choose *Already have a key, or replacing a machine?*, type
-the key, go on, and press *Protect these*: once its node has caught up it finds your old backups and adds to them. With nothing on it to protect yet, press *Look for an earlier backup* instead. If others of your
-machines still run, choose *Take the place of* the lost one, and then *Look for my backup*. Your pieces can be
+the key, and go on, or choose *Take the place of* the lost one if others of your machines still run.
+It looks for your earlier backup by itself, and the page says when it is found, how recent it is and
+what is in it. Press *Look through it* to get files back at once, and *Protect these* to go on from it. Your pieces can be
 read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Whole backups…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.

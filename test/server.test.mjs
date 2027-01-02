@@ -86,6 +86,17 @@ test("a lost box comes back from the network with only the key on paper", async 
   await fresh.call("useKey", { key: key.toLowerCase().replaceAll("-", " ") }); await fresh.call("useNetwork"); await fresh.call("find"); let s = await settled(fresh); assert.equal(s.last.result, 3, s.last.error);
   const id = s.places[0].id, { snapshots } = await fresh.call("snapshots", { id }); await fresh.call("restore", { id, snapshot: snapshots.find((x) => x.app === "notes").id }); s = await settled(fresh); assert.equal(readFileSync(join(s.last.result.path, "a.txt"), "utf8"), "remember");
 });
+test("a machine given the key of a lost one finds its backup by itself, says how recent it is, and gives a file back before it has one of its own", async () => {
+  const key = ann.box.settings.value.recoveryKey, heir = await make("heir", { local: true, reach: async () => "http://127.0.0.1:9" }); assert.equal((await heir.call("join", { key })).first, true);
+  assert.deepEqual((await heir.call("status")).old, {}, "it says it is looking"); await heir.box.tick(); let s = await settled(heir);
+  assert.equal(s.last.what, "find"); assert.equal(s.old.found, 3, s.last.error); assert.ok(s.old.backups > 0 && s.old.apps.includes("notes"), JSON.stringify(s.old)); assert.equal(s.started, false); assert.equal(s.safety.level, "none", "found is not backed up");
+  const id = s.places[0].id, { snapshots } = await heir.call("snapshots", { id }); assert.equal(s.old.newest, snapshots[0].time);
+  await heir.call("restore", { id, snapshot: snapshots.find((x) => x.app === "notes").id }); s = await settled(heir); assert.equal(readFileSync(join(s.last.result.path, "a.txt"), "utf8"), "remember");
+});
+test("a machine that finds no backup with its key says so", async () => {
+  const none = await make("none", { local: true, reach: async () => "http://127.0.0.1:9" }); await none.call("join", { key: "letter advice cage absurd amount doctor acoustic avoid letter advice cage above" }); await none.box.tick();
+  const s = await settled(none); assert.equal(s.last.ok, true, s.last.error); assert.equal(s.old.found, 0); assert.ok(s.old.at > 0);
+});
 test("a box offers room, burns kindling for its name, is hired, and what it earns reaches its owner", async () => {
   const { key } = await bob.call("makeKey"); await bob.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await bob.call("name", { name: "Bob" }); assert.equal((await bob.call("reach", { address: bob.keepURL })).status, 200);
   assert.match((await bob.call("offer", { on: true, gigabytes: 1e9, rate: 1 })).error, /at most/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, answer: 1.5 })).error, /Blocks this machine.*whole number/); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, owed: -1 })).error, /at least 0/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, collect: 25 })).status, 200); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.equal((await bob.call("status")).choices.keeper.find((c) => c.name === "collect").value, 25, "kept unless changed");

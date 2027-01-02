@@ -315,6 +315,8 @@ and is not any more:
 - **A time zone**, taken from the browser at setup.
 - **Where apps keep data**: the apps' folder and Docker's volumes, both.
 - **Guessing what is sent**: the first screen shows what was found and its size, and waits.
+- **Looking for an old backup**: a machine given the key of a lost one looks by itself, every hour until
+  it finds it, and says how recent it is.
 - **A key before there is a reason for one**: the twelve words come when *Protect these* is pressed, and
   the backup starts once they are on paper. Nothing leaves the machine without them.
 

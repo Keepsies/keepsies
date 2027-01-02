@@ -77,14 +77,16 @@ Experimental: it has not run on a real card yet.
 
 The first backup then starts by itself, and from then on it is daily. What it costs, the machine earns.
 
-The box hires keepers from a public list, pays each ten days ahead, or as long as you choose, and asks each every
-hour to show pieces it cannot foresee. One that fails is let go, asked for its proof on
+The box hires keepers from a public list, pays each ten days ahead, or as long as you choose, and asks each about
+once a day to show pieces it cannot foresee. One that fails is let go, asked for its proof on
 the chain for all to see, and replaced, and the lost pieces are made again. It takes at
-least 3 keepers to begin; with 25, 15 can vanish and nothing is lost.
+least 3 keepers to begin; with 25, 15 can vanish and nothing is lost, once each has its piece of every file. The page
+counts more carefully: a file just sent may have reached fewer, so with 25 it says 7.
 
 Add a line for `/disk` to keep a copy at home too. **Do that while the network is
 young.** The page says **Your backups are safe** once the network has a fresh copy that
-was checked; a disk at home alone does not count, as it burns down with the house.
+was checked and as many machines can fail as with all it is meant for (25 unless you choose another number). Until
+then it says only how many can. A disk at home alone does not count, as it burns down with the house.
 
 **Never expose port 8088.** Boxes connect straight to each other, encrypted, with
 [iroh](https://www.iroh.computer). Where two routers will not allow that, the
@@ -94,7 +96,7 @@ publish port 8089 and give it under *Settings*, *Earnings*: it goes on the publi
 
 | Every | It |
 |---|---|
-| hour | asks every keeper for 100 pieces at random, then, about once a week, pays it as far ahead as you chose (ten days, if you did not) |
+| hour | asks each keeper whose turn it is (about once a day, or sooner if it promised so) for 100 pieces at random, then, about once a week, pays it as far ahead as you chose (ten days, if you did not) |
 | day | backs up each app: a folder in your apps' folder, or a Docker volume |
 | week | checks the backup is whole; of a disk, reads an eighth back |
 | month | restores a few files as practice |

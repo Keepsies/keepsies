@@ -50,7 +50,7 @@ What a buyer pays for is what its keeper has signed for, and nothing else. It is
 - The buyer reads the keeper's list, where each file is under the buyer's own seal, and works out the root of it and how many bytes that is. Its signed request names both.
 - The keeper compares them with what it holds, signs the root for the chain, and signs the deal with those bytes from this height on. It keeps the buyer's request, and
   gives it back when asked: a new box with only the recovery key sees from its own signature what it agreed to, whatever the keeper says.
-- The buyer asks for blocks of the new files at once, which the keeper cannot foresee. One that cannot show them has just signed for them, and is asked on the chain.
+- No pieces are asked for here. The signature binds the keeper to every one of them, and the buyer's ordinary checks, which the keeper cannot foresee, cover the new files from then on.
 
 **The bill is the contract's bytes x rate x blocks.** Both have the list and both signed, so both get the same number.
 

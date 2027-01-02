@@ -203,8 +203,8 @@ export class Network {
     return Object.keys(this.state.value.disputes ?? {}).length;
   }
   /**
-   * Checks what a keeper signed for, then makes the next contract with it: it signs the root of all it holds now, and is paid for just those bytes from then on. Then it
-   * must show pieces of what is new. What it could not show, or null and what it holds.
+   * Checks what a keeper signed for, then makes the next contract with it: it signs the root of all it holds now, and is paid for just those bytes from then on. Its
+   * signature is enough for what is new: the next look asks for pieces of that too. What it could not show, or null and what it holds.
    */
   async #look(k, held, sample) {
     const { id } = k; if (held) {
@@ -227,9 +227,8 @@ export class Network {
     try { word = await this.spread.sign(k, { owner, nonce, old, fee, files: files.length, room, deal: plain(deal) }); } catch (e) { if (e.kind === "unpaid" || (e.kind === "refused" && lasts)) return { bytes, held }; throw e; }
     const { deal: its, ...signed } = word, { hold, answer, proof } = deal;
     if (!this.ledger.accepts(id, terms, signed, { root, files: files.length, hold, answer, pay: proof })) throw new Error("signed something else");
-    const next = { root, files: files.length, terms, signed }, was = held?.files ?? 0, added = files.length - was;
+    const next = { root, files: files.length, terms, signed };
     this.#edit(id, (m) => { m.held = next; if (room > m.deal.room) { settle(m.deal, near(its?.at, this.height) ? its.at : this.height); m.deal.room = room; } });
-    if (added) { const look = pick(added, sample).map(([f, b]) => [f + was, b]); this.#edit(id, (m) => { m.look = look; }); const failed = await this.spread.check(k, next, look); if (failed) return { failed }; this.#edit(id, (m) => { delete m.look; }); }
     return { bytes, held: next };
   }
   #edit(id, f) { this.state.change((s) => { f(s.members[id]); }); }

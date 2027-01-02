@@ -43,3 +43,11 @@ test("a fresh lock is left alone, for it may be another machine's; one left long
   const now = Date.now; Date.now = () => now() + 31 * 60_000; let old; try { old = await run(); } finally { Date.now = now; }
   assert.ok(!old.error, JSON.stringify(old.error));  assert.ok(old.saved > before, "a new backup is there"); assert.ok(!existsSync(join(locks, dead)));
 });
+test("a backup that is gone is begun anew only when its owner says so, and gone on with when it is there after all", async () => {
+  const { id, path } = ann.box.settings.value.places[0], now = async () => (await ann.call("status")).places.find((p) => p.id === id), again = async () => { await ann.call("backUp"); for (let i = 0; i < 600 && (await ann.call("status")).busy; i++) await new Promise((r) => setTimeout(r, 50)); };
+  assert.match((await ann.call("beginAnew", { id })).error, /is not gone/); const old = (await ann.call("seek", { name: "letter" })).found[0].versions.length; assert.ok(old > 0);
+  ann.box.state.change((s) => { s.places[id].saved = Date.now(); }); // another test moved the clock
+  renameSync(path, `${path}-old`); await again(); assert.equal((await now()).error.kind, "gone"); await again(); assert.equal(existsSync(path), false, "never by itself"); assert.match((await ann.call("status")).safety.reasons.join(), /begin a new backup/);
+  renameSync(`${path}-old`, path); assert.equal((await ann.call("beginAnew", { id })).error, undefined); await ann.idle(); assert.equal((await now()).error, undefined); assert.ok((await ann.call("seek", { name: "letter" })).found[0].versions.length >= old, "the old one was there after all");
+  renameSync(path, `${path}-old`); await again(); await ann.call("beginAnew", { id }); await ann.idle(); const p = await now(); assert.ok(p.saved); assert.equal(p.error, undefined); assert.equal((await ann.call("seek", { name: "letter" })).found[0].versions.length, 1); rmSync(path, { recursive: true }); renameSync(`${path}-old`, path);
+});

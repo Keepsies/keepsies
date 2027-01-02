@@ -29,7 +29,7 @@ function means(place, { kind, message, raw = kind === "failed" }) { // those of 
   const disk = place.kind === "disk", again = "It is tried again by itself.";
   const more = {
     unreachable: disk ? "Nothing new is backed up there. Connect it, and the rest goes by itself." : null,
-    gone: "Copy what matters to another disk, then open Keepsies.",
+    gone: disk ? "If that is another disk than before, connect the right one. Else open Keepsies to begin a new backup." : "Open Keepsies to begin a new backup.",
     wrongKey: "This machine cannot use it. If you have another paper with twelve words, those open it.",
     full: disk ? "Nothing new is backed up there, until you make room on it or use a bigger one." : "Others are looked for by itself.",
     locked: `Nothing new is saved there.${disk ? " Check that you can still save a file on that disk." : ""}`,
@@ -210,6 +210,11 @@ export class Backup {
   }
   #note(place, edit) { this.state.change((s) => { edit(s.places[place.id] ??= {}); }); }
 
+  /** What its owner asks for when a backup is gone: what was known of it is given up, so that the next one begins anew. One that is there after all is gone on with. */
+  giveUp(place) {
+    if (this.state.value.places[place.id]?.error?.kind !== "gone") throw new Error("That backup is not gone.");
+    this.state.change((s) => { s.places[place.id] = {}; });
+  }
   /** Makes the copy's repository, once. One that was there and is gone is an error, never made anew quietly. */
   async #open(place) {
     await this.reach(place);

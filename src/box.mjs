@@ -327,6 +327,8 @@ export class Box {
     /** What one other server may owe, by its name on the list; null for what anyone may. */
     trust: ({ id, coin }) => { if (!/^[a-z0-9]{1,200}$/.test(id)) throw new Error("Give its name on the list."); if (coin !== null && !(Number.isSafeInteger(coin) && coin >= 0)) throw new Error("Give a whole number of coin."); this.settings.change((s) => { const l = (s.offer.limits ??= {}); if (coin === null) delete l[id]; else l[id] = coin; }); },
     burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },
+    /** A new backup where one is gone. Only its owner says so. */
+    beginAnew: ({ id }) => { const place = this.#place(id); if (this.busy) throw new Error("It is busy with something else. Try again when that is done."); this.backup.giveUp(place); this.job("backup", null, (o) => this.#backUp(o)); },
     removePlace: async ({ id }) => { this.#place(id); this.settings.change((s) => { s.places = s.places.filter((p) => p.id !== id); }); this.state.change((s) => { delete s.places[id]; }); },
     chooseApp: ({ name, on }) => { if (!this.backup.apps().includes(name)) throw new Error("No such app."); this.settings.change((s) => { s.skipApps = s.skipApps.filter((a) => a !== name); if (!on) s.skipApps.push(name); }); },
     /** Choosing a folder to add: the folders in one, then the one that is added. Where the box sees its owner's own folders, not in a container. */

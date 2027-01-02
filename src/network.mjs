@@ -150,15 +150,26 @@ export class Network {
   }
   /**
    * Pays each keeper that has `payEvery` less than `ahead` blocks left up to those again, so about that often: each
-   * payment stays on the chain. Few blocks are paid for more often. With too little coin, it is `leastAhead`, so that none goes unpaid meanwhile. One that is silent is sent nothing. */
+   * payment stays on the chain. Few blocks are paid for more often. One that is silent is sent nothing.
+   * With too little coin for that it is `leastAhead`. With too little for that too, all that keep something already are paid for as many blocks as the coin
+   * lasts for all of them, before any that was only just hired: a few paid in full would leave too few to go on. It then still says what it is short of.
+   */
   async pay() {
-    try { return await this.#pay(this.ahead); } catch (e) { if (e.kind !== "coin" || this.ahead <= this.leastAhead) throw e; return this.#pay(this.leastAhead); }
-  }
-  async #pay(ahead) {
     // What an address holds was paid, though the word of it never came back.
-    await this.#now(); const there = await Promise.all(Object.entries(this.members).map(async ([id, m]) => [id, await this.ledger.received(m.deal.address)]));
+    await this.#now(); const there = await Promise.all(Object.entries(this.members).map(async ([id, m]) => [id, await this.ledger.received(m.deal.address)])), last = Math.min(this.ahead, this.leastAhead);
     this.state.change((s) => { for (const [id, n] of there) if (s.members[id]) s.members[id].paid = Math.max(s.members[id].paid, n); });
-    const least = Math.max(ahead - this.payEvery, 0.3 * ahead), due = Object.entries(this.members).filter(([, m]) => !m.silent).map(([id, m]) => ({ id, to: m.deal.address, amount: this.count.short(id, { credit: this.credit(id), rate: this.rate(id), ahead, least }) })).filter((x) => x.amount > 0);
+    let short; for (const ahead of new Set([this.ahead, last])) try { return await this.#send(this.#due(ahead)); } catch (e) { if (e.kind !== "coin") throw e; short = e; }
+    const sum = (list) => list.reduce((n, x) => n + x.amount, 0), coin = short.has - (short.need - sum(this.#due(last))), kept = (ahead) => this.#due(ahead).filter((x) => this.members[x.id].bytes > 0);
+    let blocks = 0; for (let most = last; blocks < most;) { const n = Math.ceil((blocks + most) / 2); if (sum(kept(n)) <= coin) blocks = n; else most = n - 1; }
+    if (blocks && (short.paid = await this.#send(kept(blocks))).length) short.need -= sum(short.paid);
+    throw short;
+  }
+  /** What each is to be sent so that `ahead` blocks are paid: [{ id, to, amount }]. */
+  #due(ahead) {
+    const least = Math.max(ahead - this.payEvery, 0.3 * ahead);
+    return Object.entries(this.members).filter(([, m]) => !m.silent).map(([id, m]) => ({ id, to: m.deal.address, amount: this.count.short(id, { credit: this.credit(id), rate: this.rate(id), ahead, least }) })).filter((x) => x.amount > 0);
+  }
+  async #send(due) {
     if (due.length) { await this.ledger.pay(due); this.state.change((s) => { for (const x of due) if (s.members[x.id]) { s.members[x.id].paid += x.amount; s.members[x.id].sent = this.height; } }); }
     return due;
   }

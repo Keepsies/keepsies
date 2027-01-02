@@ -69,7 +69,7 @@ export class Spread {
   async #part(k, path) { return this.#open(path, await this.#ask(k, path)); }
   /** Gives a keeper a part. An append-only server refuses a file it has: then what it has must be in order. */
   async #give(k, path, wrapped) {
-    try { await this.#ask(k, path, { method: "POST", body: wrapped }); } catch (e) { if (e.kind !== "refused") throw e; const there = await this.#part(k, path).catch(() => null); if (!there || there.m !== wrapped[33] || there.m > 1 && (there.i !== wrapped[32] || there.n !== wrapped[34])) throw e; }
+    try { await this.#ask(k, path, { method: "POST", body: wrapped }); } catch (e) { if (e.kind !== "refused") throw e; const there = await this.#part(k, path).catch(() => null); if (!there || there.m !== wrapped[33] || (there.m > 1 ? there.i !== wrapped[32] || there.n !== wrapped[34] : !there.part.equals(wrapped.subarray(HEAD)))) throw e; }
   }
   /** Gives these parts out, each to the next keeper in line when one fails. Returns how many were taken. */
   async #deal(path, wrapped, line) {

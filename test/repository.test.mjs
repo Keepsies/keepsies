@@ -23,5 +23,5 @@ test("restic opens what a key begins with, keeps files in it and finds nothing w
 });
 test("it never changes for a key and a machine: a backup begun with an earlier release is the same one", () => {
   const what = (n) => { const b = beginning(KEY, n); return [sum(b.config), Object.keys(b.keys)[0]]; };
-  assert.deepEqual(what(0), ["b14c6d203357dce896ec305a7d8e82730bbdd77d2e732be5c20f17041a37760a", "fec1ef22cad96941f9fb80864e1a38f77401ff6ffbfcb964cd1c60ca0c848efc"]); assert.deepEqual(what(1), ["e3d72805852a228ffe6398f78b5c749694d9cc4574b8fae42912dda040e6338d", "27f0a8dd4f2e4e25df33df02612b02a013fbdfbe1e1db774c0b4f08be1e161f7"]);
+  assert.deepEqual(what(0), ["ae69835a2d4990b0ab5e63880bf0dbdbe15adfadf79f969098ee53f20f8ec5ee", "9e866b0900e74b464247ebe27b1078743d0af19d11bb80802b0d465b6e436a9b"]); assert.deepEqual(what(1), ["3945c6f37d761203083a04f1eddf081e4f9b7519b30ff476e8a7760a827a129f", "c4a3e15d97d45a960520f1155fcdcaf8dbdf6faf5d7590e120597a397c45daa4"]);
 });

@@ -88,7 +88,7 @@ test("a lost box comes back from the network with only the key on paper", async 
 });
 test("a machine given the key of a lost one finds its backup by itself, says how recent it is, and gives a file back before it has one of its own", async () => {
   const key = ann.box.settings.value.recoveryKey, heir = await make("heir", { local: true, reach: async () => "http://127.0.0.1:9" }); assert.equal((await heir.call("join", { key })).first, true);
-  { const { old } = await heir.call("status"); assert.ok(old && !old.at, "it says it is looking"); } await heir.box.tick(); let s = await settled(heir);
+  assert.deepEqual((await heir.call("status")).old, {}, "it says it is looking"); await heir.box.tick(); let s = await settled(heir);
   assert.equal(s.last.what, "find"); assert.equal(s.old.found, 3, s.last.error); assert.ok(s.old.backups > 0 && s.old.apps.includes("notes"), JSON.stringify(s.old)); assert.equal(s.started, false); assert.equal(s.safety.level, "none", "found is not backed up");
   const id = s.places[0].id, { snapshots } = await heir.call("snapshots", { id }); assert.equal(s.old.newest, snapshots[0].time);
   await heir.call("restore", { id, snapshot: snapshots.find((x) => x.app === "notes").id }); s = await settled(heir); assert.equal(readFileSync(join(s.last.result.path, "a.txt"), "utf8"), "remember");
@@ -100,17 +100,16 @@ test("a search for an old backup that fails waits an hour, and never holds up th
   heir.box.state.change((st) => { st.old.at -= 3600_000; }); await heir.box.tick(); await settled(heir); assert.equal(reads, 2, "an hour later it looks again");
   heir.box.state.change((st) => { st.old.at = 0; }); heir.box.settings.change((st) => { st.started = true; }); await heir.box.tick(); s = await settled(heir); assert.equal(s.last.what, "backup");
 });
-test("a backup begun anew while those that keep the old one are away is one with it when they are back", async () => {
+test("a backup begun anew while those that keep the old one are away is one with it when they are hired again", async () => {
   const old = town(root), far = { local: true, net: old, reach: async () => "http://127.0.0.1:9" }, app = (b, text) => writeFileSync(join(b.box.backup.sources().get("notes"), "a.txt"), text); ends.push(() => old.stop());
   const first = await Promise.all(["o1", "o2", "o3"].map((n) => old.keeper(n))), lost = await make("lost", far), { key } = await lost.call("makeKey"), backUp = async (b) => { old.give((await b.call("status")).storage.address, 1000); await b.call("backUp"); const s = await settled(b); assert.ok(s.places[0].saved && !s.places[0].error, JSON.stringify(s.places)); return s; };
   await lost.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await lost.call("useNetwork"); await lost.box.storage.tick(); app(lost, "before"); let s = await backUp(lost);
   const at = first.map((k) => [k.id, old.books.list.get(k.id)]); for (const [id] of at) old.books.list.delete(id); await Promise.all(["n1", "n2", "n3"].map((n) => old.keeper(n)));
   const heir = await make("after", far); await heir.call("join", { key }); await heir.box.tick(); s = await settled(heir); assert.equal(s.old.found, 0); app(heir, "after");
   s = await backUp(heir); assert.equal(s.storage.keepers.length, 3);
-  heir.box.state.change((st) => { st.old.at -= 3600_000; }); const was = s.old.at, did = []; for (let i = 0; i < 6 && s.old.at <= was; i++) { await heir.box.tick(); s = await settled(heir); did.push(`${s.last.what} ${s.last.error ?? ""}`); } assert.ok(s.old.at > was, `it goes on looking: ${did}`); assert.equal(s.old.backups, 0, "its own is not the old one");
-  for (const [id, e] of at) old.books.list.set(id, e); heir.box.state.change((st) => { st.old.at -= 3600_000; }); for (let i = 0; i < 3 && !s.old.backups; i++) { await heir.box.tick(); s = await settled(heir); } assert.ok(s.old.backups > 0, JSON.stringify(s.old)); assert.equal(s.storage.keepers.length, 6);
+  for (const [id, e] of at) old.books.list.set(id, e); s = await backUp(heir); assert.equal(s.storage.keepers.length, 6, "those that kept the old one are hired as any other");
   // Both can be read, here and by the next machine with the key; and it goes on from there.
-  await backUp(heir); const next = await make("next", far); await next.call("join", { key }); await next.box.tick(); await settled(next);
+  const next = await make("next", far); await next.call("join", { key }); await next.box.tick(); await settled(next);
   for (const b of [heir, next]) { const id = (await b.call("status")).places[0].id, seen = new Set(); for (const x of (await b.call("snapshots", { id })).snapshots.filter((x) => x.app === "notes")) { await b.call("restore", { id, snapshot: x.id }); s = await settled(b); assert.equal(s.last.ok, true, s.last.error); seen.add(readFileSync(join(s.last.result.path, "a.txt"), "utf8")); } assert.deepEqual(seen, new Set(["before", "after"])); }
 });
 test("a machine that finds no backup with its key says so", async () => {

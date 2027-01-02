@@ -6,7 +6,7 @@
 // The format is restic's (its design document, "Keys, Encryption and MAC"), and restic is what opens it. A file is a
 // nonce, the text under AES-256 in counter mode, and Poly1305-AES over that.
 import { createCipheriv, createHash, hkdfSync, scryptSync } from "node:crypto";
-import { account } from "./words.mjs";
+import { seedOf } from "./words.mjs";
 
 const SCRYPT = { N: 32768, r: 8, p: 1 }; // restic's own; what is behind it is no password but twelve random words
 const number = (b) => BigInt(`0x${Buffer.from(b).reverse().toString("hex") || "0"}`), sha256 = (b) => createHash("sha256").update(b).digest("hex");
@@ -31,9 +31,9 @@ function whole(f) {
 }
 const rooted = (f) => f.toString(2).replaceAll("0", "").length % 2 === 0;
 
-/** What the backup of machine n of this key begins with: { config, keys: { name: bytes } }. Always the same. */
+/** What the backup of machine n of this key begins with: { config, keys: { name: bytes } }. Always the same. From the words and not the machine's coin key: who is given that, out of a wallet, is not given the files. */
 export function beginning(key, n = 0) {
-  const from = (use, size) => Buffer.from(hkdfSync("sha256", account(key, n), "keepsies/v2", `repository ${use}`, size)), master = keysOf(from("master", 64)), salt = from("salt", 64);
+  const from = (use, size) => Buffer.from(hkdfSync("sha256", seedOf(key), "keepsies/v2", `repository ${n} ${use}`, size)), master = keysOf(from("master", 64)), salt = from("salt", 64);
   const nonce = (text) => from(`nonce ${sha256(text)}`, 16); // another text, another nonce: one used for two would show both
   let cut, i = 0; do cut = (number(from(`cut ${i++}`, 7)) & ((1n << 53n) - 1n)) | (1n << 53n) | 1n; while (rooted(cut) || !whole(cut));
   const text = JSON.stringify({ mac: { k: master.k.toString("base64"), r: master.r.toString("base64") }, encrypt: master.encrypt.toString("base64") });

@@ -41,7 +41,7 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 
 export class Spread {
   /** known: how many keepers were ever known, those let go too. keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, missed: 0, busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
+  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, missed: 0, hidden: () => [], busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), given: new Set(), wanted: WANTED, stretch: STRETCH }); }
   /** Where files of READ_ALL stay until enough keepers have them: one folder for each key, for what one key locked is nothing to another. */
   keepUnsent(folder) { this.unsent = join(folder, sha256(Buffer.concat([Buffer.from("unsent "), this.seal])).slice(0, 16)); }
   #unsentAt(path) { return this.unsent && READ_ALL.test(path) ? join(this.unsent, path.replace("/", "-")) : null; }
@@ -171,7 +171,17 @@ export class Spread {
       if (type !== "data" || has.get(name).length + away.length >= need || await whole()) there.set(name, length);
     } }));
     if (there.size < names.length) this.missed = Date.now();
-    return names.filter((n) => there.has(n)).map((name) => ({ name, size: there.get(name) }));
+    const hidden = new Set(this.hidden()); return names.filter((n) => there.has(n) && !hidden.has(n)).map((name) => ({ name, size: there.get(name) }));
+  }
+  /**
+   * What is lost: of indexes and snapshots the names nobody can make whole, how many are whole backups (snapshots), and whether a data file is there. Throws while any keeper is away or not found: then nothing is
+   * proven lost.
+   */
+  async lost() {
+    const sure = async () => { const { away } = await this.holdings("data"); if (this.unfound || away.length || !this.keepers().length) throw new KeeperError("unreachable", "Not every keeper can be asked what it has."); };
+    await sure(); const data = new Set((await this.list("data")).map((x) => x.name)), names = []; let backups = 0;
+    for (const type of ["index", "snapshots"]) for (const { name } of await this.list(type)) try { await this.#gather(`${type}/${name}`); } catch (e) { if (e.kind !== "missing") throw e; names.push(name); if (type === "snapshots") backups++; }
+    await sure(); return { names, backups, has: (name) => data.has(name) };
   }
   /** What a keeper lists as held, each file under this owner's seal: { files, root, bytes, parts: Map(path => { i, m, n, length }) }. Throws "bad" for one that is not. */
   async shelf(k) {

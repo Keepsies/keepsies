@@ -5,6 +5,7 @@ import { readdir, rm, statfs } from "node:fs/promises";
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { indexOf } from "./repository.mjs";
 import { run } from "./process.mjs";
 import { findDatabases } from "./databases.mjs";
 
@@ -22,12 +23,16 @@ const DEAD = 30 * 60_000;
 const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
+/** What only reads backups. Not check, which must find what is gone. */
+const READING = new Set(["snapshots", "restore", "ls", "find", "dump"]);
+/** A loss that is proven. */
+const lossOf = (p) => !!p?.damage && !p.damage.of;
 const ofAll = ({ found, of }) => `Only ${found} of at least ${of} machines that hold your backup are found so far. Some of it cannot be read now: it may be with the others, which are looked for again each time.`;
 
 export class Backup {
-  /** url: where restic finds a place that is no disk; ready(place, bytes, step): called before anything is sent there; unfound(place, since): asked when it could not be read since then, whether not all who hold it are known: { found, of }, and looks for them; begin(place): makes an empty backup there, restic's own way unless said. dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
-  constructor({ dirs, restic = "restic", url = (place) => place.url, ready = async () => {}, unfound = async () => null, begin, settings, state, log = () => {} }) {
-    Object.assign(this, { dirs, program: restic, url, ready, unfound, begin: begin ?? ((place) => this.restic(place, ["init"])), settings, state, log });
+  /** url: where restic finds a place that is no disk; ready(place, bytes, step, again): called before anything is sent there, again being what it lost of that; unfound(place, since): asked when it could not be read since then, whether not all who hold it are known: { found, of }, and looks for them; spread(place): where it is in parts with keepers (spread.mjs), or null; begin(place): makes an empty backup there, restic's own way unless said. dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
+  constructor({ dirs, restic = "restic", url = (place) => place.url, ready = async () => {}, unfound = async () => null, spread = () => null, begin, settings, state, log = () => {} }) {
+    Object.assign(this, { dirs, program: restic, url, ready, unfound, spread, begin: begin ?? ((place) => this.restic(place, ["init"])), settings, state, log });
     rmSync(dirs.drill, { recursive: true, force: true }); // from a drill that was cut short
     for (const d of ["staging", "cache", "restore"]) mkdirSync(dirs[d], { recursive: true });
   }
@@ -147,7 +152,20 @@ export class Backup {
     if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use. If this machine was just switched off, it is free again in half an hour.`);
     const some = !/no space left/i.test(r.err) && await this.unfound(place, began);
     if (some) { this.log(`${place.name}: ${said}`); throw Object.assign(new BackupError("unfound", ofAll(some)), some); }
+    if (READING.has(args[0]) && !options.again && await this.#past(place, said)) return this.restic(place, args, { ...options, again: true });
     throw new BackupError("failed", said || `restic ended with ${r.code}`);
+  }
+  /**
+   * One backup that is gone stops restic from reading any. Whether what is proven gone is now left out. Only for a machine that has saved nothing there itself, such as a new one with
+   * the key alone: one that has would take its own newest backup, when that is gone, for never made. It notes the damage, and sends again what it has.
+   */
+  async #past(place, message) {
+    const spread = this.settings.value.places.some((p) => p.id === place.id) && this.spread(place); if (!spread) return false;
+    try {
+      const { names, backups } = await spread.lost(); if (!names.length) return false; const at = Date.now();
+      if (this.state.value.places[place.id]?.saved) { this.#note(place, (p) => { if (!lossOf(p)) p.damage = { message, at }; }); return false; }
+      this.log(`${place.name}: ${names.length} files are lost and left out`); this.#note(place, (p) => { p.hidden = [...new Set([...(p.hidden ?? []), ...names])]; p.lost = { at, backups: (p.lost?.backups ?? 0) + backups }; }); return true;
+    } catch (e) { this.log(`what ${place.name} lost is not known: ${e.message}`); return false; }
   }
   /**
    * A machine that was switched off while it cleared old backups leaves its lock, and no backup would ever work again. Takes away the
@@ -209,6 +227,29 @@ export class Backup {
     if (found.unreadable.length) problems.push(`${found.unreadable.length} folders could not be read, such as ${found.unreadable[0]}.`);
     return { source, staged: existsSync(staged) ? staged : null, exclude, problems };
   }
+  /** What a place lost of what its indexes name: { hide: files that name it, backups: how many of those are backups themselves, indexes: what is left of each, bytes: how much is gone, at most `all` }. Null while that is not proven. */
+  async #lost(place, all) {
+    const spread = this.spread(place); if (!spread || !lossOf(this.state.value.places[place.id])) return null;
+    this.#note(place, (p) => { p.damage.tried = Date.now(); });
+    try {
+      const { names, backups, has } = await spread.lost(), hide = [...names], indexes = []; let bytes = 0;
+      for (const { name } of await spread.list("index")) {
+        if (names.includes(name)) { bytes = all; continue; } // what it named nobody knows
+        const { packs } = JSON.parse((await this.restic(place, ["cat", "index", name])).out), left = packs.filter((p) => has(p.id)); if (left.length === packs.length) continue;
+        hide.push(name); if (left.length) indexes.push(left); for (const p of packs) if (!has(p.id)) for (const b of p.blobs) bytes += b.length;
+      }
+      return { hide, indexes, backups, bytes: Math.min(bytes, all) };
+    } catch (e) { this.log(`what ${place.name} lost is not known: ${e.message}`); return null; } // the backup goes on as it would
+  }
+  /**
+   * After a loss restic believes that what is gone is still there, and sends none of it again. So each index that names some of it is put right, without it, and the old one
+   * is no longer shown to restic here. Nothing is deleted: a new machine sees both, and a restore takes what is there.
+   */
+  async #correct(place, { hide, indexes, backups }) {
+    const key = JSON.parse((await this.restic(place, ["cat", "masterkey"])).out);
+    for (const packs of indexes) { const { name, body } = indexOf(key, packs); await this.spread(place).put("index", name, body); }
+    this.log(`${place.name}: ${hide.length} files that name what is lost are put right`); this.#note(place, (p) => { p.hidden = [...new Set([...(p.hidden ?? []), ...hide])]; if (backups) p.lost = { at: p.damage.at, backups: (p.lost?.backups ?? 0) + backups }; });
+  }
   /** Backs every chosen app up to every place. One place failing does not stop another. */
   async backUp({ step = () => {}, sent = () => {} } = {}) {
     const s = this.settings.value;
@@ -222,21 +263,22 @@ export class Backup {
     for (const [i, place] of s.places.entries()) {
       let before = i * bytes; // what is through already, of everything to every place: a place that failed is passed by
       try {
-        await this.ready(place, bytes, step); await this.#open(place);
+        const lost = await this.#lost(place, bytes), latest = {};
+        await this.ready(place, bytes, step, lost?.bytes); await this.#open(place); if (lost) await this.#correct(place, lost);
         for (const job of jobs) {
           step(`${job.app === "_box" ? "this machine's settings" : job.app}, to ${place.name}`);
           const from = job.sources ?? [job.source, ...(job.staged ? [job.staged] : [])];
           const exclude = job.exclude.map((x) => x.replace(/[\\*?[\]]/g, "\\$&").replace(/\$/g, "$$$$")).join("\n");
           // 3: some files could not be read; the rest is saved.
           const list = join(this.dirs.cache, "exclude"); writeFileSync(list, exclude);
-          const r = await this.restic(place, ["backup", "--json", "--host", "box", "--tag", `app=${job.app}`, "--exclude-if-present", OWN, "--exclude-file", list, ...from], { accept: [3], onLine: (line) => {
+          const r = await this.restic(place, ["backup", "--json", ...(lost ? ["--force"] : []), "--host", "box", "--tag", `app=${job.app}`, "--exclude-if-present", OWN, "--exclude-file", list, ...from], { accept: [3], onLine: (line) => {
             let m; try { m = JSON.parse(line); } catch { return; } // what it says to a person, not to a program
-            if (m.message_type === "status" && weights[job.app]) sent({ done: before + Math.min(m.bytes_done ?? 0, weights[job.app]), total: bytes * s.places.length });
+            if (m.message_type === "summary") latest[job.app] = m.snapshot_id; if (m.message_type === "status" && weights[job.app]) sent({ done: before + Math.min(m.bytes_done ?? 0, weights[job.app]), total: bytes * s.places.length });
           } });
           before += weights[job.app] ?? 0; sent({ done: before, total: bytes * s.places.length });
           if (r.code === 3) this.state.change((st) => { const list = (st.problems[job.app] ??= []); const text = "Some files could not be read and are not in the backup."; if (!list.includes(text)) list.push(text); });
         }
-        this.#note(place, (p) => { p.saved = Date.now(); delete p.error; });
+        this.#note(place, (p) => { p.saved = Date.now(); p.latest = latest; delete p.error; });
       } catch (e) {
         this.log(`backup to ${place.name}: ${e.message}`);
         this.#note(place, (p) => { p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
@@ -253,13 +295,18 @@ export class Backup {
     try {
       await this.reach(place);
       await this.restic(place, ["check", "--no-cache", ...(place.kind === "disk" ? [`--read-data-subset=${part}/${checkParts}`] : [])]);
-      this.#note(place, (p) => { p.checked = Date.now(); p.checkTried = p.checked; p.part = part; delete p.damage; });
+      this.#note(place, (p) => { p.checked = Date.now(); p.checkTried = p.checked; p.part = part; delete p.damage; if (!p.lost?.backups) delete p.lost; }); // a backup that is gone as a whole is not missed by restic
     } catch (e) {
       // Out of reach is not damage: a place that went away during the check is asked again later.
       if (e.kind === "failed") await this.reach(place).catch((x) => { e = x; });
+      // Once it was sent again, what is lost may be older versions alone.
+      const { latest = {}, damage } = this.state.value.places[place.id] ?? {}, now = Object.values(latest).filter(Boolean);
+      if (e.kind === "failed" && this.spread(place) && now.length) try {
+        await this.restic(place, ["check", "--no-cache", ...now]); this.#note(place, (p) => { p.checked = Date.now(); p.checkTried = p.checked; p.lost = { at: damage?.at ?? p.checked, ...p.lost }; delete p.damage; }); return;
+      } catch (x) { e = x; }
       const { kind, found, of } = e, damaged = ["gone", "failed", "unfound"].includes(kind);
       this.log(`check of ${place.name}: ${e.message}`);
-      this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now(), ...(kind === "unfound" && (!p.damage || p.damage.of) && { found, of }) }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
+      this.#note(place, (p) => { p.checkTried = Date.now(); if (damaged) p.damage = { message: e.message, at: Date.now(), tried: p.damage?.tried, ...(kind === "unfound" && (!p.damage || p.damage.of) && { found, of }) }; else p.error = { kind: e.kind ?? "failed", message: e.message, at: Date.now() }; });
     }
   }
   async snapshots(place, signal) {
@@ -354,7 +401,8 @@ export class Backup {
     if (!s.started || !s.keyConfirmed || !s.places.length) return null;
     if (now >= this.next()) return { what: "backup" };
     for (const place of s.places) {
-      const p = st.places[place.id]; if (p?.damage && p.saved > p.damage.at && p.saved > (p.checkTried ?? 0)) return { what: "check", place }; // a new backup may have mended it
+      const p = st.places[place.id]; if (this.spread(place) && lossOf(p) && !p.damage.tried) return { what: "backup" }; // at once: what is lost and still here is sent again
+      if (p?.damage && p.saved > p.damage.at && p.saved > (p.checkTried ?? 0)) return { what: "check", place }; // a new backup may have mended it
       if (!p?.saved || now - (p.checkTried ?? 0) < s.recheckHours * HOUR) continue;
       const age = now - (p.checked ?? 0);
       // Its time, or twice that when heavy work is not allowed: a check is never put off for good.
@@ -371,7 +419,7 @@ export class Backup {
       const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "wrongKey", "coin", "few"].includes(p.error.kind);
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
       if (p.damage?.of) list.push({ key: `${id} unfound`, text: ofAll(p.damage), patient: true });
-      if (p.damage && !p.damage.of) list.push({ key: `${id} damage`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. The files on this machine are fine. But if you lost it now, some of them might not come back, and a new backup may not mend that. Keep another copy of what matters, such as on a disk.` });
+      if (p.damage && !p.damage.of) list.push({ key: `${id} damage`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. The files on this machine are fine. But if you lost it now, some of them might not come back${kind === "disk" ? ", and a new backup may not mend that" : ". What is lost and still on this machine is sent again by itself"}. Keep another copy of what matters, such as on a disk.` });
       // A copy that waits for coin this machine is earning is no trouble yet: Storage.issues says when it takes too long.
       else if (p.error && p.error.kind !== "earning" && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
       if (p.saved && (!p.damage || p.damage.of) && now - p.saved > this.#stale()) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });

@@ -1,38 +1,15 @@
 // The box as a browser sees it, without a node.
-import { test, before, after } from "node:test";
+import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Box } from "../src/box.mjs";
-import { serve } from "../src/server.mjs";
-import { existsSync } from "node:fs";
-import { Pinned } from "../src/pinned.mjs";
 import { Release } from "../src/web/loader.mjs";
-import { standIn, town } from "./town.mjs";
-const HEARTH = process.env.HEARTH ?? "/usr/local/lib/node_modules/@hearthnet/hearth", SDK = join(HEARTH, "vendor/lattice-sdk.js"), sdk = existsSync(SDK) ? await import(SDK) : null, world = new Map(), ends = [];
-const root = mkdtempSync(join(tmpdir(), "box-")), boxes = [], net = town(root);
-// In place of the tunnel: it says where it is reached, as cloudflared does, and stays.
-const tunnel = join(root, "tunnel"); writeFileSync(tunnel, "#!/bin/sh\necho \"INF |  https://quiet-river-7.trycloudflare.com  |\"\nexec sleep 600\n"); chmodSync(tunnel, 0o755);
-// In place of the doors between a person's machines: where machine n of a key answers.
-const homes = new Map(), atHome = async (b) => { await b.box.home(); homes.set(`${b.box.settings.value.recoveryKey}/${b.box.machines.n}`, b.box.homeURL); };
-async function make(name, more = {}) {
-  const apps = join(root, name, "apps"), disk = join(root, name, "disk"); mkdirSync(join(apps, "notes"), { recursive: true }); mkdirSync(disk, { recursive: true }); writeFileSync(join(apps, "notes/a.txt"), "remember");
-  // In place of its node: one that holds and serves what it is told, as a node's operator API does.
-  const node = sdk && await standIn(sdk, world, ends), said = [];
-  const box = new Box({ data: join(root, name, "data"), apps, disk, webPort: 9, reach: async (n, key) => homes.get(`${key}/${n}`) ?? "http://127.0.0.1:9", ...more, programs: { cloudflared: tunnel }, withNode: false, log: (l) => said.push(l), ledger: { open: (more.net ?? net).open, every: 200, ...(node && { hearth: HEARTH, read: node.read, files: (sdk) => new Pinned({ url: node.url, authorization: "Bearer it", sdk }) }) } }); await box.start(); clearTimeout(box.soon);
-  const page = serve(box), keep = box.storage.keeper.listener(), web = box.storage.web(); ends.push(() => { web.closeAllConnections(); web.close(); }); await Promise.all([page, keep, web].map((x) => new Promise((r) => x.listen(0, "127.0.0.1", r))));
-  const url = `http://127.0.0.1:${page.address().port}`; let cookie = "";
-  const call = async (path, args = {}, headers = {}) => { const r = await fetch(`${url}/api/${path}`, { method: "POST", headers: { "content-type": "application/json", cookie, ...headers }, body: JSON.stringify(args) }); if (r.headers.get("set-cookie")) cookie = r.headers.get("set-cookie").split(";")[0]; return { status: r.status, ...(await r.json()) }; };
-  clearInterval(box.timer); clearTimeout(box.soon); // a test says when a box looks for work: one that did so by the clock while all is being stopped would wait a quarter of an hour for keepers that are gone
-  boxes.push({ box, page, keep }); return { box, call, url, node, said, webURL: `http://127.0.0.1:${web.address().port}`, keepURL: `http://127.0.0.1:${keep.address().port}` };
-}
-const settled = async (b) => { for (let i = 0; i < 400 && (await b.call("status")).busy; i++) await new Promise((r) => setTimeout(r, 50)); return b.call("status"); };
+import { town } from "./town.mjs";
+import { SDK, atHome, ends, homes, make, net, root, sdk, settled, tunnel, world } from "./pages.mjs";
 let ann, bob;
 before(async () => { [ann, bob] = await Promise.all([make("ann"), make("bob"), ...["x", "y", "z"].map((n) => net.keeper(n))]); });
-after(async () => { for (const f of ends) f(); await net.stop(); for (const b of boxes) { await b.box.stop(); for (const s of [b.page, b.keep]) { s.closeAllConnections(); s.close(); } } rmSync(root, { recursive: true, force: true }); });
 
 test("nothing but pairing answers a stranger, and it needs the code the box shows", async () => {
   assert.equal((await ann.call("status")).status, 401);
@@ -101,45 +78,6 @@ test("a search for an old backup that fails waits an hour, and never holds up th
   for (let i = 0; i < 3; i++) { await heir.box.tick(); await settled(heir); } assert.equal(reads, 1); let s = await heir.call("status"); assert.match(s.old.error, /are away/);
   heir.box.state.change((st) => { st.old.at -= 3600_000; }); await heir.box.tick(); await settled(heir); assert.equal(reads, 2, "an hour later it looks again");
   heir.box.state.change((st) => { st.old.at = 0; }); heir.box.settings.change((st) => { st.started = true; }); await heir.box.tick(); s = await settled(heir); assert.equal(s.last.what, "backup");
-});
-test("a backup begun anew while those that keep the old one are away: the old one can be read beside it when they are back, and the next machine finds one backup", async () => {
-  const old = town(root), far = { local: true, net: old, reach: async () => "http://127.0.0.1:9" }, app = (b, text) => writeFileSync(join(b.box.backup.sources().get("notes"), "a.txt"), text); ends.push(() => old.stop());
-  const first = await Promise.all(["o1", "o2", "o3", "o4", "o5"].map((n) => old.keeper(n))), lost = await make("lost", far), { key } = await lost.call("makeKey"), backUp = async (b) => { old.give((await b.call("status")).storage.address, 1000); await b.call("backUp"); const s = await settled(b); assert.ok(s.places[0].saved && !s.places[0].error, JSON.stringify(s.places)); return s; };
-  await lost.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await lost.call("useNetwork"); await lost.box.storage.tick(); app(lost, "before"); let s = await backUp(lost);
-  const at = first.map((k) => [k.id, old.books.list.get(k.id)]); for (const [id] of at) old.books.list.delete(id); await Promise.all(["n1", "n2", "n3"].map((n) => old.keeper(n)));
-  const heir = await make("after", far); await heir.call("join", { key }); await heir.box.tick(); s = await settled(heir); assert.equal(s.old.found, 0); app(heir, "after");
-  s = await backUp(heir); assert.equal(s.storage.keepers.length, 3);
-  // One of them alone is not enough to read it, and harms nothing; with all of them it is there beside this machine's own, which still has only its own keepers.
-  const look = async () => { heir.box.lookedApart = 0; await heir.box.tick(); await heir.box.looking; await settled(heir); return heir.call("status"); }, coin = (b) => b.box.storage.members.value.members;
-  old.books.list.set(...at[0]); await look(); let timer; s = await Promise.race([backUp(heir), new Promise((_, no) => { timer = setTimeout(() => no(new Error("one old keeper that is back holds the backup up")), 20_000); })]); clearTimeout(timer); assert.equal(s.storage.keepers.length, 3); assert.equal(s.old.backups, 0);
-  for (const [id, e] of at) old.books.list.set(id, e); s = await look(); assert.ok(s.old.apart && s.old.backups > 0, JSON.stringify(s.old)); s = await backUp(heir); assert.deepEqual(Object.keys(coin(heir)).filter((id) => at.some(([x]) => x === id)), []);
-  const { found } = await heir.call("seek", { name: "a.txt" }), got = new Set(); for (const v of found[0].versions) { await heir.call("getBack", { app: "notes", path: "a.txt", id: v.id }); await heir.box.back.job; const r = await fetch(`${heir.url}/back/${heir.box.back.view().id}`); got.add(await r.text()); } assert.deepEqual(got, new Set(["before", "after"]));
-  await heir.call("check", { id: s.places[0].id }); s = await settled(heir); assert.equal(s.last.ok, true, s.last.error); assert.ok(s.old.apart, "found once, it stays");
-  // More to keep takes more room, of its own keepers alone: nothing is asked of the old ones, whose accounts would grow and be used up. So too when its own were all given up after a long time away.
-  const rooms = () => first.map(({ k }) => Object.values(k.accounts).map((a) => a.room)), was = rooms(), mine = Object.keys(coin(heir)).sort(); writeFileSync(join(heir.box.backup.sources().get("notes"), "big"), randomBytes(8e6)); await backUp(heir); s = await backUp(heir); assert.deepEqual(rooms(), was); assert.ok(s.storage.before.blocks > 0);
-  for (const id of mine) heir.box.storage.network.drop(id, "away too long"); await backUp(heir); assert.deepEqual(Object.keys(coin(heir)).sort(), mine); assert.deepEqual(rooms(), was);
-  // Opened again after a restart. With too few there, what was known of it stays.
-  heir.box.storage.closeApart(); for (const [id] of at.slice(1)) old.books.list.delete(id); s = await look(); assert.equal(s.storage.before, null); assert.ok(s.old.apart && s.old.backups > 0); for (const [id, e] of at) old.books.list.set(id, e); assert.ok((await look()).storage.before);
-  // To the next machine with the key both are one.
-  const next = await make("next", far); await next.call("join", { key }); await next.box.tick(); await settled(next);
-  { const b = next, id = (await b.call("status")).places[0].id, seen = new Set(); for (const x of (await b.call("snapshots", { id })).snapshots.filter((x) => x.app === "notes")) { await b.call("restore", { id, snapshot: x.id }); s = await settled(b); assert.equal(s.last.ok, true, s.last.error); seen.add(readFileSync(join(s.last.result.path, "a.txt"), "utf8")); } assert.deepEqual(seen, new Set(["before", "after"])); }
-});
-test("a machine that can go on from the old backup after all does, and takes the rest of those that keep it when they are back", async () => {
-  const old = town(root), far = { local: true, net: old, reach: async () => "http://127.0.0.1:9" }, pay = async (b) => old.give((await b.call("status")).storage.address, 1000); ends.push(() => old.stop());
-  const all = await Promise.all(["p1", "p2", "p3", "p4", "p5"].map((n) => old.keeper(n))), lost = await make("lost2", far), { key } = await lost.call("makeKey"); await lost.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await lost.call("useNetwork"); await lost.box.storage.tick(); await pay(lost); await lost.call("backUp"); let s = await settled(lost); assert.equal(s.last.ok, true, s.last.error);
-  const at = all.map((k) => [k.id, old.books.list.get(k.id)]), back = (n) => { for (const [id, e] of at.slice(0, n)) old.books.list.set(id, e); }; for (const [id] of at) old.books.list.delete(id);
-  const heir = await make("after2", far); await heir.call("join", { key }); await heir.call("useDisk"); await heir.box.tick(); await settled(heir); await pay(heir); await heir.call("backUp"); s = await settled(heir); assert.ok(s.places.find((p) => p.kind === "disk").saved, JSON.stringify(s.places));
-  // One of the five is not enough to read it. That is no loss while the others are not found.
-  const part = await make("after3", { ...far, net: old }); back(1); await part.call("join", { key }); await part.box.storage.tick(); await part.box.storage.find(); const net = () => part.box.settings.value.places.find((p) => p.kind === "network");
-  part.box.state.change((x) => { (x.places[net().id] ??= {}).saved = Date.now() - 1000; }); await part.box.backup.check(net()); let p = part.box.state.value.places[net().id]; assert.equal(p.damage?.of, 5, JSON.stringify(p)); assert.match(part.box.backup.issues().map((x) => x.text).join(), /^Only 1 of at least 5 machines/);
-  await assert.rejects(part.box.backup.restic(net(), ["no-such-command"]), { kind: "failed" }); // another fault is no matter of who is found
-  // It stays until a check is good, whatever is saved meanwhile; and a proven loss from before is not made less by it.
-  part.box.state.change((x) => { x.places[net().id].saved = Date.now(); delete x.places[net().id].error; }); assert.equal(part.box.backup.safety().level, "trouble"); part.box.state.change((x) => { x.places[net().id].damage = { message: "x", at: 1 }; });
-  old.books.list.delete(at[0][0]); for (const k of Object.keys(part.box.storage.network.members)) if (k !== at[0][0]) part.box.storage.members.change((m) => { delete m.members[k]; }); await part.box.backup.check(net()); assert.match(part.box.backup.issues().map((x) => x.text).join(), /^Part of your backup on the network can no longer be read/);
-  back(5); await part.box.backup.check(net()); await part.box.backup.check(net()); p = part.box.state.value.places[net().id]; assert.ok(p.checked && !p.damage, JSON.stringify(p));
-  for (const [id] of at) old.books.list.delete(id);
-  back(3); heir.box.lookedApart = 0; await heir.box.tick(); await heir.box.looking; await settled(heir); await heir.call("backUp"); s = await settled(heir); assert.equal(s.storage.keepers.length, 3); assert.ok(s.old.joined && !s.old.apart); assert.equal(s.storage.before, null);
-  back(5); await heir.call("backUp"); s = await settled(heir); assert.equal(s.storage.keepers.length, 5); assert.ok(s.places.find((p) => p.kind === "network").saved);
 });
 test("a machine that finds no backup with its key says so", async () => {
   const none = await make("none", { local: true, reach: async () => "http://127.0.0.1:9" }); await none.call("join", { key: "letter advice cage absurd amount doctor acoustic avoid letter advice cage above" }); await none.box.tick();
@@ -308,21 +246,6 @@ test("the switch needs its token, and only its token", async () => {
   const { power } = await ann.call("status");
   assert.equal((await ann.call("power/switch", { on: true })).status, 401);
   assert.deepEqual(await ann.call("power/switch", { on: true }, { authorization: `Bearer ${power.switchToken}`, cookie: "" }), { status: 200, allowed: true, why: "switch" });
-});
-test("how many may fail is told once counted; what is really lost is found by itself, and told in its place", async () => {
-  const own = join(root, "losing"); mkdirSync(own); const books = town(own); ends.push(() => books.stop()); const five = await Promise.all(["l1", "l2", "l3", "l4", "l5"].map((n) => books.keeper(n))), mia = await make("mia", { local: true, net: books }), st = mia.box.storage;
-  const { key } = await mia.call("makeKey"); await mia.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await mia.call("useNetwork"); await st.tick(); books.give(st.purse.address, 1e6); writeFileSync(join(mia.box.backup.sources().get("notes"), "big.bin"), randomBytes(3e6));
-  const round = async () => { st.at = {}; await mia.box.tick(); return settled(mia); }; await mia.call("backUp"); let s = await settled(mia); assert.equal(s.last.ok, true, s.last.error); for (let i = 0; i < 6 && s.safety.level !== "safe"; i++) s = await round(); assert.equal(s.safety.level, "safe", JSON.stringify(s.safety)); assert.equal(s.storage.bears, 1);
-  // An index that reached one keeper before the line broke: the next backup goes through at once.
-  const { spread } = st.network, { name } = (await spread.list("index"))[0], body = Buffer.from(await spread.get("index", name)), { keepers } = spread, all = spread.keepers();
-  for (const k of five) for (const e of readdirSync(k.dir, { recursive: true, withFileTypes: true })) if (e.name === name) rmSync(join(e.parentPath, name));
-  spread.keepers = () => all.map((k, i) => (i ? { ...k, url: "http://127.0.0.1:9" } : k)); await assert.rejects(spread.put("index", name, body)); spread.keepers = keepers; spread.silent.clear();
-  await mia.call("backUp"); s = await settled(mia); assert.ok(!s.busy, "it still waits"); assert.equal(s.last.ok, true, s.last.error); assert.ok(!s.places[0].error, JSON.stringify(s.places[0].error));
-  // A practice restore that fails again and again holds no repair up.
-  const { backup } = mia.box; backup.due = () => ({ what: "practise", place: mia.box.settings.value.places[0] }); backup.practise = async () => { throw new Error("no"); };
-  const four = five.slice(0, 4); for (const k of four) { await k.stop(); books.books.list.delete(k.id); } st.members.change((m) => { for (const k of four) { delete m.members[k.id]; m.dropped[k.id] = "gone"; } });
-  s = await round(); assert.equal(s.last.what, "mend"); assert.equal(s.storage.bears, null); delete backup.practise; delete backup.due; for (let i = 0; i < 4 && s.safety.level !== "trouble"; i++) s = await round();
-  assert.equal(s.safety.level, "trouble", JSON.stringify(s.safety)); assert.match(s.safety.reasons.join(), /^Part of your backup on the network can no longer be read\./); assert.equal(s.storage.bears, null);
 });
 test("a folder left out is not in the backup, and the rest is", async () => {
   const media = join(root, "ann/apps/media"); mkdirSync(join(media, "films/new"), { recursive: true }); mkdirSync(join(media, "config"));

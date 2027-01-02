@@ -5,7 +5,7 @@
 //
 // The format is restic's (its design document, "Keys, Encryption and MAC"), and restic is what opens it. A file is a
 // nonce, the text under AES-256 in counter mode, and Poly1305-AES over that.
-import { createCipheriv, createHash, hkdfSync, scryptSync } from "node:crypto";
+import { createCipheriv, createHash, hkdfSync, randomBytes, scryptSync } from "node:crypto";
 import { seedOf } from "./words.mjs";
 
 const SCRYPT = { N: 32768, r: 8, p: 1 }; // restic's own; what is behind it is no password but twelve random words
@@ -41,4 +41,10 @@ export function beginning(key, n = 0) {
   const file = Buffer.from(JSON.stringify({ created: "2027-01-01T00:00:00Z", username: "", hostname: "", kdf: "scrypt", ...SCRYPT, salt: salt.toString("base64"), data: data.toString("base64") }));
   const settings = JSON.stringify({ version: 2, id: from("id", 32).toString("hex"), chunker_polynomial: cut.toString(16) }), config = sealed(master, nonce(settings), Buffer.from(settings));
   return { config, keys: { [sha256(file)]: file } };
+}
+
+/** An index as restic writes one, of these packs, under the keys `restic cat masterkey` tells: { name, body }. */
+export function indexOf({ encrypt, mac }, packs) {
+  const of = (x) => Buffer.from(x, "base64"), body = sealed({ encrypt: of(encrypt), k: of(mac.k), r: of(mac.r) }, randomBytes(16), Buffer.from(JSON.stringify({ packs })));
+  return { name: sha256(body), body };
 }

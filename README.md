@@ -50,11 +50,11 @@ curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/instal
 It brings everything it runs, each part checked against a known hash, keeps it all in
 `~/Library/Application Support/Keepsies`, starts when you log in, and opens its page, which only
 this Mac can reach and so asks for no code. Its first screen shows Documents, Desktop and Pictures with what each comes to, all on: switch one off, add any
-other folder with "Add a folder", and press "Protect these". macOS asks once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
+other folder with "Add a folder", and press "Protect these". Then it gives you your key to write down. When the page first opens, macOS may ask whether Keepsies may read each folder. `sh install.sh --remove` takes the programs away and leaves what was kept.
 
 ### More than one machine
 
-Install it on each, and on the second choose "Already have a key?" and give the key of the first. Machines
+Install it on each, and on the second choose "Already have a key, or replacing a machine?" and give the key of the first. Machines
 that hold the same key are yours: each finds the others by itself, from behind any router, and any of them
 shows and manages all of them.
 
@@ -69,12 +69,13 @@ Experimental: it has not run on a real card yet.
 
 ## Back up
 
-1. **Make your key** and write it on paper: twelve words, as a wallet's are. It is the only
-   way back if the box is lost, and everything else comes from it: your coin, your key at each
-   keeper, and your other machines. The same words in a Lattice wallet show what each machine earned.
-2. **Use the network.** What the backup costs, the machine earns by itself.
-3. **Look at what it will send and what it costs**, leave out what you could get
-   again, and press *Start*. From then on it is daily.
+1. **Look at what was found** and what it comes to. Leave out what you could get again, add what is
+   missing, and press *Protect these*. Nothing is sent before that.
+2. **Write your key on paper**: twelve words, as a wallet's are. It is the only way back if the
+   machine is lost, and everything else comes from it: your coin, your key at each keeper, and your
+   other machines. The same words in a Lattice wallet show what each machine earned.
+
+The first backup then starts by itself, and from then on it is daily. What it costs, the machine earns.
 
 The box hires keepers from a public list, pays each ten days ahead, or as long as you choose, and asks each every
 hour to show pieces it cannot foresee. One that fails is let go, asked for its proof on
@@ -122,8 +123,8 @@ from before you deleted it. Pick the date, press *Get it back*, and say where it
 go; from a phone or another computer it is downloaded. Nothing you have is replaced. You can
 also look through a backup folder by folder, and get a whole folder back.
 
-**If the machine is lost.** Install Keepsies on a new one, choose *Already have a key?*, type
-the key, go on, and press *Protect these*: once its node has caught up it finds your old backups and adds to them. If others of your
+**If the machine is lost.** Install Keepsies on a new one, choose *Already have a key, or replacing a machine?*, type
+the key, go on, and press *Protect these*: once its node has caught up it finds your old backups and adds to them. With nothing on it to protect yet, press *Look for an earlier backup* instead. If others of your
 machines still run, choose *Take the place of* the lost one, and then *Look for my backup*. Your pieces can be
 read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Whole backups…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or

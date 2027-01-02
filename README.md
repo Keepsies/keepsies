@@ -61,7 +61,8 @@ shows and manages all of them.
 A Mac that sleeps cannot keep its promises to others: offer room only on one that stays awake.
 
 A Lattice node starts with it and stays on: the network's list, its payments and its
-proofs are on chains it reads itself. It does not mine or host apps until you turn that on.
+proofs are on chains it reads itself. While your own backup is short of coin it mines some,
+on one processor thread at the lowest priority. Beyond that it does not mine or host apps until you turn that on.
 
 **With an NVIDIA card**, to mine on it, use [compose.gpu.yaml](compose.gpu.yaml) too.
 Experimental: it has not run on a real card yet.
@@ -71,8 +72,7 @@ Experimental: it has not run on a real card yet.
 1. **Make your key** and write it on paper: twelve words, as a wallet's are. It is the only
    way back if the box is lost, and everything else comes from it: your coin, your key at each
    keeper, and your other machines. The same words in a Lattice wallet show what each machine earned.
-2. **Use the network**, and send some of the network's coin to the address it shows. A box
-   that mines or keeps for others earns its own.
+2. **Use the network.** What the backup costs, the machine earns by itself.
 3. **Look at what it will send and what it costs**, leave out what you could get
    again, and press *Start*. From then on it is daily.
 

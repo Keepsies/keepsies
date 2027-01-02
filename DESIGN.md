@@ -241,7 +241,7 @@ What this does not solve:
 - **Nobody asks for a dead box.** Once its last root ends, 14 days on, nothing can be asked.
 - **Giving is a promise.** While a signed root is good the chain can make a keeper show what it has, not hand it over, and nothing stops it
   asking for more on the day of a restore. Needing only 10 of 25 helps.
-- **No coin, no backup.** A new owner must first keep for others, mine or buy.
+- **No coin, no backup.** A new machine mines its first coin itself (below).
 - **A keeper cannot leave well.** It can take no one new, but those it keeps stay until they
   go. Going dark costs it its name. An owner's box should move off one that left the list.
 - **Nothing is deleted yet**, so a backup only grows, and so does its price. A deletion
@@ -374,3 +374,21 @@ pairing between machines and no list kept anywhere but on the machines themselve
 `test/server.test.mjs` has three machines on one key. Two boxes were also joined on one Mac through real
 doors, by hand.
 
+## A machine with no coin mines its own
+
+Decided 2027-01-01. A new machine has no coin, and a backup costs coin. It mines its first itself: every machine runs a Lattice node and a miner already, and
+the storage chain's coin comes from its blocks. Nobody gives it any, so there is no grant to abuse, no credit to lose and nobody to ask.
+
+- While a started backup is short of coin the miner runs with `workThreads` threads (1 to begin with, 0 for never) at the lowest priority, whatever the cheap
+  hours say: a late backup is a lost one. Short is less than the last payment that failed would have taken, or less than lasts `low` blocks (or `ahead`, when that is more). Then it stops.
+- A backup that waits for coin says so, without an alarm, and starts by itself when the coin is there. One clock, kept over restarts and retries, says how long it has
+  been short. Coin that comes in slower than it goes does not turn it back, and a payment on its way
+  changes nothing. After `tellAfter` days its owner is told, with the reason: the node is behind, the miner stops, or it is only slow.
+- What else it finds on the way, a Nexus block too, is paid to the same wallet.
+
+Measured 2027-01-01 at block 7,983 of the storage chain: a block takes 1.8e8 tries and pays 1,000 coin, so one processor thread needs about 20 seconds to two
+minutes. A chain makes one block a minute whoever mines, so this slows as others join. At the whole hash rate of Nexus then, 12 GH/s, one thread of 10 MH/s would
+find about one a day. When that is too uneven for a new owner, a pool is the way out. Pay-per-share through lattice-sponsor was built and tried first, and taken out again: it needs
+somebody to run one, and today nobody has to.
+
+`test/work.mjs` has the real miner on a private chain, `test/node.test.mjs` when it runs, and `test/server.test.mjs` a machine from nothing to its first backup.

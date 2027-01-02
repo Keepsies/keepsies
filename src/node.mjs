@@ -18,7 +18,7 @@ export class Node {
     this.miner = new Kept("miner", { log, grace: 60_000, command: () => {
       const args = this.programs.miner === "lattice" ? ["mine", "run", "--root", root]
         : ["run", "--node", `http://127.0.0.1:${NODE_PORT}`, "--token-file", join(root, "box.token"), "--config", join(root, "miner.json")];
-      return command("nice", ["-n", "19", this.programs.miner, ...args]);
+      return command("nice", ["-n", "19", this.programs.miner === "lattice" ? this.programs.lattice : this.programs.miner, ...args]);
     } });
     this.seller = new Kept("hearth", { log: (line) => { log(line); this.#announce(line); }, grace: 60_000,
       // It ends by itself once it has closed and served what was paid for.
@@ -90,10 +90,13 @@ export class Node {
     }
     return JSON.parse(readFileSync(file, "utf8")).address;
   }
-  /** Mines while it may. Every chain the node hosts is paid to the address, or to its own in `to`; one left out would burn its reward. */
-  async mine(allowed, chains, to = {}) {
-    const { on, address, threads, gpu } = this.settings.value.mining;
-    if (!on || !allowed || !address || !this.node.running || !chains[0]?.synced) { if (this.miner.wanted) await this.miner.stop(); return; }
+  /**
+   * Mines while it may. Every chain the node hosts is paid to the address, or to its own in `to`; one left out would burn its reward.
+   * earn: { chain, threads, address }, while the backup is short of that chain's coin. It then mines whatever the hours and with the switch off: a late backup is a lost one.
+   */
+  async mine(allowed, chains, to = {}, earn = null) {
+    const { mining } = this.settings.value, own = mining.on && allowed && mining.address, { address, threads, gpu } = own ? mining : { address: (mining.on && mining.address) || earn?.address, threads: earn?.threads, gpu: false };
+    if (!(own || earn && chains.find((c) => c.path === earn.chain)?.synced) || !this.node.running || !chains[0]?.synced) { if (this.miner.wanted) await this.miner.stop(); return; }
     // The miner stops at the end of a batch. This is some seconds, at about 10 MH/s a thread or 1 GH/s a card.
     const next = { worker: gpu ? this.programs.gpuWorker : "cpu", workers: gpu ? 1 : threads, batchSize: gpu ? 2_000_000_000 : 50_000_000, recipients: Object.fromEntries(chains.map((c) => [c.path, to[c.path] ?? address])) };
     const file = join(this.root, "miner.json"), old = readJSON(file, {});

@@ -15,7 +15,7 @@ export async function onChains(base, test) {
   const root = mkdtempSync(join(tmpdir(), "keepsies-chain-")), chain = join(root, "chain"), ends = [], t0 = Date.now(), say = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
   let dead;
   async function until(what, f, seconds = 60) { let last; for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(300)) if (dead) throw new Error(`lattice ${dead} ended`); else try { const v = await f(); if (v) return v; } catch (e) { last = e; } throw new Error(`timed out: ${what} ${last?.message ?? ""}`); }
-  const started = (args) => { const log = openSync(join(root, "node.log"), "a"), c = spawn(LATTICE, [...args, "--root", chain], { stdio: ["ignore", log, log] }), end = once(c, "exit").then(() => { dead = args.join(" "); }); ends.unshift(async () => { c.kill(); await end; }); };
+  const started = (args) => { const log = openSync(join(root, "node.log"), "a"), c = spawn(LATTICE, [...args, "--root", chain], { stdio: ["ignore", log, log] }), end = once(c, "exit").then(() => { if (!it.ended) dead = args.join(" "); }), it = { stop: async () => { it.ended = true; c.kill(); await end; } }; ends.unshift(it.stop); return it; };
   try {
     mkdirSync(chain); const lattice = (...a) => execFileSync(LATTICE, [...a, "--root", chain], { encoding: "utf8" }); lattice("init");
     const conf = join(chain, "lattice.json"); writeFileSync(conf, JSON.stringify({ ...JSON.parse(readFileSync(conf)), listen: base, rpc: base + 1, publicRead: base + 2, webSocket: 0, publicSubmit: true, publicSubmitRate: 1000, publicReadMaxRate: 100000, minRelayFee: 1, peers: [] }));
@@ -26,10 +26,10 @@ export async function onChains(base, test) {
       lattice("child", "create", path, "--spec", own, ...(module ? ["--policy-module", module] : []), "--premine-to", bankAddress);
     }
     started(["up"]); await until("the node", async () => (await fetch(`${node}/health`)).ok);
-    writeFileSync(join(chain, "miner.json"), JSON.stringify({ worker: "cpu", workers: 1, batchSize: 100000, recipients: { Nexus: bankAddress, [market]: bankAddress, [kindling]: bankAddress } })); started(["mine", "run"]);
+    writeFileSync(join(chain, "miner.json"), JSON.stringify({ worker: "cpu", workers: 1, batchSize: 100000, recipients: { Nexus: bankAddress, [market]: bankAddress, [kindling]: bankAddress } })); const mining = started(["mine", "run"]);
     const purse = await as(bank); await until("both chains", async () => (await purse.balance()) > 0 && (await purse.balance(bankAddress, kindling)) > 0, 30); say("the chains run");
     const send = async (chainPath, payments) => { const { nonce } = await purse.reader.account(chainPath, bankAddress); await purse.tx.submit(sdk, node, purse.tx.recordsBody({ signer: bankAddress, nonce, chainPath: chainPath.split("/"), actions: [], payments, fee: 1n }), new Uint8Array(bank)); };
-    await test({ root, node, sdk, as, send, until, say, ends, HEARTH }); console.log("PASSED");
+    await test({ root, node, sdk, as, send, until, say, ends, HEARTH, mining }); console.log("PASSED");
   } catch (e) { console.log("FAILED", e.stack); try { console.log(readFileSync(join(root, "node.log"), "utf8").slice(-1500)); } catch {} process.exitCode = 1; } finally { for (const f of ends) await f(); rmSync(root, { recursive: true, force: true }); }
   process.exit();
 }

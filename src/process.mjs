@@ -50,7 +50,7 @@ export class Kept {
   #spawn() {
     this.timer = null;
     const { program, args = [], ...options } = this.command();
-    const began = Date.now();
+    const began = this.began = Date.now();
     const child = this.child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], detached: true, ...options, env: { ...process.env, ...options.env } });
     // Whole lines only: output arrives in pieces of any size.
     for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on("line", (line) => this.#note(line));

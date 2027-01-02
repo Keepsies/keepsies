@@ -157,8 +157,9 @@ export class Backup {
     for (const id of (await ask("list", "locks")).split("\n").filter((x) => /^[0-9a-f]{64}$/.test(x))) {
       let time; try { time = Date.parse(JSON.parse(await ask("cat", "lock", id)).time); } catch (e) { if (signal?.aborted) throw e; continue; }
       if (!(Date.now() - time > DEAD)) continue;
-      if (place.kind === "disk") rmSync(join(place.path, "locks", id), { force: true });
-      else await fetch(`${this.url(place).replace(/\/*$/, "")}/locks/${id}`, { method: "DELETE", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) }).catch(() => signal?.throwIfAborted());
+      const gone = place.kind === "disk" ? (() => { try { rmSync(join(place.path, "locks", id), { force: true }); return true; } catch { return false; } })()
+        : await fetch(`${this.url(place).replace(/\/*$/, "")}/locks/${id}`, { method: "DELETE", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) }).then((x) => x.ok || x.status === 404, () => { signal?.throwIfAborted(); return false; });
+      if (!gone) throw new BackupError("locked", `A lock left at ${place.name} by a backup that was cut off could not be taken away, so nothing new can be saved there. Check that this machine may still write to it.`);
       took = true;
     }
     return took;
@@ -360,7 +361,8 @@ export class Backup {
       const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "wrongKey", "coin", "few"].includes(p.error.kind);
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
       if (p.damage) list.push({ key: `${id} damage`, text: `The copy at ${name} is damaged: ${p.damage.message}` });
-      else if (p.error && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
+      // A copy that waits for coin this machine is earning is no trouble yet: Storage.issues says when it takes too long.
+      else if (p.error && p.error.kind !== "earning" && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
       if (p.saved && !p.damage && now - p.saved > this.#stale()) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });
     }
     for (const [app, texts] of Object.entries(st.problems ?? {})) for (const x of texts) list.push({ key: `${app} ${x}`, text: `${app}: ${x}` });

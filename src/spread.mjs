@@ -17,6 +17,8 @@ const V2 = "application/vnd.x.restic.rest.v2", TYPES = ["data", "index", "keys",
 const { wanted: WANTED, stretch: STRETCH } = start("network"); // parts of a file, when there are as many keepers; times its size they take
 /** How a file is cut for so many keepers: any m of n parts make it whole. It takes `stretch` times its room. */
 export const codeFor = (keepers, wanted = WANTED, stretch = STRETCH) => { const n = Math.min(wanted, keepers), m = Math.max(1, Math.floor(n / stretch)); return { m, n, enough: Math.min(n, m + Math.max(1, (n - m) >> 1)) }; };
+/** A file from its one part, when one is enough. Parts of different numbers differ in their bytes, and say the same. */
+const whole = ({ i, part, length }) => decode(new Map([[i, part]]), 1, length);
 const sha256 = (x) => createHash("sha256").update(x).digest("hex");
 /** Blocks to ask for that nobody can foresee: [file, block] each. */
 export const pick = (files, n = 100) => Array.from({ length: n }, () => [randomInt(files), randomInt(2 ** 32)]);
@@ -69,7 +71,7 @@ export class Spread {
   async #part(k, path) { return this.#open(path, await this.#ask(k, path)); }
   /** Gives a keeper a part. An append-only server refuses a file it has: then what it has must be in order. */
   async #give(k, path, wrapped) {
-    try { await this.#ask(k, path, { method: "POST", body: wrapped }); } catch (e) { if (e.kind !== "refused") throw e; const there = await this.#part(k, path).catch(() => null); if (!there || there.m !== wrapped[33] || (there.m > 1 ? there.i !== wrapped[32] || there.n !== wrapped[34] : !there.part.equals(wrapped.subarray(HEAD)))) throw e; }
+    try { await this.#ask(k, path, { method: "POST", body: wrapped }); } catch (e) { if (e.kind !== "refused") throw e; const there = await this.#part(k, path).catch(() => null); if (!there || there.m !== wrapped[33] || (there.m > 1 ? there.i !== wrapped[32] || there.n !== wrapped[34] : !whole(there).equals(whole({ ...this.#head(wrapped), part: wrapped.subarray(HEAD) })))) throw e; }
   }
   /** Gives these parts out, each to the next keeper in line when one fails. Returns how many were taken. */
   async #deal(path, wrapped, line) {
@@ -79,7 +81,7 @@ export class Spread {
   }
   /** Stores a file with enough keepers to lose several of them, or throws. */
   async put(type, name, body) {
-    const config = type === "config", path = config ? type : `${type}/${name}`, each = config || type === "keys"; // with every keeper whole: any one will do to begin reading
+    const config = type === "config", path = config ? type : `${type}/${name}`, each = config || type === "keys"; // any one part of these is enough
     if (!config && sha256(body) !== name) throw new KeeperError("bad", "The file does not match its name.");
     const line = this.order(path), code = this.#code(line.length), { m, n, enough } = each ? { ...code, m: 1 } : code;
     if (!n) throw new KeeperError("unreachable", "There are no keepers.");

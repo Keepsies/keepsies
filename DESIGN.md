@@ -178,12 +178,13 @@ for the chance to earn, and every backup goes to the network. The app shows it s
 - **One key, one backup** (`src/repository.mjs`), decided 2027-01-01. restic begins a backup with a key and settings made
   by chance. A new machine that could not reach the old keepers began another, and once they were back both lay
   under one key, mixed, and neither could be read. So what a machine's backup begins with is made from the twelve words, and is the
-  same each time. Begun twice, it is still one: everything either put in it is there, in one list. It is as secret as before: only the words
+  same each time. Begun twice by this version or a later one, it is still one: everything either put in it is there, in one list. It is as secret as before: only the words
   open it. It is not made from the machine's coin key, which a wallet can give out by itself. Nonces come from the text they are used for, so no two texts share one. Not chosen: another machine number for a second beginning, as
   two could still meet on one number; and keeping the two apart by a mark, as then one of them has to be looked for.
   Once a machine has a backup of its own it looks for the old one no more, and the old keepers join it only as any other
   does, when it hires. Taking them up at any time was built and taken out again: one that came back alone, or held a backup begun by chance,
-  stopped a healthy backup, and the bill for both could leave its own keepers unpaid.
+  stopped a healthy backup, and the bill for both could leave its own keepers unpaid. Still open: ordinary hiring can
+  take up such keepers too, and a backup begun by chance, with 0.2.0 or earlier, still mixes with a new one then.
 - **The list** (`src/ledger.mjs`) is on that chain: `storage/<address>`, one entry a
   keeper, that only it can write, with where it is, its price and its room.
 - **Pay as you store** (`src/keeper.mjs`). Each account has an address of its own, so

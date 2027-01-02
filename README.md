@@ -44,7 +44,7 @@ No domain, no VPN, no forwarded port.
 On a Mac with Apple silicon there is no Docker to set up:
 
 ```bash
-curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/install.sh && sh install.sh
+curl -fsSLO https://github.com/acorndrop/acorndrop/releases/latest/download/install.sh && sh install.sh
 ```
 
 It brings everything it runs, each part checked against a known hash, keeps it all in

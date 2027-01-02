@@ -1,7 +1,7 @@
 name: keepsies
 services:
   keepsies:
-    image: ghcr.io/keepsies/keepsies:latest
+    image: ghcr.io/acorndrop/keepsies:latest
     restart: unless-stopped
     stop_grace_period: 2m
     ports:

@@ -12,19 +12,32 @@ AGENT="$HOME/Library/LaunchAgents/io.acorndrop.box.plist"
 LABEL=io.acorndrop.box
 BIN="$HOME_DIR/bin" LIB="$HOME_DIR/lib" DATA="$HOME_DIR/data"
 
-# Up to 0.2.0 it was called Keepsies.
-OLD_DIR="$HOME/Library/Application Support/Keepsies" OLD_LABEL=io.keepsies.box
+# Before it was called Acorndrop it was called Keepsies.
+OLD_DIR="$HOME/Library/Application Support/Keepsies" OLD_LABEL=io.keepsies.box MOVED=
+used() { [ -f "$1/data/box/settings.json" ]; }
 stop() {
   for l in "$LABEL" "$OLD_LABEL"; do
+    launchctl print "gui/$(id -u)/$l" >/dev/null 2>&1 || continue
+    echo "Stopping it. It ends what it is writing first, which can take two minutes."
     launchctl bootout "gui/$(id -u)/$l" 2>/dev/null || true
-    while launchctl print "gui/$(id -u)/$l" >/dev/null 2>&1; do sleep 1; done # it ends what it is writing first
+    n=0; while launchctl print "gui/$(id -u)/$l" >/dev/null 2>&1; do n=$((n + 1)); [ "$n" -lt 180 ] || { echo "It does not stop. Restart this Mac and run this again. Nothing was changed."; exit 1; }; sleep 1; done
   done
+}
+# All that was kept under the old name moves along. Where both are in use, the old one is left as it is.
+move() {
+  if used "$OLD_DIR" && used "$HOME_DIR"; then
+    echo "There is a Keepsies and an Acorndrop on this Mac. Acorndrop is used. Keepsies no longer starts, and all it kept is still in:"; echo "  $OLD_DIR"
+  elif [ -d "$OLD_DIR" ]; then
+    if [ -e "$HOME_DIR" ]; then mv "$HOME_DIR" "$HOME_DIR before $(date +%Y%m%d%H%M%S)"; fi
+    mv "$OLD_DIR" "$HOME_DIR"; MOVED=1
+    rm -f "$HOME_DIR/keepsies" "$HOME_DIR/keepsies.log"; rm -rf "$HOME_DIR/lib/keepsies"
+  fi
+  # A disk of its own is named by its full path. Also after a move that was cut off here.
+  if used "$HOME_DIR"; then sed -i '' 's#/Application Support/Keepsies/none/#/Application Support/Acorndrop/none/#g' "$HOME_DIR/data/box/settings.json"; fi
   rm -f "$HOME/Library/LaunchAgents/$OLD_LABEL.plist"
-  # All it kept moves along. With both there, the new one is in use and the old one is left as it is.
-  if [ -d "$OLD_DIR" ] && [ ! -e "$HOME_DIR" ]; then mv "$OLD_DIR" "$HOME_DIR"; rm -f "$HOME_DIR/keepsies" "$HOME_DIR/keepsies.log"; rm -rf "$HOME_DIR/lib/keepsies"; fi
 }
 if [ "${1:-}" = "--remove" ]; then
-  stop; rm -f "$AGENT"; rm -rf "$BIN" "$LIB" "$HOME_DIR/acorndrop"
+  stop; move; rm -f "$AGENT"; rm -rf "$BIN" "$LIB" "$HOME_DIR/acorndrop"
   echo "Acorndrop is stopped and removed. Your settings, keys and what you keep for others are still in:"; echo "  $DATA"; exit 0
 fi
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || { echo "This installs on a Mac with Apple silicon. On Linux, use the Docker image."; exit 1; }
@@ -45,21 +58,30 @@ get cloudflared.tgz  https://github.com/cloudflare/cloudflared/releases/download
 # npm names its packages by SHA-512.
 echo "  hearth.tgz"; curl -fsSL --retry 3 -o "$TMP/hearth.tgz" https://registry.npmjs.org/@hearthnet/hearth/-/hearth-4.0.2.tgz
 [ "$(openssl dgst -sha512 -binary "$TMP/hearth.tgz" | base64 | tr -d '\n')" = "dkMKveyksjKO6lQtEoHGHx2DASAulVARqbpeZccQmLvLRwYPfEDejBCKIxSJF/2veQ0GEA6IhLZafcQKlTUbZQ==" ] || { echo "hearth.tgz is not the file this version was made with. Nothing was installed."; exit 1; }
-# Acorndrop' own two parts come from where this file came, by version and by commit.
-echo "  dashboard.tgz"; curl -fsSL --retry 3 -o "$TMP/dashboard.tgz" https://github.com/keepsies/keepsies-dashboard/archive/82def4627a75b1a5d7a23ee5be46ac35cbbde004.tar.gz
-echo "  acorndrop"; curl -fsSL --retry 3 -o "$TMP/acorndrop.tgz" "${ACORNDROP_SOURCE:-https://github.com/keepsies/keepsies/archive/refs/tags/$VERSION.tar.gz}"
+# Its own two parts come from where this file came, by version and by commit.
+echo "  dashboard.tgz"; curl -fsSL --retry 3 -o "$TMP/dashboard.tgz" https://github.com/acorndrop/acorndrop-dashboard/archive/4c633f4c942422b511875f8b69b8d314e2d39c4e.tar.gz
+echo "  acorndrop"; curl -fsSL --retry 3 -o "$TMP/acorndrop.tgz" "${ACORNDROP_SOURCE:-https://github.com/acorndrop/acorndrop/archive/refs/tags/$VERSION.tar.gz}"
 
 stop
+trap 'e=$?; rm -rf "$TMP"; [ "$e" = 0 ] || echo "It is not finished, and nothing runs now. Your files and settings are safe. Run this again."' EXIT
+move
 rm -rf "$BIN" "$LIB"; mkdir -p "$BIN" "$LIB/node" "$LIB/hearth" "$LIB/dashboard" "$LIB/acorndrop" "$DATA" "$HOME_DIR/none" "$HOME/Library/LaunchAgents"
 tar -xzf "$TMP/node.tar.gz" -C "$LIB/node" --strip-components 1
-tar -xzf "$TMP/lattice.tar.gz" -C "$TMP" && cp "$TMP"/lattice-node-*/bin/* "$BIN/"
+tar -xzf "$TMP/lattice.tar.gz" -C "$TMP"
+cp "$TMP"/lattice-node-*/bin/* "$BIN/"
 bunzip2 -c "$TMP/restic.bz2" > "$BIN/restic"
-tar -xzf "$TMP/rest-server.tgz" -C "$TMP" && cp "$TMP"/rest-server_*/rest-server "$BIN/"
-mkdir "$TMP/d" "$TMP/c" && tar -xzf "$TMP/dumbpipe.tgz" -C "$TMP/d" && cp "$(find "$TMP/d" -type f -name dumbpipe)" "$BIN/"
-tar -xzf "$TMP/cloudflared.tgz" -C "$TMP/c" && cp "$TMP/c/cloudflared" "$BIN/"
+tar -xzf "$TMP/rest-server.tgz" -C "$TMP"
+cp "$TMP"/rest-server_*/rest-server "$BIN/"
+mkdir "$TMP/d" "$TMP/c"
+tar -xzf "$TMP/dumbpipe.tgz" -C "$TMP/d"
+cp "$(find "$TMP/d" -type f -name dumbpipe)" "$BIN/"
+tar -xzf "$TMP/cloudflared.tgz" -C "$TMP/c"
+cp "$TMP/c/cloudflared" "$BIN/"
 tar -xzf "$TMP/hearth.tgz" -C "$LIB/hearth" --strip-components 1
 tar -xzf "$TMP/dashboard.tgz" -C "$LIB/dashboard" --strip-components 1
-mkdir "$TMP/own" && tar -xzf "$TMP/acorndrop.tgz" -C "$TMP/own" --strip-components 1 && cp -R "$TMP/own/src/." "$LIB/acorndrop/"
+mkdir "$TMP/own"
+tar -xzf "$TMP/acorndrop.tgz" -C "$TMP/own" --strip-components 1
+cp -R "$TMP/own/src/." "$LIB/acorndrop/"
 ln -sf "$LIB/node/bin/node" "$BIN/node"; printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$LIB/node/bin/node" "$LIB/hearth/bin/hearth.mjs" > "$BIN/hearth"
 chmod 755 "$BIN"/*; xattr -dr com.apple.quarantine "$BIN" "$LIB" 2>/dev/null || true
 
@@ -106,4 +128,5 @@ i=0; until curl -fs -X POST -H 'content-type: application/json' -d '{}' "$PAGE/a
 echo
 echo "Acorndrop runs, and starts again whenever you log in."
 echo "  Its page:   $PAGE"
+if [ -n "$MOVED" ]; then echo "  It was called Keepsies. macOS may ask again whether it may read your folders: say yes, or they are not backed up."; fi
 open "$PAGE" 2>/dev/null || true

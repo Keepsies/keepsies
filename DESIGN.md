@@ -187,6 +187,14 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   found, and the others are looked for at once. Not seen: a file cut for fewer than there are keepers (`wanted`), when those found are as many as it was cut for; and a
   new machine that found one and then hired others, who hold none of it. It is trouble like a loss and stays until a check is good: only the words differ.
   A new backup may mend what was damaged, so a check follows it at once.
+- **A backup that is gone is begun anew by its owner's word** (2027-01-02), never by
+  itself: another disk may be connected in its place, and one who is not told
+  would believe that older versions are still there. The word only takes away what
+  was noted of the old one. Is it there after all, it is gone on with.
+  "Gone" is said only when it is: a disk of which only the folder is left that
+  it was connected at is not connected; on the network all
+  are asked once more who keeps it. What is left of an old backup on a disk is
+  renamed, since restic begins none beside it, and never deleted.
 - **Trouble opens a window on a Mac** (2027-01-02), for an owner who gave no address
   and does not look at the page. Not a notification: that needs a permission, is
   gone after seconds, and one that was not delivered gives no error. The window

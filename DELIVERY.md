@@ -135,7 +135,7 @@ Keepers of public files can see them, and may answer for them in law. So:
 | Kademlia, announcing pins, holding and serving blocks, fetching them from other nodes | In the node |
 | Sharing a full line by weight | Written: one queue in the node for peers and pages alike (`servingBandwidth`, `/serving-shares`), in the node since 7.2.1. With an older node all are served alike |
 | Pieces, hashes, fetching and checking over `https` | In the Lattice SDK, from nodes the page names |
-| Keeper list, prices, payment, burned coin | In Keepsies, for backup |
+| Keeper list, prices, payment, burned coin | In Acorndrop, for backup |
 | Looking up any release over `https` | Written: `GET /api/providers/<cid>`, in the node since 7.2.1 |
 | Public files on a keeper: hold, drop, and say whose part is what | Written: `src/pinned.mjs`, which asks the node for all of it. In the box: port 8087, behind an `https` address its owner gives |
 | Coin, sponsors, the line shared by them, and what is given in return | Written: `src/host.mjs` and `src/count.mjs`, in the box |
@@ -146,7 +146,7 @@ Keepers of public files can see them, and may answer for them in law. So:
 **The node does the serving.** Until 2026-12-30 a keeper had a file server and a queue of its own, beside a node that already holds,
 announces, fetches and serves the same kind of block. Both are gone. What the node lacked was one thing, sharing a full line by weight, and it is
 useful to anyone who runs one. Between nodes, the one that downloads has the credit; for public files the app has, and its visitors have none: hence a weight for blocks as well as for peers,
-in one queue. Keepsies only names each release's blocks and what is paid for them (`PUT /serving-shares`). Any other app that serves data can do the same on the same node.
+in one queue. Acorndrop only names each release's blocks and what is paid for them (`PUT /serving-shares`). Any other app that serves data can do the same on the same node.
 
 Two details. A node's pins are lost when it is wiped, so at each look the keeper compares, and has the node fetch again what is
 missing. And Kademlia returns only nodes with a reachable address, with the web address the node declares: the keeper answers `POST /open` there, and passes everything else to the node.

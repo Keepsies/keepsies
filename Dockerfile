@@ -1,4 +1,4 @@
-# Keepsies: a released Lattice node, restic, Hearth, and the program in src/ that
+# Acorndrop: a released Lattice node, restic, Hearth, and the program in src/ that
 # runs them. Dependabot proposes each new release.
 #   docker build .               any processor
 #   docker build --target gpu .  with the NVIDIA miner, amd64 only

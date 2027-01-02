@@ -22,7 +22,7 @@ after(async () => { for (const { box, page } of boxes) { await box.stop(); page.
 
 test("trouble opens a window; nothing waits for its answer, and it counts as told only once answered, also over a restart", async () => {
   const trouble = [{ key: "a", text: 'The disk "x" is $(full)' }], first = await make(trouble), { box } = first;
-  assert.equal(await opens(box), 'Keepsies on My machine|The disk "x" is $(full)\n\nNothing was changed in your own files.|'); await quiet(box); assert.equal((await first.call("status")).alerts.error, null);
+  assert.equal(await opens(box), 'Acorndrop on My machine|The disk "x" is $(full)\n\nNothing was changed in your own files.|'); await quiet(box); assert.equal((await first.call("status")).alerts.error, null);
   await box.stop(); const next = await make(trouble), b = next.box; await opens(b); await answers(b); await quiet(b);
   b.state.change((s) => { s.alerts.a.told -= 8 * DAY; }); await opens(b); // the same again after a while
   trouble[0].text = "It is 6 by now"; await quiet(b); assert.ok(b.showing, "a number that changes opens no other");

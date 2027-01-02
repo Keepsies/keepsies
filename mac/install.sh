@@ -1,5 +1,5 @@
 #!/bin/sh
-# Keepsies on a Mac with Apple silicon: one program that backs up your folders to the network and, if you let it, keeps and
+# Acorndrop on a Mac with Apple silicon: one program that backs up your folders to the network and, if you let it, keeps and
 # serves for others. It brings everything it runs, each part checked against the hash below, and starts when you log in.
 #
 #   sh install.sh            install, or update to this version
@@ -7,15 +7,25 @@
 set -eu
 
 VERSION=0.3.0
-HOME_DIR="$HOME/Library/Application Support/Keepsies"
-AGENT="$HOME/Library/LaunchAgents/io.keepsies.box.plist"
-LABEL=io.keepsies.box
+HOME_DIR="$HOME/Library/Application Support/Acorndrop"
+AGENT="$HOME/Library/LaunchAgents/io.acorndrop.box.plist"
+LABEL=io.acorndrop.box
 BIN="$HOME_DIR/bin" LIB="$HOME_DIR/lib" DATA="$HOME_DIR/data"
 
-stop() { launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true; }
+# Up to 0.2.0 it was called Keepsies.
+OLD_DIR="$HOME/Library/Application Support/Keepsies" OLD_LABEL=io.keepsies.box
+stop() {
+  for l in "$LABEL" "$OLD_LABEL"; do
+    launchctl bootout "gui/$(id -u)/$l" 2>/dev/null || true
+    while launchctl print "gui/$(id -u)/$l" >/dev/null 2>&1; do sleep 1; done # it ends what it is writing first
+  done
+  rm -f "$HOME/Library/LaunchAgents/$OLD_LABEL.plist"
+  # All it kept moves along. With both there, the new one is in use and the old one is left as it is.
+  if [ -d "$OLD_DIR" ] && [ ! -e "$HOME_DIR" ]; then mv "$OLD_DIR" "$HOME_DIR"; rm -f "$HOME_DIR/keepsies" "$HOME_DIR/keepsies.log"; rm -rf "$HOME_DIR/lib/keepsies"; fi
+}
 if [ "${1:-}" = "--remove" ]; then
-  stop; rm -f "$AGENT"; rm -rf "$BIN" "$LIB" "$HOME_DIR/keepsies"
-  echo "Keepsies is stopped and removed. Your settings, keys and what you keep for others are still in:"; echo "  $DATA"; exit 0
+  stop; rm -f "$AGENT"; rm -rf "$BIN" "$LIB" "$HOME_DIR/acorndrop"
+  echo "Acorndrop is stopped and removed. Your settings, keys and what you keep for others are still in:"; echo "  $DATA"; exit 0
 fi
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || { echo "This installs on a Mac with Apple silicon. On Linux, use the Docker image."; exit 1; }
 
@@ -25,7 +35,7 @@ get() {
   echo "  $1"; curl -fsSL --retry 3 -o "$TMP/$1" "$2"
   [ "$(shasum -a 256 "$TMP/$1" | cut -d' ' -f1)" = "$3" ] || { echo "$1 is not the file this version was made with. Nothing was installed."; exit 1; }
 }
-echo "Getting Keepsies $VERSION:"
+echo "Getting Acorndrop $VERSION:"
 get node.tar.gz      https://nodejs.org/dist/v22.16.0/node-v22.16.0-darwin-arm64.tar.gz 1d7f34ec4c03e12d8b33481e5c4560432d7dc31a0ef3ff5a4d9a8ada7cf6ecc9
 get lattice.tar.gz   https://github.com/0xLattice/lattice-node/releases/download/7.2.1/lattice-node-7.2.1-macos-arm64.tar.gz 77c866355d8d282090a1993140836ad6b668017bcec31e0b8c9872e8eb306e5e
 get restic.bz2       https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_darwin_arm64.bz2 0962c515acd9fb6937a658e9d8505200f72a6a0c6a2d334c0290b8002377dfb7
@@ -35,12 +45,12 @@ get cloudflared.tgz  https://github.com/cloudflare/cloudflared/releases/download
 # npm names its packages by SHA-512.
 echo "  hearth.tgz"; curl -fsSL --retry 3 -o "$TMP/hearth.tgz" https://registry.npmjs.org/@hearthnet/hearth/-/hearth-4.0.2.tgz
 [ "$(openssl dgst -sha512 -binary "$TMP/hearth.tgz" | base64 | tr -d '\n')" = "dkMKveyksjKO6lQtEoHGHx2DASAulVARqbpeZccQmLvLRwYPfEDejBCKIxSJF/2veQ0GEA6IhLZafcQKlTUbZQ==" ] || { echo "hearth.tgz is not the file this version was made with. Nothing was installed."; exit 1; }
-# Keepsies' own two parts come from where this file came, by version and by commit.
+# Acorndrop' own two parts come from where this file came, by version and by commit.
 echo "  dashboard.tgz"; curl -fsSL --retry 3 -o "$TMP/dashboard.tgz" https://github.com/keepsies/keepsies-dashboard/archive/82def4627a75b1a5d7a23ee5be46ac35cbbde004.tar.gz
-echo "  keepsies"; curl -fsSL --retry 3 -o "$TMP/keepsies.tgz" "${KEEPSIES_SOURCE:-https://github.com/keepsies/keepsies/archive/refs/tags/$VERSION.tar.gz}"
+echo "  acorndrop"; curl -fsSL --retry 3 -o "$TMP/acorndrop.tgz" "${ACORNDROP_SOURCE:-https://github.com/keepsies/keepsies/archive/refs/tags/$VERSION.tar.gz}"
 
 stop
-rm -rf "$BIN" "$LIB"; mkdir -p "$BIN" "$LIB/node" "$LIB/hearth" "$LIB/dashboard" "$LIB/keepsies" "$DATA" "$HOME_DIR/none" "$HOME/Library/LaunchAgents"
+rm -rf "$BIN" "$LIB"; mkdir -p "$BIN" "$LIB/node" "$LIB/hearth" "$LIB/dashboard" "$LIB/acorndrop" "$DATA" "$HOME_DIR/none" "$HOME/Library/LaunchAgents"
 tar -xzf "$TMP/node.tar.gz" -C "$LIB/node" --strip-components 1
 tar -xzf "$TMP/lattice.tar.gz" -C "$TMP" && cp "$TMP"/lattice-node-*/bin/* "$BIN/"
 bunzip2 -c "$TMP/restic.bz2" > "$BIN/restic"
@@ -49,7 +59,7 @@ mkdir "$TMP/d" "$TMP/c" && tar -xzf "$TMP/dumbpipe.tgz" -C "$TMP/d" && cp "$(fin
 tar -xzf "$TMP/cloudflared.tgz" -C "$TMP/c" && cp "$TMP/c/cloudflared" "$BIN/"
 tar -xzf "$TMP/hearth.tgz" -C "$LIB/hearth" --strip-components 1
 tar -xzf "$TMP/dashboard.tgz" -C "$LIB/dashboard" --strip-components 1
-tar -xzf "$TMP/keepsies.tgz" -C "$TMP" && cp -R "$TMP"/keepsies-*/src/. "$LIB/keepsies/"
+mkdir "$TMP/own" && tar -xzf "$TMP/acorndrop.tgz" -C "$TMP/own" --strip-components 1 && cp -R "$TMP/own/src/." "$LIB/acorndrop/"
 ln -sf "$LIB/node/bin/node" "$BIN/node"; printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$LIB/node/bin/node" "$LIB/hearth/bin/hearth.mjs" > "$BIN/hearth"
 chmod 755 "$BIN"/*; xattr -dr com.apple.quarantine "$BIN" "$LIB" 2>/dev/null || true
 
@@ -63,37 +73,37 @@ fi
 
 # What it backs up to begin with; each can be left out on its page.
 FOLDERS="$HOME/Documents:$HOME/Desktop:$HOME/Pictures"
-cat > "$HOME_DIR/keepsies" <<RUN
+cat > "$HOME_DIR/acorndrop" <<RUN
 #!/bin/sh
-# Starts Keepsies. Written by its installer: changes are lost at the next update.
+# Starts Acorndrop. Written by its installer: changes are lost at the next update.
 . "$PORTS"
 export PORT KEEP_PORT WEB_PORT NODE_PORT PUBLIC_READ NODE_RPC NODE_LISTEN
 export PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin" PAGE_HOST=127.0.0.1
 export DATA="$DATA" APPS="$HOME_DIR/none" VOLUMES="$HOME_DIR/none" DISK="$HOME_DIR/none/disk" FOLDERS="$FOLDERS" BROWSE="$HOME"
 export HEARTH="$LIB/hearth" DASHBOARD="$LIB/dashboard"
-exec "$BIN/node" --no-warnings "$LIB/keepsies/main.mjs"
+exec "$BIN/node" --no-warnings "$LIB/acorndrop/main.mjs"
 RUN
-chmod 755 "$HOME_DIR/keepsies"
+chmod 755 "$HOME_DIR/acorndrop"
 cat > "$AGENT" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>$HOME_DIR/keepsies</string></array>
+  <key>ProgramArguments</key><array><string>$HOME_DIR/acorndrop</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Background</string>
   <key>ExitTimeOut</key><integer>120</integer>
-  <key>StandardOutPath</key><string>$HOME_DIR/keepsies.log</string>
-  <key>StandardErrorPath</key><string>$HOME_DIR/keepsies.log</string>
+  <key>StandardOutPath</key><string>$HOME_DIR/acorndrop.log</string>
+  <key>StandardErrorPath</key><string>$HOME_DIR/acorndrop.log</string>
 </dict></plist>
 PLIST
-: > "$HOME_DIR/keepsies.log"
+: > "$HOME_DIR/acorndrop.log"
 launchctl bootstrap "gui/$(id -u)" "$AGENT"
 
 PAGE="http://127.0.0.1:$PORT"
-i=0; until curl -fs -X POST -H 'content-type: application/json' -d '{}' "$PAGE/api/hello" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 60 ] || { echo "Keepsies did not start. Its log is $HOME_DIR/keepsies.log"; exit 1; }; sleep 1; done
+i=0; until curl -fs -X POST -H 'content-type: application/json' -d '{}' "$PAGE/api/hello" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 60 ] || { echo "Acorndrop did not start. Its log is $HOME_DIR/acorndrop.log"; exit 1; }; sleep 1; done
 echo
-echo "Keepsies runs, and starts again whenever you log in."
+echo "Acorndrop runs, and starts again whenever you log in."
 echo "  Its page:   $PAGE"
 open "$PAGE" 2>/dev/null || true

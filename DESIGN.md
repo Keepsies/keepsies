@@ -1,7 +1,10 @@
-# Keepsies: product design
+# Acorndrop: product design
 
 2026-12-26. Its own product, which uses Lattice and is not named
-after it. Keepsies: what children say of a thing that is yours to keep. Steps 0 to 3 are written; the README says what is tested.
+after it. Acorndrop: a squirrel keeps its acorns in many places, and finds them
+again. Until 2 January 2027 it was called Keepsies. What was made under that name keeps it, since a
+backup could not be opened without: the word keys are made with, what machines say to each other, the
+marker in its own folders, and the chain `Nexus/keepsies`. Steps 0 to 3 are written; the README says what is tested.
 
 ## The product
 
@@ -203,7 +206,7 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   closes. That trouble has ended is not told in a window.
 - **What was lost and is still here is sent again** (2027-01-02). restic takes
   what its indexes name for stored, so after a loss every later backup says
-  "saved" and sends none of it. After a proven loss Keepsies writes each index
+  "saved" and sends none of it. After a proven loss Acorndrop writes each index
   that names some of it anew, without it, sets the old one aside on this
   machine, and makes a backup that reads every file again. Then a check of the
   whole, or, when older versions are gone for good, of the newest backup alone;

@@ -157,7 +157,7 @@ export class Box {
     const stop = new AbortController(), { boxName, tellAgain } = this.settings.value, text = [...due.map((k) => known[k].text), "Nothing was changed in your own files."].join("\n\n");
     this.alerting = true; this.showing = { says: due, abort: () => stop.abort() }; let closed = false;
     try {
-      const [program, ...args] = screen(`Keepsies on ${boxName}`, text, tellAgain), r = await run(program, args, { signal: stop.signal }); if (this.over) return;
+      const [program, ...args] = screen(`Acorndrop on ${boxName}`, text, tellAgain), r = await run(program, args, { signal: stop.signal }); if (this.over) return;
       if (r.code !== 0) throw new Error(`the window did not open (${r.err.trim().slice(-200) || r.code})`);
       for (const k of due) this.heard[k] = Date.now(); // should it not be possible to write it down
       this.state.change((s) => { for (const [k, at] of Object.entries(this.heard)) if (s.alerts[k] ?? known[k]) s.alerts[k] = { ...(s.alerts[k] ?? known[k]), told: at }; s.alertError = null; }); this.heard = {};

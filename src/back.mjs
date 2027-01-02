@@ -142,7 +142,7 @@ export class Back {
       now.state = "getting"; await this.#get(now, { app, at, id }, to, signal); now.state = "done"; now.at = Date.now();
     })().catch((e) => {
       if (signal.aborted) { this.now = null; return; }
-      const said = /no space left/i.test(e.message) ? "There is no room for it there." : ["EPERM", "EACCES", "EROFS"].includes(e.code) || /permission denied|operation not permitted/i.test(e.message) ? "This machine does not let Keepsies write there. Choose another folder." : e.message;
+      const said = /no space left/i.test(e.message) ? "There is no room for it there." : ["EPERM", "EACCES", "EROFS"].includes(e.code) || /permission denied|operation not permitted/i.test(e.message) ? "This machine does not let Acorndrop write there. Choose another folder." : e.message;
       this.log(`getting one back: ${e.message}`); Object.assign(now, { state: "failed", error: said, at: Date.now() });
     });
   }

@@ -298,7 +298,7 @@ export class Backup {
       // Once what was lost has been sent again, it may be older versions alone.
       const failed = e.kind === "failed", { damage, lost } = this.state.value.places[place.id] ?? {}; let proven = !spread;
       if (failed && spread && newest.length && (damage?.done || lost)) try {
-        const from = Date.now(); await this.restic(place, ["check", "--no-cache", ...newest]); if (!await this.#assumed(place, from)) { this.#good(place, (p) => { p.lost ??= { at: damage.at }; }); return; }
+        const from = Date.now(); await this.restic(place, ["check", "--no-cache", ...newest]); if (!await this.#assumed(place, from)) { this.#good(place, (p) => { p.lost = { at: damage?.proven ? damage.at : lost?.at ?? damage.at }; }); return; }
       } catch {} // then it is no matter of older versions alone
       if (failed && spread) try {
         await spread.lost(); proven = true;

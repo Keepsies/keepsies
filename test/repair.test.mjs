@@ -32,6 +32,8 @@ for (const all of [false, true]) test(`what the network lost and this machine st
     // Older versions are lost for good, so a check of the whole always fails: that is no new trouble when a keeper that is well is away.
     const { spread } = st.network, { keepers } = spread; spread.keepers = () => keepers().map((k, i) => (i ? k : { ...k, url: "http://127.0.0.1:9" })); await ivy.box.backup.check(place); spread.keepers = keepers; spread.silent.clear();
     assert.equal(now().damage, undefined, JSON.stringify(now())); assert.ok(now().lost); assert.equal(ivy.box.backup.safety().level, "safe");
+    // A second loss has its own date.
+    ivy.box.state.change((x) => { Object.assign(x.places[place.id], { lost: { at: 1 }, damage: { message: "x", at: 5, proven: true, done: true } }); }); await ivy.box.backup.check(place); assert.deepEqual(now().lost, { at: 5 });
   }
   if (all) {
     // What is gone stays aside when a keeper that is well is away.

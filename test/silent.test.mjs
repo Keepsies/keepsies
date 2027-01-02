@@ -31,6 +31,6 @@ for (const ms of [0, 500]) test(`a keeper that went silent is waited for once, n
   assert.ok(Date.now() - began < 2500, `took ${Date.now() - began} ms`);
 });
 test("a slow line is no reason to give up, as long as it moves", async (t) => {
-  const slow = await Promise.all(["a", "b", "c"].map((id) => keeper(t, id, 4e6))), f = randomBytes(10e6), spread = new Spread({ keepers: () => slow, seal, timeout: 1000 });
+  const slow = await Promise.all(["a", "b", "c"].map((id) => keeper(t, id, 4e6))), f = randomBytes(14e6), spread = new Spread({ keepers: () => slow, seal, timeout: 2500 }); // the last few MB wait in the computer's own buffers, where the sender sees nothing move: about 1 s
   assert.equal(await spread.put("data", sha256(f), f), 3);
 });

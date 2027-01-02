@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -66,6 +67,14 @@ test("nothing is stored before it is paid for; without credit no more is, and al
   const [n2, b2] = piece(); await assert.rejects(c.put("data", n2, b2), /few/i); assert.equal((await ask(a, "/a/sign", { owner: "a", files: 1 })).status, 402, "and no new promise"); chain.height += 1900; await k.tick(); assert.deepEqual(await client(a).get("data", name), body);
   paid.set("coina", 2000); await k.tick(); assert.equal(k.view("a").good, false, "a part of what is owed does not do"); paid.set("coina", 3010); await k.tick(); await c.put("data", n2, b2); // who pays it all carries on
   chain.height += 2100; await k.tick(); k.edit("a", (x) => { x.until = chain.height + 3000; }); chain.height += 2500; await k.tick(); assert.ok(k.accounts.a, "a promise is still good"); chain.height += 501; await k.tick(); assert.equal(k.accounts.a, undefined); assert.equal(k.free(), 5e9);
+});
+test("who is told that the deal stands can ask for files at once, however many ask together", async () => {
+  const { ask, paid, client } = await keeper(), a = who("a"), { deal } = await ask(a, "/open", { room: 1e9 }); paid.set(deal.address, 100);
+  // As on a busy machine: a free port takes its time to be found.
+  const { close } = Server.prototype; Server.prototype.close = function (done) { setTimeout(() => close.call(this, done), 300); return this; };
+  try {
+    const said = await Promise.all(Array.from({ length: 12 }, async () => { const v = await ask(a, "/open", { deal }); assert.ok(v.held); return client(a).get("config").then(() => "there", (e) => e.kind); })); assert.deepEqual(new Set(said), new Set(["missing"]), said.join());
+  } finally { Server.prototype.close = close; }
 });
 test("only the key that has the deal is heard, for what it signed, at this keeper, and now", async () => {
   const { chain, ask, buy, url } = await keeper(), a = who("a"), b = who("b"); await buy(a, 1e9, 1000); await buy(b, 1e9, 1000); assert.equal((await ask(a, "/a/account")).status, 200); assert.equal((await ask(b, "/a/account")).status, 401); assert.equal((await fetch(`${url}/a/account`)).status, 401);

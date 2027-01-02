@@ -118,7 +118,7 @@ webhook such as Home Assistant's, which gets `{"title", "message", "ok"}` as JSO
 Damage, too few keepers or too little coin is told at once; keepers that do not answer,
 after a day. **A box that has died cannot say so**: nobody tells you yet.
 
-**Get a file back.** Type a part of its name. It is looked for in every backup, also those
+**Get files back.** Type a part of its name. It is looked for in every backup, also those
 from before you deleted it. Pick the date, press *Get it back*, and say where it should
 go; from a phone or another computer it is downloaded. Nothing you have is replaced. You can
 also look through a backup folder by folder, and get a whole folder back.

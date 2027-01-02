@@ -1,7 +1,7 @@
 // Gets one file or folder back: finds it in any backup, and puts it where its owner says. Nothing that is there is ever replaced.
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { statfs } from "node:fs/promises";
+import { rm, statfs } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, normalize } from "node:path";
 
 const PART = ".keepsies-";
@@ -31,10 +31,10 @@ export class Back {
   constructor({ backup, dir, also = () => [], log = () => {} }) { Object.assign(this, { backup, dir, also, log, now: null, mark: `${dir}.part` }); rmSync(dir, { recursive: true, force: true });
     this.#sweep();
   }
-  /** Deletes what was half got, now or when this machine stopped. What cannot be deleted yet, as on a disk that is away, stays noted. */
-  #sweep() {
+  /** Deletes this part, or at the start all that were left when this machine stopped: another may be in the making. What cannot be deleted yet, as on a disk that is away, stays noted. */
+  #sweep(part) {
     let noted; try { noted = readFileSync(this.mark, "utf8").split("\0").filter((x) => basename(x).startsWith(PART)); } catch (e) { if (e.code !== "ENOENT") this.log(`half got: ${e.message}`); return; }
-    const left = noted.filter((x) => { if (!existsSync(dirname(x))) return true; try { clear(x); return false; } catch (e) { this.log(`half got: ${e.message}`); return true; } });
+    const left = noted.filter((x) => { if (part && x !== part) return true; if (!existsSync(dirname(x))) return true; try { clear(x); return false; } catch (e) { this.log(`half got: ${e.message}`); return true; } });
     if (left.length) writeFileSync(this.mark, left.map((x) => `${x}\0`).join(""), { mode: 0o600 }); else rmSync(this.mark, { force: true });
   }
   get #places() { return [...this.backup.settings.value.places].sort((a, b) => (b.kind === "disk") - (a.kind === "disk")).concat(this.also()); }
@@ -127,10 +127,10 @@ export class Back {
   }
 
   /** What is being got, or was last: for the page. */
-  view() { if (!this.now) return null; const { file, ...now } = this.now; return now; }
+  view() { if (!this.now) return null; const { file, sending, ...now } = this.now; return now; }
   /**
    * Begins to get one back. `where`: asks its owner for a folder; without it, a file waits here to be downloaded, and a folder
-   * goes into this box's own. What comes of it is in view(): { name, app, state: "asking" | "getting" | "done" | "failed", … }.
+   * goes into this box's own, from where it can be downloaded as one zip. What comes of it is in view(): { name, app, state: "asking" | "getting" | "done" | "failed", … }.
    */
   get({ app, path, id }, where) {
     if (this.now && ["asking", "getting"].includes(this.now.state)) throw new Error("It is still getting something back. Wait until that is done.");
@@ -172,13 +172,24 @@ export class Back {
         name = stem + more;
       }
       renameSync(got, join(dir, name)); Object.assign(now, { bytes: folder ? undefined : statSync(join(dir, name)).size, time: snapshot.time });
-      if (waits) { now.id = randomBytes(16).toString("hex"); now.file = join(dir, name); } else { now.name = name; now.where = dir.replace(/(.)\/+$/, "$1"); }
-    } finally { this.#sweep(); }
+      if (!to) { now.id = randomBytes(16).toString("hex"); now.file = join(dir, name); now.folder = folder; } if (!waits) { now.name = name; now.where = dir.replace(/(.)\/+$/, "$1"); }
+    } finally { this.#sweep(part); }
   }
-  /** The file that waits under this id: { path, name }, or null. */
-  waiting(id) { return this.now?.id && this.now.id === id && existsSync(this.now.file) ? { path: this.now.file, name: this.now.name } : null; }
-  /** It was downloaded whole: nothing of it stays here. */
-  taken(id) { if (this.now?.id === id) { rmSync(this.dir, { recursive: true, force: true }); this.now = null; } }
+  /**
+   * Hands over what waits under this id: `send({ path, name, folder })`. False if nothing does. Of a file nothing stays here once it was
+   * sent whole. A folder stays, for its owner may be using it where it is.
+   */
+  async give(id, send) {
+    const now = this.now; if (!now?.id || now.id !== id || !existsSync(now.file)) return false;
+    now.sending = (now.sending ?? 0) + 1; try { await send({ path: now.file, name: now.name, folder: now.folder }); } finally { now.sending--; }
+    if (!now.folder && this.now === now) { rmSync(this.dir, { recursive: true, force: true }); this.now = null; } return true;
+  }
+  /** Deletes the folder that was got back into this box's own. It loses its name first, so that what is left of it never looks like the thing. */
+  async drop(id) {
+    const now = this.now; if (!now?.folder || now.id !== id) throw new Error("That is not here any more."); if (now.sending) throw new Error("It is being saved on a device. Wait until that is done.");
+    const part = join(dirname(now.file), `${PART}${randomBytes(6).toString("hex")}`); writeFileSync(this.mark, `${part}\0`, { mode: 0o600, flag: "a" }); renameSync(now.file, part); this.now = null;
+    await rm(part, { recursive: true, force: true }).catch(() => {}); this.#sweep(part);
+  }
   /** Stops getting what is being got, or closes the dialog that asks for a folder. Nothing of it stays. */
   async cancel() { if (this.now && ["asking", "getting"].includes(this.now.state)) { this.stopper.abort(); await this.job; } }
   async stop() { await this.cancel(); rmSync(this.dir, { recursive: true, force: true }); }

@@ -15,7 +15,7 @@ p { margin: 0 0 10px; overflow-wrap: anywhere; } [role=alert]:empty { display: n
 ul { list-style: none; margin: 8px 0; padding: 0; } li { border-top: 1px solid var(--line); padding: 10px 0; }
 form + p { margin-top: 10px; } .in { margin-left: 18px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .row > :first-child { flex: 1; min-width: 180px; }
-label { display: block; margin: 10px 0; } label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+[hidden] { display: none !important; } label { display: block; margin: 10px 0; } label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 input, textarea, select, button { font: inherit; color: inherit; } a { color: var(--go); }
 input:not([type=checkbox]), textarea, select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .short input, input.short { width: 120px; } .days { display: flex; flex-wrap: wrap; gap: 10px; }

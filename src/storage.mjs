@@ -213,7 +213,7 @@ export class Storage {
   /** The network as a new box would find it, with a key typed from paper and nothing kept here: { url, close }. */
   async fresh(key) {
     const held = { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, network = this.#network(held, await this.make(coinKey(key, this.settings.value.machine ?? 0)), key);
-    if (!await network.recover()) throw new BackupError("gone", "No machine on the network holds a backup made with this key.");
+    if (!await network.recover()) throw new BackupError("gone", "No machine on the network holds a backup made with your twelve words. The files on this machine are fine.");
     const server = network.spread.listener().listen(0, "127.0.0.1"); await once(server, "listening");
     return { url: `http://127.0.0.1:${server.address().port}/`, close: () => { server.closeAllConnections(); server.close(); } };
   }

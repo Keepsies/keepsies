@@ -20,6 +20,9 @@ const filesIn = (dir) => { try { return readdirSync(dir).length; } catch { retur
 const within = (a, b) => a === b || a.startsWith(b.replace(/\/*$/, "/"));
 /** When restic too takes a lock for left behind. */
 const DEAD = 30 * 60_000;
+/** What a person wants to know first. */
+export const FINE = "The files on this machine are fine.";
+const at = (place) => (place.kind === "disk" ? `at ${place.name}` : "on the network");
 const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
@@ -147,8 +150,8 @@ export class Backup {
     if (r.code === 0 || options.accept?.includes(r.code)) return r;
     const said = r.err.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 400);
     if (/HTTP response \(507\)/.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
-    if (EXIT[r.code] === "gone") throw new BackupError("gone", `There is no backup at ${place.name}.`);
-    if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another key.`);
+    if (EXIT[r.code] === "gone") throw new BackupError("gone", `There is no backup ${at(place)}. ${FINE}`);
+    if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup ${at(place)} was made with other words than yours, so this machine cannot use it. ${FINE}`);
     if (EXIT[r.code] === "busy" && !options.again && await this.#unlocked(place, options.signal)) return this.restic(place, args, { ...options, again: true });
     if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use. If this machine was just switched off, it is free again in half an hour.`);
     const some = !/no space left/i.test(r.err) && await this.unfound(place, began);
@@ -192,7 +195,7 @@ export class Backup {
     await this.reach(place);
     try { await this.restic(place, ["cat", "config"]); } catch (e) {
       if (e.kind !== "gone") throw e;
-      if (this.state.value.places[place.id]?.made) throw new BackupError("gone", `Your backup at ${place.name} is gone. Someone deleted it, or its disk failed.`);
+      if (this.state.value.places[place.id]?.made) throw new BackupError("gone", `Your backup ${at(place)} is not there any more, and no longer protects you. ${FINE}`);
       await this.begin(place); await this.restic(place, ["cat", "config"]); // nothing is sent before restic can read what it begins with
     }
     this.#note(place, (p) => { p.made = true; });
@@ -343,7 +346,7 @@ export class Backup {
     const latest = new Map();
     const all = await this.snapshots(place), { latest: newest = {} } = this.state.value.places[place.id] ?? {};
     // Those that can be read are not enough: the newest is what is practised.
-    if (place.kind !== "disk" && Object.values(newest).some((id) => id && !all.some((x) => x.id === id))) { this.#note(place, (p) => { p.look = true; p.checkTried = 0; }); throw new BackupError("failed", "The newest backup cannot be read. It is being looked into."); }
+    if (place.kind !== "disk" && Object.values(newest).some((id) => id && !all.some((x) => x.id === id))) { this.#note(place, (p) => { p.look = true; p.checkTried = 0; }); throw new BackupError("failed", `The newest backup cannot be read. This machine is finding out why, by itself. ${FINE}`); }
     for (const x of all) if (!latest.has(x.app)) latest.set(x.app, x);
     return latest;
   }

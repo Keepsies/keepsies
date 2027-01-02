@@ -97,7 +97,8 @@ export class Box {
       await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.finds }, job);
     }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
-    const told = this.alert(); if (!this.showing) await told; if (this.over) return; // a window waits for its owner, and nothing waits for it
+    if (this.over) return;
+    const told = this.alert().catch((e) => this.log(`alert: ${e.message}`)); if (!this.showing) await told; if (this.over) return; // a window waits for its owner, and nothing waits for it
     const due = !this.busy && (this.#earned() ?? this.backup.due(Date.now(), allowed));
     // A backup that is due does it at its end. A check looks at what there is after it.
     if (!this.busy && due?.what !== "backup" && this.storage.mend) this.job("mend", null, () => this.storage.repair());
@@ -129,31 +130,39 @@ export class Box {
     const waits = this.settings.value.places.map((p) => p.id).filter((id) => ready[this.state.value.places[id]?.error?.kind]); if (!waits.length) return null;
     this.state.change((s) => { for (const id of waits) delete s.places[id].error; }); return { what: "backup" }; // once: one that fails waits its time, as any other
   }
-  /**
-   * Tells the owner what is new and wrong, or fixed: at the address they gave, else in a window on this machine where it can open one.
-   * Kept as told only once it was sent, or the window answered; else tried again next minute.
-   */
+  /** Tells the owner what is new and wrong, or fixed: at the address they gave, else in a window on this machine where it can open one. Kept as told only once it was sent; else tried again next minute. */
   async alert(now = Date.now()) {
     const { alerts, boxName } = this.settings.value, st = this.state.value, screen = alerts.url || alerts.kind === "off" ? null : this.screen; if (!alerts.url && !screen) return;
-    const { known, tell, fixed } = news(st.alerts, [...this.backup.issues(now), ...this.storage.issues()], now, this.settings.value), text = tell.join("\n\n");
-    const keep = (next) => { if (JSON.stringify(next) !== JSON.stringify(this.state.value.alerts) || this.state.value.alertError) this.state.change((s) => { s.alerts = next; s.alertError = null; }); };
-    // A window may stay open for days: since when a thing is so is kept meanwhile, and one that no longer says what is so is closed, to open anew.
-    if (screen) keep(Object.fromEntries(Object.entries(known).map(([k, v]) => [k, { ...v, told: st.alerts[k]?.told ?? 0 }])));
-    if (this.showing && this.showing.text !== text) this.showing.abort();
+    const { known, tell, fixed } = news(st.alerts, [...this.backup.issues(now), ...this.storage.issues()], now, this.settings.value);
+    if (screen) return this.#window(screen, known, now);
     if (this.alerting) return;
     this.alerting = true;
     try {
-      if (screen) { if (text) await this.#show(screen(`${boxName}: needs your attention`, text), text); keep({ ...this.state.value.alerts, ...Object.fromEntries(Object.entries(known).map(([k, v]) => [k, v.told === now ? { ...v, told: Date.now() } : v])) }); return; }
       if (tell.length) await send(alerts, `${boxName}: needs your attention`, tell.join("\n"));
       if (fixed.length) await send(alerts, `${boxName}: solved`, fixed.map((x) => `No longer: ${x}`).join("\n"), true);
-      keep(known);
-    } catch (e) { const why = e.cause?.code ?? e.message; if (e.name !== "AbortError" && this.state.value.alertError !== why) { this.log(`alert: ${why}`); this.state.change((s) => { s.alertError = why; }); } }
+      if (JSON.stringify(known) !== JSON.stringify(st.alerts) || st.alertError) this.state.change((s) => { s.alerts = known; s.alertError = null; });
+    } catch (e) { this.#untold(e.cause?.code ?? e.message); }
     finally { this.alerting = false; }
   }
-  /** Until its owner has answered it. */
-  async #show([program, ...args], text) {
-    const stop = new AbortController(); this.showing = { text, abort: () => stop.abort() };
-    try { const r = await run(program, args, { signal: stop.signal }); if (r.code !== 0) throw new Error(`the window did not open (${r.err.trim().slice(-200) || r.code})`); } finally { this.showing = null; }
+  #untold(why) { if (this.state.value.alertError !== why) { this.log(`alert: ${why}`); this.state.change((s) => { s.alertError = why; }); } }
+  /**
+   * The same in a window, which may stay open for days: what it says is told once it was answered, and since when each thing is so is kept meanwhile.
+   * It is opened anew when there is something it does not say, and closed when nothing it says is so any more. A number in it may grow old.
+   */
+  async #window(screen, known, now) {
+    const due = Object.keys(known).filter((k) => known[k].told === now), { alerts } = this.state.value, told = Object.fromEntries(Object.entries(known).map(([k, v]) => [k, { ...v, told: alerts[k]?.told ?? 0 }]));
+    if (JSON.stringify(told) !== JSON.stringify(alerts)) this.state.change((s) => { s.alerts = told; });
+    if (this.showing) { const { says } = this.showing; if (due.some((k) => !says.includes(k)) || !says.some((k) => due.includes(k))) this.showing.abort(); return; }
+    if (this.alerting) return; if (!due.length) { if (this.state.value.alertError) this.state.change((s) => { s.alertError = null; }); return; }
+    const stop = new AbortController(), { boxName, tellAgain } = this.settings.value, text = [...due.map((k) => known[k].text), "This is about your backup: nothing was changed in your own files."].join("\n\n");
+    this.alerting = true; this.showing = { says: due, abort: () => stop.abort() }; let closed = false;
+    try {
+      const [program, ...args] = screen(`${boxName}: needs your attention`, text, tellAgain), r = await run(program, args, { signal: stop.signal }); if (this.over) return;
+      if (r.code !== 0) throw new Error(`the window did not open (${r.err.trim().slice(-200) || r.code})`);
+      this.state.change((s) => { for (const k of due) if (s.alerts[k]) s.alerts[k].told = Date.now(); s.alertError = null; });
+    } catch (e) { closed = stop.signal.aborted; if (!closed) this.#untold(e.message); }
+    finally { this.alerting = false; this.showing = null; }
+    if (closed && !this.over) await this.alert();
   }
   /** A backup, and a count of how well it is kept when that is due. */
   async #backUp(o) { try { return await this.backup.backUp(o); } finally { if (this.storage.mend) try { await this.storage.repair(); } catch (e) { this.log(`count: ${e.message}`); } } }

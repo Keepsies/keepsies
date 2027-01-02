@@ -22,10 +22,11 @@ after(async () => { for (const { box, page } of boxes) { await box.stop(); page.
 
 test("trouble opens a window; nothing waits for its answer, and it counts as told only once answered, also over a restart", async () => {
   const trouble = [{ key: "a", text: 'The disk "x" is $(full)' }], first = await make(trouble), { box } = first;
-  assert.equal(await opens(box), 'My machine: needs your attention|The disk "x" is $(full)|'); await quiet(box); assert.equal((await first.call("status")).alerts.error, null);
+  assert.equal(await opens(box), 'My machine: needs your attention|The disk "x" is $(full)\n\nThis is about your backup: nothing was changed in your own files.|'); await quiet(box); assert.equal((await first.call("status")).alerts.error, null);
   await box.stop(); const next = await make(trouble), b = next.box; await opens(b); await answers(b); await quiet(b);
   b.state.change((s) => { s.alerts.a.told -= 8 * DAY; }); await opens(b); // the same again after a while
-  trouble.push({ key: "b", text: "And worse" }); await b.tick(); await until(() => !b.alerting); assert.match(await opens(b), /full.*And worse/s);
+  trouble[0].text = "It is 6 by now"; await quiet(b); assert.ok(b.showing, "a number that changes opens no other");
+  trouble.push({ key: "b", text: "And worse" }); assert.match(await opens(b), /6 by now.*And worse/s);
   trouble.length = 0; await b.tick(); await until(() => !b.alerting); await quiet(b); // solved while it was open
   trouble.push({ key: "c", text: "Away", patient: true }); await quiet(b); b.state.change((s) => { s.alerts.c.since -= 2 * DAY; }); assert.match(await opens(b), /Away/);
   await answers(b, 1); assert.match((await next.call("status")).alerts.error, /did not open/); await opens(b);
@@ -34,4 +35,10 @@ test("trouble opens a window; nothing waits for its answer, and it counts as tol
 });
 test("a machine that can open no window says so, and keeps trouble on its page", async () => {
   const { box, call } = await make([{ key: "a", text: "x" }], { screen: null, data: join(root, "other") }); await quiet(box); assert.equal((await call("status")).alerts.screen, false); assert.ok((await call("alerts", { kind: "screen" })).error);
+});
+test("an answer that cannot be written down ends nothing, and a stop leaves no window", async () => {
+  const data = join(root, "full"), said = [], { box } = await make([{ key: "a", text: "x" }], { data, log: (x) => said.push(x) }); await opens(box); await quiet(box);
+  const { change } = box.state; box.state.change = () => { throw new Error("no space left"); }; await answers(box); await until(() => said.some((x) => /no space left/.test(x))); box.state.change = change;
+  await opens(box); const says = said.length; await answers(box, 1); for (let i = 0; i < 3; i++) { await opens(box); await answers(box, 1); } assert.equal(said.length, says + 1, "said once");
+  await opens(box); await box.stop(); await until(() => !box.alerting); rmSync(shown, { force: true }); await box.tick(); await new Promise((r) => setTimeout(r, 200)); assert.equal(windows(), "");
 });

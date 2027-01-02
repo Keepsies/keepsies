@@ -82,7 +82,7 @@ export class Box {
   /** Opens this machine to the person's others, once it has the key. */
   async home() {
     if (!this.machines.key || this.homeServer) return;
-    const server = this.homeServer = serve(this, { home: true }); await new Promise((r) => server.listen(0, "127.0.0.1", r)); this.homeURL = `http://127.0.0.1:${server.address().port}`;
+    const server = this.homeServer = serve(this, { home: true }); await new Promise((r) => server.listen(0, "127.0.0.1", r)); if (this.over) return; this.homeURL = `http://127.0.0.1:${server.address().port}`;
     if (this.outside) this.homeDoor.open(server.address().port, homeKey(this.machines.key, this.machines.n).toString("hex"));
   }
   /** The owner's time zone, for the backup hour and the cheap hours: TZ, or the browser's at setup. */

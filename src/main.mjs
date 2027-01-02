@@ -8,7 +8,7 @@ const box = new Box({ data: env.DATA ?? "/data", apps: env.APPS ?? "/apps", volu
 const page = serve(box, env.DASHBOARD ? { dashboard: env.DASHBOARD } : {}), keep = box.storage.keeper.listener(), web = box.storage.web();
 // Before anything is started: whoever stops this while it starts is heard too.
 let stopping = false;
-for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, async () => {
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, async () => {
   if (stopping) return; stopping = true;
   for (const s of [page, keep, web]) { s.close(); s.closeAllConnections(); }
   await box.stop(); process.exit(0);

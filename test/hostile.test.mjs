@@ -103,6 +103,14 @@ test("a keeper that is paid and then has no room is paid once; one that was not 
     assert.equal(sent, paid ? 1 : 0, `paid ${sent} times`); assert.ok(offered <= most, `asked ${offered} times`); assert.ok(paid || offered > 1); assert.equal("k" in net.state.value.dropped, paid);
   }
 });
+test("one that refuses two questions asked at once stops neither a backup nor the others being paid", async () => {
+  for (const pair of [["show", "credited"], ["round", "credited"], ["round", "show"], ["credited", "show"]]) {
+    const list = [says({ id: "k", at: "http://k" })], good = offers(list), net = buyer({ keepers: async () => list }, { ask: good }); await net.fill(); net.state.change((s) => { s.members.k.paid = 5; }); let asked = 0;
+    net.ask = async () => { const n = ++asked; await new Promise((r) => setTimeout(r, 10 * n)); throw Object.assign(new Error("No room for that here."), { status: 507 }); };
+    for (const r of await Promise.allSettled(pair.map((f) => net[f]()))) assert.ok(r.status === "fulfilled" || !(r.reason instanceof TypeError), `${pair}: ${r.reason?.stack}`);
+    assert.ok(asked > 1, `${pair} asked ${asked}`); assert.ok(!net.members.k && net.state.value.dropped.k);
+  }
+});
 test("a keeper that signs for something else than was asked, or not at all, is not hired", async () => {
   const list = [says({ id: "k", at: "http://k" })], hired = async (ask) => { const net = buyer({ keepers: async () => list }, { ask }); await net.fill(); return !!net.members.k; }, good = offers(list); assert.ok(await hired(good)); for (const wrong of [{ room: 1e15 }, { room: 1 }, { id: "other" }]) assert.ok(!await hired(offers(list, () => wrong)), JSON.stringify(wrong));
   assert.ok(!await hired(async (...x) => { const v = await good(...x); v.deal.sig = undefined; return v; })); assert.ok(!await hired(async (...x) => { const v = await good(...x); v.deal.sig.signature = "0"; return v; }));

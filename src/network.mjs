@@ -90,7 +90,7 @@ export class Network {
   async #stands(id, room) {
     const { deal } = this.members[id]; let a;
     try { a = await this.ask(id, "/open", { deal: plain(deal), ...(room && { room }), ...this.count.vouch(id, this.#who(id).id) }); } catch (e) {
-      this.log(`keeper ${id}: ${e.message}`);
+      this.log(`keeper ${id}: ${e.message}`); if (!this.members[id]) return null; // let go while this was asked
       // An offer that is over, or whose room went to another: there is no deal, and nothing it could be asked for. One that was paid for it is not asked again, or it could take coin for an offer every hour.
       if (deal.on === false && [400, 507].includes(e.status)) { if (this.members[id].paid > 0) this.drop(id, "was paid and then had no room"); else { this.urls.delete(id); this.state.change((s) => { delete s.members[id]; (s.left ??= {})[id] = true; }); } } return null;
     }

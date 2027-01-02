@@ -79,7 +79,7 @@ test("a backup to the network, a restore and a fire drill, all from the page", a
   assert.match((await ann.call("drill", { id: s.places[0].id, key: "legal winner thank year wave sausage worth useful legal winner thank yellow" })).error, /not this machine's key/);
   assert.match((await ann.call("drill", { id: s.places[0].id, key: key.replace(/^\w+/, "keepsies") })).error, /12 words/, "a misspelt word is said to be one");
   await ann.call("drill", { id: s.places[0].id, key: key.toUpperCase() }); s = await settled(ann); assert.equal(s.last.ok, true, s.last.error);
-  assert.deepEqual([s.places[0].drill.apps.sort(), s.places[0].drill.failed, s.places[0].drill.gaps], [["This box's settings", "notes"], [], []]);
+  assert.deepEqual([s.places[0].drill.apps.sort(), s.places[0].drill.failed, s.places[0].drill.gaps], [["This machine's settings", "notes"], [], []]);
 });
 test("a lost box comes back from the network with only the key on paper", async () => {
   const key = ann.box.settings.value.recoveryKey, fresh = await make("ann2"); await fresh.call("pair", { code: fresh.box.code });
@@ -87,7 +87,7 @@ test("a lost box comes back from the network with only the key on paper", async 
   const id = s.places[0].id, { snapshots } = await fresh.call("snapshots", { id }); await fresh.call("restore", { id, snapshot: snapshots.find((x) => x.app === "notes").id }); s = await settled(fresh); assert.equal(readFileSync(join(s.last.result.path, "a.txt"), "utf8"), "remember");
 });
 test("a box offers room, burns kindling for its name, is hired, and what it earns reaches its owner", async () => {
-  const { key } = await bob.call("makeKey"); await bob.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await bob.call("name", { name: "Bob", address: bob.keepURL });
+  const { key } = await bob.call("makeKey"); await bob.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await bob.call("name", { name: "Bob" }); assert.equal((await bob.call("reach", { address: bob.keepURL })).status, 200);
   assert.match((await bob.call("offer", { on: true, gigabytes: 1e9, rate: 1 })).error, /at most/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, answer: 1.5 })).error, /Blocks this machine.*whole number/); assert.match((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, owed: -1 })).error, /at least 0/); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1, collect: 25 })).status, 200); assert.equal((await bob.call("offer", { on: true, gigabytes: 1, rate: 1 })).status, 200); assert.equal((await bob.call("status")).choices.keeper.find((c) => c.name === "collect").value, 25, "kept unless changed");
   const st = bob.box.storage, tick = async () => { while (st.ticking) await new Promise((r) => setTimeout(r, 10)); st.at = {}; await st.tick(); }; await tick(); net.give(st.purse.address, 100); await tick(); await tick();
   assert.equal(net.has("m", st.earner.address), 20, "it is lent coin for its fees"); assert.ok(net.books.list.has(st.earner.address));
@@ -122,6 +122,9 @@ test("a machine with no coin mines what its first backup costs, and the backup t
   await tick(); assert.equal(st.short(), 0, "nothing is mined before its owner started a backup"); await gil.call("backUp"); let v = await settled(gil);
   assert.equal(v.places[0].error.kind, "earning"); assert.match(v.places[0].error.message, /nothing is needed from you/);
   await tick(); st.at = {}; await tick(); v = await gil.call("status"); assert.deepEqual([v.safety.level, v.safety.reasons, v.storage.late], ["none", [], false], "its owner sees no alarm while that is new"); const need = st.short(); assert.ok(need > 0); await gil.box.tick(); assert.equal(gil.box.busy, null, "it is not tried again while the coin is missing");
+  // Sharing meanwhile waits for that coin, which is no trouble; anything else that stops it is.
+  const sharing = async (address) => { await gil.call("reach", { address }); await tick(); const { waits, trouble } = (await gil.call("status")).storage.keep; return { waits, trouble }; };
+  await gil.call("offer", { on: true, gigabytes: 1, rate: 1 }); const publish = st.earner.publish; st.earner.publish = async () => { throw Object.assign(new Error("It takes 5 coin and there is 0."), { kind: "coin" }); }; assert.deepEqual(await sharing(gil.keepURL), { waits: true, trouble: false }, st.seen.keeping); st.earner.publish = publish; assert.deepEqual(await sharing(""), { waits: false, trouble: true }, st.seen.keeping); await gil.call("offer", { on: false }); await tick();
   // Earning that does not help: told once, with the reason, whatever is tried in between, and solved only when it is.
   const told = [], hook = http.createServer(async (q, r) => { let x = ""; for await (const c of q) x += c; told.push(`${q.headers.title ?? ""} ${x}`); r.end("{}"); }); await new Promise((r) => hook.listen(0, "127.0.0.1", r)); ends.push(() => hook.close());
   gil.box.settings.change((x) => { x.alerts = { kind: "ntfy", url: `http://127.0.0.1:${hook.address().port}/x` }; }); st.why = () => "Its miner stops: no such file."; const now = Date.now();
@@ -152,7 +155,7 @@ test("how long coin has been short outlives a restart, and a machine whose chain
 });
 test("machines that hold the same key are one person's: each has its own number and keys, and any shows and manages any other", { skip: !sdk && "no Lattice SDK here" }, async () => {
   const key = ann.box.settings.value.recoveryKey; assert.ok(key && ann.box.settings.value.keyConfirmed); await atHome(ann);
-  const eve = await make("eve", { local: true }); await eve.call("name", { name: "Eve's Mac", address: "" });
+  const eve = await make("eve", { local: true }); await eve.call("name", { name: "Eve's Mac" });
   assert.deepEqual((await eve.call("lookFor", { key: "legal winner thank year wave sausage worth useful legal winner thank yellow" })).machines, [], "another key finds nobody");
   assert.deepEqual((await eve.call("lookFor", { key })).machines, [{ n: 0, name: "Ann" }]);
   assert.deepEqual(await eve.call("join", { key }).then(({ machine, first }) => [machine, first]), [1, false]); await atHome(eve); await eve.box.machines.sync();
@@ -165,7 +168,7 @@ test("machines that hold the same key are one person's: each has its own number 
   const knock = (headers) => fetch(`${eve.box.homeURL}/api/status`, { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1", ...headers }, body: "{}" }).then((r) => r.status);
   assert.equal(await knock({}), 401, "the door between machines opens to the key alone"); assert.equal(await knock({ authorization: "Bearer " + "0".repeat(64) }), 401); assert.equal(await knock({ authorization: `Bearer ${ann.box.machines.token}` }), 200);
   const stranger = await fetch(`${ann.url}/m/1/api/status`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); assert.equal(stranger.status, 401, "and nobody unpaired goes through one machine to another");
-  const annHome = homes.get(`${key}/0`); homes.delete(`${key}/0`); const zed = await make("zed", { local: true }); await zed.call("name", { name: "Zed", address: "" });
+  const annHome = homes.get(`${key}/0`); homes.delete(`${key}/0`); const zed = await make("zed", { local: true }); await zed.call("name", { name: "Zed" });
   assert.equal((await zed.call("join", { key })).machine, 2, "a third joins while the first is off"); await atHome(zed); homes.set(`${key}/0`, annHome);
   assert.equal((await ann.call("status")).machines.length, 2); await ann.box.machines.sync(); assert.deepEqual((await ann.call("status")).machines.map((m) => m.name), ["Ann", "The Mac", "Zed"], "and the first hears of it from the second");
   const lost = await make("eve2", { local: true }); assert.match((await lost.call("join", { key, replace: 5 })).error, /that number/);

@@ -59,7 +59,7 @@ export class Storage {
   /** Every minute, once the node has caught up. Nothing here waits for a backup, or a long one would leave keepers unpaid. */
   async tick(now = Date.now()) {
     await this.open(); if (!this.network || this.ticking) return; this.ticking = true;
-    const part = async (name, f) => { try { await f(); delete this.seen[name]; } catch (e) { if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
+    const part = async (name, f) => { try { await f(); delete this.seen[name]; if (name === "keeping") this.poor = false; } catch (e) { if (name === "keeping") this.poor = e.kind === "coin"; if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
     try {
       await part("coin", () => this.#count(now));
       if (this.offer.on || this.keeper.listed || Object.keys(this.keeper.accounts).length || Object.keys(this.host?.accounts ?? {}).length) await part("keeping", () => this.#keep(now));
@@ -128,10 +128,10 @@ export class Storage {
   /** Before a backup: enough keepers, each paid, and each having seen it. */
   async ready(bytes, step = () => {}, { wait = this.settings.value.payWait * MINUTE, every = this.every } = {}) {
     await this.open(); const { network } = this;
-    if (!Object.keys(network.members).length) { step("looking for keepers"); await this.find(); }
+    if (!Object.keys(network.members).length) { step("looking for the machines that keep it"); await this.find(); }
     // Short of coin, what was paid before still counts: a backup goes on for as long as there is credit.
     this.need = 0; let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; if (this.earns && !this.state.value.shortSince) this.state.change((s) => { s.shortSince = Date.now(); }); short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs, with a little work of its own. You pay nothing. It often takes minutes, and can take hours when many earn at once. The backup then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
-    step("hiring keepers"); await paying(() => this.#round(Date.now(), bytes));
+    step("choosing machines to keep it"); await paying(() => this.#round(Date.now(), bytes));
     const count = Object.keys(network.members).length, { begin } = network; if (count < begin) throw new BackupError("few", `The network has ${count ? `only ${count}` : "no"} machines free to keep your backup yet. It takes ${begin} to begin.`);
     step("waiting for the payment to arrive");
     const enough = Math.max(codeFor(count, network.wanted, network.stretch).enough, (count >> 1) + 1); // with half of them silent, what is there cannot be told
@@ -164,11 +164,13 @@ export class Storage {
       on: this.on, open: !!this.counted, errors: { ...this.seen }, coin: this.counted?.coin, earns: this.mines && this.settings.value.workThreads > 0, late: this.late(), short: this.short(), address: this.purse?.address, ...this.cost(), ...this.#wants(), ...this.network?.left(),
       listed: this.list?.length, hireable: this.network && this.list?.filter((e) => this.network.suits(e)).length,
       keepers: held.map(([id, m]) => ({ id, rate: m.deal.rate, room: m.deal.room, bytes: m.bytes, seen: m.seen })), disputes: Object.keys(this.members.value.disputes).length, dropped: Object.keys(this.members.value.dropped).length,
-      keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine,
+      keep: { ...this.offer, ...k.promises(), address: me, kindling: this.counted?.kindling, burned: mine?.burned ?? 0, share: burned ? (mine?.burned ?? 0) / burned : 0, broken: mine?.broken ?? 0, late: mine?.late ?? 0, listed: !!mine, waits: this.waits, trouble: this.offer.on && (!!(this.seen.keeping || this.seen.coin) && !this.waits || !!mine?.broken),
         accounts: Object.keys(k.accounts).length, limits: this.offer.limits ?? {}, room: Object.values(k.accounts).reduce((n, a) => n + a.room, 0), used: Object.values(k.accounts).reduce((n, a) => n + a.used, 0), earned: k.earned(), web },
       published: this.publisher?.view() ?? [], canPublish: !!this.publisher,
     };
   }
+  /** Whether its place on the list waits only for the coin that this machine is earning now: no trouble, but a matter of time. */
+  get waits() { return !!this.seen.keeping && !!this.poor && !this.keeper.listed && this.short() > 0 && !this.late(); }
   /** What is wrong, as Backup.issues says it. */
   issues() {
     const list = [], { credit = 0, cost = 0 } = this.network?.left() ?? {}, { low } = this.settings.value, coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);
@@ -176,7 +178,7 @@ export class Storage {
       if (this.seen.network) list.push({ key: "network", text: `The network: ${this.seen.network}`, patient: true });
       // One that earns its own says so only when that does not help.
       if (this.late()) list.push({ key: "coin", text: `This machine has not earned enough for its backups since ${new Date(this.state.value.shortSince).toLocaleDateString("en", { day: "numeric", month: "long" })}${coin === undefined ? ". " : `: it has ${coin} coin and needs ${this.short()} more. `}${this.why()} Sharing spare space earns coin too, or send some to this machine's address, under Settings, Earnings.` });
-      else if (!this.earns && cost && coin !== undefined && coin + credit < low * cost) list.push({ key: "coin", text: `Your coin pays for less than ${low.toLocaleString("en")} more blocks of backups, about ${Math.round(low / 1440)} days: ${coin} left, and 1,440 blocks cost ${Math.ceil(cost * 1440)}.` });
+      else if (!this.earns && cost && coin !== undefined && coin + credit < low * cost) list.push({ key: "coin", text: `What pays for your backups lasts about ${Math.floor((coin + credit) / cost / 1440)} more days: ${coin} coin left, and a day costs ${Math.ceil(cost * 1440)}. This machine's address for more is under Settings, Earnings.` });
     }
     if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: `Sharing space: ${this.seen.keeping}`, patient: true, sharing: true });
     if (mine?.broken) list.push({ key: "broken", text: "This machine did not show a piece it was asked for in time. Nobody hires it until it does.", sharing: true });

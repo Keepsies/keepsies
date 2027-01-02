@@ -219,7 +219,7 @@ export class Backup {
       try {
         await this.ready(place, bytes, step); await this.#open(place);
         for (const job of jobs) {
-          step(`${job.app === "_box" ? "This box's settings" : job.app}, to ${place.name}`);
+          step(`${job.app === "_box" ? "this machine's settings" : job.app}, to ${place.name}`);
           const from = job.sources ?? [job.source, ...(job.staged ? [job.staged] : [])];
           const exclude = job.exclude.map((x) => x.replace(/[\\*?[\]]/g, "\\$&").replace(/\$/g, "$$$$")).join("\n");
           // 3: some files could not be read; the rest is saved.
@@ -293,11 +293,11 @@ export class Backup {
     for (const app of this.chosen()) if (!latest.has(app)) r.gaps.push(`${app} is not in this backup.`);
     try {
       for (const [app, snapshot] of latest) {
-        const name = app === "_box" ? "This box's settings" : app; step(`${name}, ${r.apps.length + r.failed.length + 1} of ${latest.size}`);
+        const name = app === "_box" ? "This machine's settings" : app; step(`${name}, ${r.apps.length + r.failed.length + 1} of ${latest.size}`);
         await rm(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
         try {
           const bytes = JSON.parse((await this.restic(place, ["stats", ...fresh, "--mode", "restore-size", "--json", snapshot.id], options)).out).total_size, disk = await statfs(dir);
-          if (disk.bavail * disk.bsize < bytes + this.settings.value.leaveFree * 1e9) { r.gaps.push(`${name} was not tried: this box has no room for its ${Math.ceil(bytes / 1e9)} GB.`); continue; }
+          if (disk.bavail * disk.bsize < bytes + this.settings.value.leaveFree * 1e9) { r.gaps.push(`${name} was not tried: this machine has no room for its ${Math.ceil(bytes / 1e9)} GB.`); continue; }
           const began = Date.now(); await this.#fetch(place, snapshot, dir, fresh, options); r.ms += Date.now() - began; r.bytes += bytes;
         } catch (e) {
           if (e.kind !== "failed" || /no space left/i.test(e.message)) throw e;

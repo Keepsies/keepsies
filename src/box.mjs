@@ -158,7 +158,7 @@ export class Box {
       const s = this.settings.value, st = this.state.value, power = mayWork(s.power, new Date(), s);
       return {
         name: s.boxName, address: s.address, machine: this.machines.n, machines: Object.entries(this.machines.list()).map(([n, m]) => ({ n: Number(n), name: m.name })), devices: (s.devices ?? []).map(({ id, name, at }) => ({ id, name, at })), keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
-        back: this.back.view(), safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
+        back: this.back.view(), local: this.local, safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, disk: !!this.disk && existsSync(this.disk),
         apps: ((named) => this.backup.apps().map((name) => ({ name, ...named.get(name), on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })))(this.backup.named()), home: this.backup.dirs.start ?? null, dialog: !!this.backup.dirs.chooser,
         alerts: { ...s.alerts, error: st.alertError },
         places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, ...st.places[p.id] })),
@@ -169,10 +169,12 @@ export class Box {
         node: { running: this.node.node.running, lastExit: this.node.node.lastExit, chains: this.chains, token: s.nodeToken, lines: this.node.node.lines.slice(-20) },
       };
     },
-    name: ({ name, address }) => {
+    name: ({ name }) => this.settings.change((s) => { s.boxName = text(name, "a name", 60); }),
+    /** Where strangers' machines reach this one when it shares space; it goes on the public list. Empty: the way it finds itself. */
+    reach: ({ address }) => {
       const url = String(address ?? "").trim();
       if (url && !/^https?:$/.test(URL.parse(url)?.protocol ?? "")) throw new Error("Give an address that starts with http:// or https://");
-      this.settings.change((s) => { s.boxName = text(name, "a name", 60); s.address = url; });
+      this.settings.change((s) => { s.address = url; });
     },
     makeKey: () => { if (this.settings.value.keyConfirmed) throw new Error("This machine has a key."); if (!this.settings.value.recoveryKey) this.settings.change((s) => { s.recoveryKey = newKey(); }); return { key: this.settings.value.recoveryKey }; },
     /** The last two words, typed back from paper. */
@@ -280,7 +282,7 @@ export class Box {
       const to = { kind: kind === "ntfy" ? "ntfy" : "webhook", url: String(url ?? "").trim() };
       if (to.url) {
         if (!/^https?:$/.test(URL.parse(to.url)?.protocol ?? "")) throw new Error("Give an address that starts with http:// or https://");
-        try { await send(to, `${this.settings.value.boxName}: alerts work`, "You will hear from this box when a backup needs you.", true); } catch (e) { throw new Error(`The test message was not taken: ${e.cause?.code ?? e.message}.`); }
+        try { await send(to, `${this.settings.value.boxName}: alerts work`, "You will hear from this machine when a backup needs you.", true); } catch (e) { throw new Error(`The test message was not taken: ${e.cause?.code ?? e.message}.`); }
       }
       this.settings.change((s) => { s.alerts = to; }); this.state.change((s) => { s.alerts = {}; s.alertError = null; });
     },
@@ -297,7 +299,7 @@ export class Box {
       if (cleanKey(key) !== this.settings.value.recoveryKey) throw new Error("That is not this machine's key. Compare your paper with the key shown in Settings.");
       this.job("drill", p, async (o) => {
         if (p.kind !== "network") return this.backup.drill(p, o);
-        o.step("finding the keepers with the key alone"); const { url, close } = await this.storage.fresh(cleanKey(key)); try { return await this.backup.drill({ ...p, url }, o); } finally { close(); }
+        o.step("finding the machines that keep it, with the key alone"); const { url, close } = await this.storage.fresh(cleanKey(key)); try { return await this.backup.drill({ ...p, url }, o); } finally { close(); }
       });
     },
     stopDrill: () => { if (this.busy?.what === "drill") this.stopper.abort(); },

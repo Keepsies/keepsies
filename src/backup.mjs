@@ -23,9 +23,9 @@ const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
 
 export class Backup {
-  /** url: where restic finds a place that is no disk; ready(place, bytes, step): called before anything is sent there. dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
-  constructor({ dirs, restic = "restic", url = (place) => place.url, ready = async () => {}, settings, state, log = () => {} }) {
-    Object.assign(this, { dirs, program: restic, url, ready, settings, state, log });
+  /** url: where restic finds a place that is no disk; ready(place, bytes, step): called before anything is sent there; begin(place): makes an empty backup there, restic's own way unless said. dirs: { apps, own, staging, cache, restore, drill }; own: this box's files, backed up as the app `_box`. */
+  constructor({ dirs, restic = "restic", url = (place) => place.url, ready = async () => {}, begin, settings, state, log = () => {} }) {
+    Object.assign(this, { dirs, program: restic, url, ready, begin: begin ?? ((place) => this.restic(place, ["init"])), settings, state, log });
     rmSync(dirs.drill, { recursive: true, force: true }); // from a drill that was cut short
     for (const d of ["staging", "cache", "restore"]) mkdirSync(dirs[d], { recursive: true });
   }
@@ -181,7 +181,7 @@ export class Backup {
     try { await this.restic(place, ["cat", "config"]); } catch (e) {
       if (e.kind !== "gone") throw e;
       if (this.state.value.places[place.id]?.made) throw new BackupError("gone", `Your backup at ${place.name} is gone. Someone deleted it, or its disk failed.`);
-      await this.restic(place, ["init"]);
+      await this.begin(place); await this.restic(place, ["cat", "config"]); // nothing is sent before restic can read what it begins with
     }
     this.#note(place, (p) => { p.made = true; });
   }

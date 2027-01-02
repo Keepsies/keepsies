@@ -243,8 +243,8 @@ export class Network {
   /** A new box with only the paper: asks every keeper on the list whether it holds this owner's pieces. */
   async recover() {
     const all = await this.#list(), most = this.#most(all); await this.#now();
-    await Promise.all(all.filter((e) => !this.not.includes(e.id) && !this.members[e.id]).map(async (e) => {
-      try { await this.#connect(e.id, e.at); await this.#take(e, await this.ask(e.id, `/${this.#who(e.id).id}/account`), most(e)); } catch { this.urls.delete(e.id); }
+    await Promise.all(all.filter((e) => !this.not.includes(e.id) && !this.members[e.id] && !this.state.value.dropped[e.id]).map(async (e) => {
+      try { await this.#connect(e.id, e.at); const a = await this.ask(e.id, `/${this.#who(e.id).id}/account`); if (!this.members[e.id]) await this.#take(e, a, most(e)); } catch { if (!this.members[e.id]) this.urls.delete(e.id); } // it may have been hired meanwhile
     }));
     return Object.keys(this.members).length;
   }

@@ -15,6 +15,7 @@ import { Ledger } from "./ledger.mjs";
 import { Network, WANTS, times, usualRate } from "./network.mjs";
 import { cost as costOf } from "./deal.mjs";
 import { BackupError } from "./backup.mjs";
+import { beginning } from "./repository.mjs";
 import { codeFor } from "./spread.mjs";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -139,6 +140,8 @@ export class Storage {
     if (short && await network.credited() < enough) throw short;
     for (const end = Date.now() + wait; await network.credited() < enough;) { if (Date.now() >= end) throw new BackupError("unpaid", "What was paid for your backup has not arrived yet."); await new Promise((r) => setTimeout(r, every)); }
   }
+  /** Begins this machine's backup on the network, the same each time, so that one begun twice is still one. */
+  begin() { const { recoveryKey, machine } = this.settings.value; return this.network.spread.begin(beginning(recoveryKey, machine ?? 0)); }
   /** Asks every keeper whether it holds pieces of this owner's: how many do. */
   async find() { await this.open(); const n = await this.network.recover(); this.door.only(Object.values(this.network.members).map((m) => m.at)); return n; }
   /** Makes lost parts again. A long job, so the box runs it between others. */

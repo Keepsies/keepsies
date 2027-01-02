@@ -44,6 +44,7 @@ export class Network {
   constructor({ ledger, recoveryKey, machine = 0, state, bytes, reach = async (at) => at, not = [], count = new Count(), log = () => {}, ...wants }) {
     this.spread = new Spread({ keepers: () => this.keepers(), known: () => new Set([this.members, this.state.value.dropped, this.state.value.left ?? {}].flatMap(Object.keys)).size, seal: sealKey(recoveryKey, machine), log });
     Object.assign(this, WANTS, wants, { chance: fixed(orderKey(recoveryKey, machine)), ledger, state, bytes, reach, not, log, urls: new Map() }); this.count = count;
+    this.spread.noted = (id, part) => { if (this.members[id]) this.#edit(id, (m) => { m.part = part; }); };
   }
   #count; #keys = new Map();
   get count() { return this.#count; }
@@ -224,21 +225,24 @@ export class Network {
     if (held && held.terms.height > terms.height - this.ledger.day / 4) return { bytes, there, held };
     const { owner, nonce, old, fee } = terms, { hold, answer, proof } = this.members[k.id].deal; let word;
     // Behind with its pay, this owner gets no new promise. The old one is good for as long as it says.
-    try { word = await this.spread.sign(k, { owner, nonce, old, fee, files: files.length }); } catch (e) { if (e.kind === "unpaid") return { bytes, there, held }; throw e; }
+    try { word = await this.spread.sign(k, { owner, nonce, old, fee, files: files.length }); } catch (e) { if (e.kind === "unpaid") return { bytes, there, held, unsigned: true }; throw e; }
     if (!this.ledger.accepts(k.id, terms, word, { root, files: files.length, hold, answer, pay: proof })) throw new Error("signed something else");
     return { bytes, there, held: { root, files: files.length, terms, signed: word } };
   }
   /**
-   * Whether a keeper takes what it is paid to keep: of what it was asked to take one part is looked for in its list. One that lacks it though it has the room and is paid is offered
-   * it again at each look, and is sent no coin until it has it. It may have been away, or not have seen a payment yet, so it has as long as it may be away.
+   * Whether a keeper does what it is paid for: it signs for what it lists, and of what it was asked to take, one part is looked for in its list. One that will not sign, or lacks
+   * the part though it has the room, is sent no coin until it does, and is offered the part again, each time after twice as long. It may have been away, or not have seen a
+   * payment yet, and this owner's own machine may have been off: so it is let go when it still does not after `away` blocks, or when its pay runs out, and was asked `tries` times.
    */
-  async #takes(k, { bytes, there }) {
-    const { id } = k, { owes, deal } = this.members[id], it = owes ?? this.spread.asked.get(id), now = this.height; this.spread.asked.delete(id); if (!it) return true;
-    const clear = () => { if (owes) this.#edit(id, (m) => { delete m.owes; }); return true; };
-    if (there.has(it.path) || (bytes + it.size) * this.#spare > deal.room || this.count.left(id, this.credit(id)) <= 0) return clear();
-    if (owes && now - owes.since > this.away) return false;
-    if (!owes) this.#edit(id, (m) => { m.owes = { ...it, since: now }; });
-    try { if (!await this.spread.offer(k, it) && this.members[id]) this.#edit(id, (m) => { delete m.owes; }); } catch (e) { this.log(`keeper ${id}: does not take a part that has room there: ${e.message}`); }
+  async #does(k, { bytes, there, unsigned }) {
+    const { id } = k, { owes, part = owes?.part, deal } = this.members[id], now = this.height, paid = this.count.left(id, this.credit(id)) > 0, { since = now, last = since, tries = 0 } = owes ?? {};
+    this.spread.asked.delete(id); if (this.members[id].part) this.#edit(id, (m) => { delete m.part; });
+    const it = owes?.part ?? part, lacks = it && !there.has(it.path) && (bytes + it.size) * this.#spare <= deal.room;
+    if (!(lacks || unsigned) || (!paid && tries < this.tries)) { if (owes) this.#edit(id, (m) => { delete m.owes; }); return true; }
+    const over = !paid || now - since > this.away; if (over && tries >= this.tries && (!paid || last - since > this.away)) return false;
+    const due = now - since >= 2 * (last - since) || (over && last - since <= this.away);
+    this.#edit(id, (m) => { m.owes = { since, last: due ? now : last, tries: tries + (due ? 1 : 0), ...(lacks && { part: it }) }; });
+    if (due && lacks) try { if (!await this.spread.offer(k, it) && this.members[id]?.owes) this.#edit(id, (m) => { delete m.owes.part; }); } catch (e) { this.log(`keeper ${id}: does not take a part that has room there: ${e.message}`); }
     return true;
   }
   #edit(id, f) { this.state.change((s) => { f(s.members[id]); }); }
@@ -249,7 +253,7 @@ export class Network {
     let reached = 0; const late = [], now = await this.#now();
     for (const [id, m] of Object.entries(this.members)) {
       const k = this.keepers().find((x) => x.id === id); let r = null;
-      if (m.held && !m.silent && !m.owes && !this.spread.asked?.has(id) && now - m.seen < 0.9 * this.#every(m)) continue; // it may sleep
+      if (m.held && !m.silent && !m.owes && !m.part && now - m.seen < 0.9 * this.#every(m)) continue; // it may sleep
       // One that is away, or will not sign, or was paid and does not begin, has the same few days.
       try {
         const a = k && await this.#stands(id); if (!this.members[id]) continue;
@@ -258,7 +262,7 @@ export class Network {
       if (r) reached++; else if (!m.silent) this.#edit(id, (x) => { x.silent = now; });
       if (r?.failed) { this.drop(id, "could not show what it signed for", r.failed); continue; }
       if (!r) { if (now - m.seen > Math.max(1, Math.min(this.away, m.deal.hold - this.ledger.day))) this.drop(id, "away too long", [], !!m.held); /* one that never signed for anything answers to nobody for that */ else if (!m.asked && m.silent && now - m.silent >= m.deal.answer) late.push(id); continue; }
-      if (r.there && !await this.#takes(k, r)) { this.drop(id, "does not take what it is paid to keep"); continue; } if (!this.members[id]) continue;
+      if (r.there && !await this.#does(k, r)) { this.drop(id, "does not do what it is paid for"); continue; } if (!this.members[id]) continue;
       this.#edit(id, (x) => { Object.assign(x, { bytes: r.bytes, seen: now, held: r.held }); delete x.silent; delete x.asked; });
     }
     // Silent for longer than it promised to take: now it must answer for all to see, or its name is worth nothing. When nobody at all can be reached the fault is here.

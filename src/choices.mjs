@@ -15,6 +15,7 @@ export const CHOICES = {
     begin: [3, "Keepers it takes before anything is sent", 1, 255],
     margin: [10, "Room to pay for beyond what is needed, in percent", 0, MANY],
     away: [3 * DAY, "Blocks a keeper may be away before it is replaced", 1, BLOCKS],
+    tries: [3, "Times a paid keeper is asked to take or sign for something before it is let go", 1, 1000],
     lateDays: [2, "Days it may have been late with a proof and still be hired", 0, DAYS],
     remember: [90 * DAY, "How many blocks back to count those", 0, BLOCKS],
     given: [75, "Part of its time, by the clock, a keeper must have had before silence counts against it, in percent", 0, 100],
@@ -43,7 +44,7 @@ export const CHOICES = {
     lend: [20, "Coin your own wallet gives it to begin with", 0, BLOCKS],
     nameThreads: [1, "Processor threads that work for this machine's name while it shares and has room nobody took (0: never)", 0, 255],
     hurry: [512, "Fee to offer at most for an answer whose time runs out, times the usual", 1, MANY],
-    largest: [256, "Largest file to take, in MB (it is read into memory whole)", 1, 2000], // what can be read at once
+    largest: [256, "Largest file to take, in MB (it is read into memory whole)", 64, 2000], // what can be read at once
     proving: [2, "Owners to show pieces to at the same time (more: more memory)", 1, MANY],
     servePart: [25, "Part of the room you share that is for apps' public files, in percent (0: backups only)", 0, 100],
     roots: [4, "Promises to sign for one owner in a day (an owner's machine wants up to 4)", 1, MANY],

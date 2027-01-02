@@ -301,11 +301,14 @@ for the chance to earn, and every backup goes to the network. The app shows it s
 - **One that was paid for an offer and then has no room is out for good** (2027-01-02). It was forgotten as if nothing had passed between them, and hired and paid
   ahead again in the same round: 51 times in two days, in a test. An honest keeper whose room went to another between its offer and the payment
   is out with that owner too. It has the coin, and the owner cannot tell the two apart.
-- **One that is paid takes what fits in the room it sold** (`#takes` in `src/network.mjs`), decided 2027-01-02. A keeper could take the deal, refuse every file,
-  or all but a small one, and be paid in full for as long as it liked. Now one part, drawn by chance from all it was asked to take, is looked for in its list. One that lacks
-  it, has room by its own list and is paid, is offered it again at each look and sent no more coin until it has it. After `away` blocks of that it is out for good.
-  It is not judged by the first refusal: an honest one may have been away or not have seen the payment yet. Why it refused is not asked either, as it could say anything.
-  What is left: one that takes each part when it is offered again, and refuses the rest, is paid and keeps little. Nothing counts it as safe: that goes by what keepers list.
+- **One that is paid takes what fits in the room it sold, and signs for it** (`#does` in `src/network.mjs`), decided 2027-01-02. Proofs only reach what a keeper signed for. One could
+  refuse every file, or list them all, keep none and never sign, and be paid in full while the owner was told that all was safe. Now one that lacks a part it was asked
+  to take, drawn by chance, though it has room by its own list, or that will not sign though it is paid, gets no more coin until it does. It is out for good when it still
+  does not after `away` blocks, or when its pay runs out, and was asked `tries` times. Until then it counts as failed in how many more may fail.
+  Not at the first refusal: an honest one may have been away or not have seen the payment, and the owner's own machine may have been off. Why it refused is not asked, as
+  it could say anything. The part is offered again each time after twice as long, since each time the file is fetched from the others. What was asked is kept over restarts.
+  A keeper may set the largest file it takes, but not below 64 MB: lower, an honest one would refuse what every backup sends.
+  What is left: one that refuses each part at first and takes the one it is offered again is paid and keeps little. It signs for what it keeps, and only that counts as kept.
 - **Two wallets from one key** (`src/storage.mjs`). A keeper's address is on a public list; the one
   that pays for the owner's own backup is another. They do meet: the first lends the
   second its first fees, and gets what it earns. It fetches only what was used up, so an

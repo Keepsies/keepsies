@@ -41,7 +41,7 @@ const send = (url, { method, body, headers, timeout }) => new Promise((resolve, 
 
 export class Spread {
   /** known: how many keepers were ever known, those let go too. keepers: () => [{ id, url, who, height }], who being this owner's key there and height() that of the chain; seal: a secret from the recovery key. */
-  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, missed: 0, assumed: new Map(), aside: () => ({ old: [], gone: [] }), busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), asked: new Map(), wanted: WANTED, stretch: STRETCH }); }
+  constructor({ keepers, seal, known = () => keepers().length, timeout = 60_000, log = () => {} }) { Object.assign(this, { keepers, seal, known, timeout, log, split: 0, missed: 0, assumed: new Map(), aside: () => ({ old: [], gone: [] }), busy: new Map(), recent: new Map(), locks: new Map(), sizes: new Map(), silent: new Map(), asked: new Map(), noted: () => {}, wanted: WANTED, stretch: STRETCH }); }
   /** Where files of READ_ALL stay until enough keepers have them: one folder for each key, for what one key locked is nothing to another. */
   keepUnsent(folder) { this.unsent = join(folder, sha256(Buffer.concat([Buffer.from("unsent "), this.seal])).slice(0, 16)); }
   #unsentAt(path) { return this.unsent && READ_ALL.test(path) ? join(this.unsent, path.replace("/", "-")) : null; }
@@ -99,8 +99,8 @@ export class Spread {
   async #give(k, path, wrapped) {
     try { await this.#ask(k, path, { method: "POST", body: wrapped }); } catch (e) { if (e.kind !== "refused") throw e; const there = await this.#part(k, path).catch(() => null); if (!there || there.m !== wrapped[33] || (there.m > 1 ? there.i !== wrapped[32] || there.n !== wrapped[34] : !whole(there).equals(whole({ ...this.#head(wrapped), part: wrapped.subarray(HEAD) })))) throw e; }
   }
-  /** One part each keeper was asked to take since it was last looked at, taken or not. Any of them, by chance: one that refuses most cannot know by which it is judged. */
-  #note(k, path, w) { const of = (this.asked.get(k.id)?.of ?? 0) + 1; this.asked.set(k.id, Math.random() * of < 1 ? { path, i: w[32], m: w[33], n: w[34], size: w.length, of } : { ...this.asked.get(k.id), of }); }
+  /** Tells `noted` of one part each keeper was asked to take, taken or not. Any of them, by chance: one that refuses most cannot know by which it is judged. */
+  #note(k, path, w) { const of = (this.asked.get(k.id) ?? 0) + 1; this.asked.set(k.id, of); if (Math.random() * of < 1) this.noted(k.id, { path, i: w[32], m: w[33], n: w[34], size: w.length }); }
   /** Offers a keeper again what it should have. False when that cannot be made whole now, which is not its fault. */
   async offer(k, { path, i, m, n }) { let body; try { ({ body } = await this.#gather(path)); } catch { return false; } await this.#give(k, path, this.#wrap(path, i, { m, n }, body.length, encode(body, m, n)[i])); return true; }
   /** Gives these parts out, each to the next keeper in line when one fails. Returns those taken, and what the keepers that did not said. */

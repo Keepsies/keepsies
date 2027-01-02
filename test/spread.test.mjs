@@ -17,10 +17,10 @@ after(async () => { await Promise.all(ends.map((f) => f())); rmSync(root, { recu
 
 /** An append-only keeper, as a keeper's box runs it. */
 async function keeper(at, id, room) {
-  const path = join(at, id), port = await freePort(); mkdirSync(path, { recursive: true });
-  const child = spawn("rest-server", ["--listen", `127.0.0.1:${port}`, "--path", path, "--no-auth", "--append-only", "--no-verify-upload", ...(room ? ["--max-size", String(room)] : [])], { stdio: "ignore" }), ended = once(child, "exit");
+  const path = join(at, id); let port, child, ended; mkdirSync(path, { recursive: true });
+  const begin = async () => { port = await freePort(); child = spawn("rest-server", ["--listen", `127.0.0.1:${port}`, "--path", path, "--no-auth", "--append-only", "--no-verify-upload", ...(room ? ["--max-size", String(room)] : [])], { stdio: "ignore" }); ended = once(child, "exit"); }; await begin();
   const stop = async () => { child.kill(); await ended; }; ends.push(stop);
-  for (;;) { try { await fetch(`http://127.0.0.1:${port}/config`); break; } catch { await new Promise((r) => setTimeout(r, 50)); } }
+  for (;;) { try { await fetch(`http://127.0.0.1:${port}/config`); break; } catch { if (child.exitCode !== null) await begin(); else await new Promise((r) => setTimeout(r, 50)); } } // another program may take the port before this one does
   const shelf = new Shelf(path, `${path}.shelf`), front = http.createServer(async (req, res) => {
     if (req.url === "/shelf") return res.end(JSON.stringify(await shelf.list()));
     if (req.url !== "/prove") return proxy(req, res, port, req.url);

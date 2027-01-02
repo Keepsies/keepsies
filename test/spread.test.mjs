@@ -40,7 +40,7 @@ async function backedUp(t, mb = 60, { count = 5, room } = {}) {
   };
   const first = await open(now); await first.restic("init"); await first.restic("backup", "--quiet", photos);
   const same = async (restic) => { const to = mkdtempSync(join(at, "back-")); await restic("restore", "latest", "--target", to); execFileSync("diff", ["-r", photos, join(to, photos)]); };
-  return { keepers, now, open, same, said, ...first };
+  return { keepers, now, open, same, said, photos, ...first };
 }
 
 describe("spread", { concurrency: true }, () => {
@@ -97,6 +97,18 @@ async function turned(t, k, status) {
   const it = { ...k, status, fetched: 0 }, front = http.createServer((req, res) => { if (it.status && req.method === "POST") { req.resume(); res.writeHead(it.status); return res.end(); } if (req.method === "GET" && /^\/data\/[0-9a-f]{64}/.test(req.url)) it.fetched++; proxy(req, res, new URL(k.url).port, req.url); }).listen(0, "127.0.0.1");
   await once(front, "listening"); t.after(() => { front.closeAllConnections(); front.close(); }); it.url = `http://127.0.0.1:${front.address().port}/`; return it;
 }
+test("an index or a snapshot that broke off while it was sent holds up no later backup, also after a restart", async (t) => {
+    const own = mkdtempSync(join(root, "unsent-")), { keepers, now, open, same, photos } = await backedUp(t, 10), one = await open(now); one.spread.keepUnsent(own);
+    for (const [type, open2] of [["index", false], ["snapshots", true]]) {
+      // What restic had made, as it would be sent, reaches one keeper of five.
+      const { name } = (await one.spread.list(type))[0], was = await one.spread.get(type, name), body = Buffer.from(was), half = await open(now), gone = keepers.slice(1).map((k) => ({ ...k, url: "http://127.0.0.1:9" }));
+      for (const k of keepers) for (const e of readdirSync(k.path, { recursive: true, withFileTypes: true })) if (e.name === name) rmSync(join(e.parentPath, name), { force: true });
+      half.spread.keepers = () => [keepers[0], ...gone]; half.spread.keepUnsent(own); await assert.rejects(half.spread.put(type, name, body)); assert.deepEqual(await half.spread.get(type, name), body, "until it is sent it is read from here");
+      const later = open2 ? await open(now) : one; if (open2) later.spread.keepUnsent(own); assert.ok((await later.spread.list(type)).some((x) => x.name === name));
+      const other = await open(now); assert.deepEqual(await other.spread.get(type, name), body, "enough keepers have it now, for any machine with the key"); await later.restic("backup", "--quiet", "--force", photos); await same(later.restic);
+      assert.deepEqual(readdirSync(later.spread.unsent), [], "nothing is kept that is sent");
+    }
+  });
 test("one that takes nothing keeps no other from taking, nothing is fetched for it alone, and a file that is not whole is not listed", async (t) => {
   const at = mkdtempSync(join(root, "one-")), all = await Promise.all((await Promise.all(Array.from({ length: 7 }, (_, i) => keeper(at, `k${i}`)))).map((k) => turned(t, k))), now = all.slice(0, 5), spread = new Spread({ keepers: () => now, seal }), name = (b) => createHash("sha256").update(b).digest("hex");
   await Promise.all(all.map((k) => new Spread({ keepers: () => [k], seal }).create()));

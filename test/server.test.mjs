@@ -304,6 +304,11 @@ test("how many may fail is told once counted; what is really lost is found by it
   const own = join(root, "losing"); mkdirSync(own); const books = town(own); ends.push(() => books.stop()); const five = await Promise.all(["l1", "l2", "l3", "l4", "l5"].map((n) => books.keeper(n))), mia = await make("mia", { local: true, net: books }), st = mia.box.storage;
   const { key } = await mia.call("makeKey"); await mia.call("confirmKey", { end: key.split(" ").slice(-2).join(" ") }); await mia.call("useNetwork"); await st.tick(); books.give(st.purse.address, 1e6); writeFileSync(join(mia.box.backup.sources().get("notes"), "big.bin"), randomBytes(3e6));
   const round = async () => { st.at = {}; await mia.box.tick(); return settled(mia); }; await mia.call("backUp"); let s = await settled(mia); assert.equal(s.last.ok, true, s.last.error); for (let i = 0; i < 6 && s.safety.level !== "safe"; i++) s = await round(); assert.equal(s.safety.level, "safe", JSON.stringify(s.safety)); assert.equal(s.storage.bears, 1);
+  // An index that reached one keeper before the line broke: the next backup goes through at once.
+  const { spread } = st.network, { name } = (await spread.list("index"))[0], body = Buffer.from(await spread.get("index", name)), { keepers } = spread, all = spread.keepers();
+  for (const k of five) for (const e of readdirSync(k.dir, { recursive: true, withFileTypes: true })) if (e.name === name) rmSync(join(e.parentPath, name));
+  spread.keepers = () => all.map((k, i) => (i ? { ...k, url: "http://127.0.0.1:9" } : k)); await assert.rejects(spread.put("index", name, body)); spread.keepers = keepers; spread.silent.clear();
+  await mia.call("backUp"); s = await settled(mia); assert.ok(!s.busy, "it still waits"); assert.equal(s.last.ok, true, s.last.error); assert.ok(!s.places[0].error, JSON.stringify(s.places[0].error));
   // A practice restore that fails again and again holds no repair up.
   const { backup } = mia.box; backup.due = () => ({ what: "practise", place: mia.box.settings.value.places[0] }); backup.practise = async () => { throw new Error("no"); };
   const four = five.slice(0, 4); for (const k of four) { await k.stop(); books.books.list.delete(k.id); } st.members.change((m) => { for (const k of four) delete m.members[k.id]; });

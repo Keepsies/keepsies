@@ -22,7 +22,7 @@ after(async () => { for (const { box, page } of boxes) { await box.stop(); page.
 
 test("trouble opens a window; nothing waits for its answer, and it counts as told only once answered, also over a restart", async () => {
   const trouble = [{ key: "a", text: 'The disk "x" is $(full)' }], first = await make(trouble), { box } = first;
-  assert.equal(await opens(box), 'My machine: needs your attention|The disk "x" is $(full)\n\nNothing was changed in your own files.|'); await quiet(box); assert.equal((await first.call("status")).alerts.error, null);
+  assert.equal(await opens(box), 'Keepsies on My machine|The disk "x" is $(full)\n\nNothing was changed in your own files.|'); await quiet(box); assert.equal((await first.call("status")).alerts.error, null);
   await box.stop(); const next = await make(trouble), b = next.box; await opens(b); await answers(b); await quiet(b);
   b.state.change((s) => { s.alerts.a.told -= 8 * DAY; }); await opens(b); // the same again after a while
   trouble[0].text = "It is 6 by now"; await quiet(b); assert.ok(b.showing, "a number that changes opens no other");
@@ -49,6 +49,11 @@ test("what was answered a moment ago is not new", async () => {
 test("what a program said is kept for who looks for it; the owner reads what it means", async () => {
   const { box, call } = await make([], { data: join(root, "raw") }); delete box.backup.issues; box.settings.change((s) => { s.keyConfirmed = true; s.places = [{ id: "d", kind: "disk", name: "Blue disk", path: join(root, "d") }]; });
   box.state.change((s) => { s.places.d = { error: { kind: "failed", raw: true, message: "Fatal: exit status 1", at: 1 } }; }); const s = await call("status");
-  assert.match(s.safety.reasons.join(), /^The last backup at Blue disk stopped with an error\. It is tried again by itself\. The files on this machine are fine\.$/); assert.equal(s.places[0].error.message, "Fatal: exit status 1");
+  assert.match(s.safety.reasons.join(), /^The last backup at Blue disk stopped with an error\. It is tried again by itself\.$/); assert.equal(s.places[0].error.message, "Fatal: exit status 1");
   box.state.change((s) => { s.places.d.error = { kind: "unreachable", message: "Blue disk is not connected.", at: 1 }; }); assert.match((await call("status")).safety.reasons.join(), /Connect it, and the rest goes by itself/);
+  const says = async (error, places = {}) => { box.state.change((s) => { s.places = { d: { error: { at: 1, ...error } }, ...places }; }); return (await call("status")).safety.reasons.join(); };
+  assert.match(await says({ kind: "failed", raw: true, message: "ENOSPC: no space left on device, open '/x'" }), /own disk is full/); assert.match(await says({ kind: "full", message: "Blue disk is full." }), /make room on it/);
+  box.settings.change((s) => { s.places.push({ id: "e", kind: "disk", name: "Red disk", path: join(root, "e") }); }); const old = Date.now() - 10 * DAY;
+  box.state.change((s) => { s.places = { d: { saved: old }, e: { saved: Date.now() } }; }); assert.match((await call("status")).safety.reasons.join(), /Your backup at Red disk is newer/);
+  box.state.change((s) => { s.places.e.saved = old; }); assert.match((await call("status")).safety.reasons.join(), /on this machine only/);
 });

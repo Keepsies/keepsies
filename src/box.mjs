@@ -51,7 +51,7 @@ export class Box {
       files: withNode ? (sdk) => new Pinned({ url: `http://127.0.0.1:${NODE_PORT}`, authorization: () => `Bearer ${this.settings.value.nodeToken}`, sdk }) : null, program: programs.restServer, ...ledger });
     this.storage.mines = withNode;
     this.storage.miner = () => this.node.miner.running;
-    this.storage.why = () => !withNode ? "" : ["Nexus", MARKET, KINDLING].some((path) => !this.chains?.find((c) => c.path === path)?.synced) ? "It is still catching up with the network." : this.node.miner.lastExit !== null && !(this.node.miner.running && Date.now() - this.node.miner.began > 60_000) ? "The program that earns it stops with an error." : "It is still trying.";
+    this.storage.why = () => !withNode ? "" : ["Nexus", MARKET, KINDLING].some((path) => !this.chains?.find((c) => c.path === path)?.synced) ? "It is not connected to the network, or still catching up with it." : this.node.miner.lastExit !== null && !(this.node.miner.running && Date.now() - this.node.miner.began > 60_000) ? "The program that earns it stops with an error." : "It is still trying.";
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
     // A box with no address of its own gets one for its public files from a tunnel. It has a new one at each start, which the node then announces.
@@ -157,7 +157,7 @@ export class Box {
     const stop = new AbortController(), { boxName, tellAgain } = this.settings.value, text = [...due.map((k) => known[k].text), "Nothing was changed in your own files."].join("\n\n");
     this.alerting = true; this.showing = { says: due, abort: () => stop.abort() }; let closed = false;
     try {
-      const [program, ...args] = screen(`${boxName}: needs your attention`, text, tellAgain), r = await run(program, args, { signal: stop.signal }); if (this.over) return;
+      const [program, ...args] = screen(`Keepsies on ${boxName}`, text, tellAgain), r = await run(program, args, { signal: stop.signal }); if (this.over) return;
       if (r.code !== 0) throw new Error(`the window did not open (${r.err.trim().slice(-200) || r.code})`);
       for (const k of due) this.heard[k] = Date.now(); // should it not be possible to write it down
       this.state.change((s) => { for (const [k, at] of Object.entries(this.heard)) if (s.alerts[k] ?? known[k]) s.alerts[k] = { ...(s.alerts[k] ?? known[k]), told: at }; s.alertError = null; }); this.heard = {};

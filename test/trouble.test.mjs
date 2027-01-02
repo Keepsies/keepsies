@@ -59,14 +59,14 @@ test("a damaged or deleted copy is found, and never made anew quietly", async ()
   for (const f of data) { const p = join(f.parentPath, f.name); chmodSync(p, 0o600); const b = readFileSync(p); b[b.length >> 1] ^= 1; writeFileSync(p, b); }
   for (let i = 0; i < 8 && !ann.state.value.places.c.damage; i++) await ann.backup.check(near);
   assert.match(ann.backup.safety().reasons.join(), /disk can no longer be read/);
-  const r = await ann.backup.drill(near).catch((e) => e); assert.ok(r instanceof Error || r.failed.length, JSON.stringify(r)); if (r.failed) assert.match(ann.backup.safety().reasons.join(), /fire drill at disk failed/);
+  const r = await ann.backup.drill(near).catch((e) => e); assert.ok(r instanceof Error || r.failed.length, JSON.stringify(r)); if (r.failed) assert.match(ann.backup.safety().reasons.join(), /test to get everything back .* failed/);
   rmSync(near.path, { recursive: true, force: true }); await ann.backup.backUp(); assert.equal(ann.state.value.places.c.error.kind, "gone");
 });
 test("a server database without a fresh dump is said, and with one is not", async () => {
   const other = join(root, "pg-apps"); mkdirSync(join(other, "files/db"), { recursive: true }); writeFileSync(join(other, "files/db/PG_VERSION"), "16");
   const box = owner("Pg", other); const other_ = disk("k", "pg-disk"); mkdirSync(join(root, "pg-disk"));
   box.settings.change((s) => { s.recoveryKey = newKey(); s.keyConfirmed = true; s.places = [other_]; });
-  await box.backup.backUp(); assert.match(box.backup.safety().reasons.join(), /save an export of it/);
+  await box.backup.backUp(); assert.match(box.backup.safety().reasons.join(), /an export of it saved/);
   writeFileSync(join(other, "files/files.dump"), "x"); await box.backup.backUp();
   assert.deepEqual(box.backup.safety(), { level: "started", reasons: [] });
 });

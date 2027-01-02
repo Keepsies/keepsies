@@ -183,7 +183,7 @@ export class Box {
       const s = this.settings.value, st = this.state.value, power = mayWork(s.power, new Date(), s);
       return {
         name: s.boxName, address: s.address, machine: this.machines.n, machines: Object.entries(this.machines.list()).map(([n, m]) => ({ n: Number(n), name: m.name })), devices: (s.devices ?? []).map(({ id, name, at }) => ({ id, name, at })), keyMade: !!s.recoveryKey, keyConfirmed: s.keyConfirmed, busy: this.busy, last: this.last,
-        back: this.back.view(), local: this.local, safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, old: st.old, disk: !!this.disk && existsSync(this.disk),
+        back: this.back.view(), local: this.local, safety: this.#safety(), choices: listed(s), backupHour: s.backupHour, backupEvery: s.backupEvery, started: s.started, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, tried: st.tried, next: s.started && s.places.length ? this.backup.next() : null, old: st.old, disk: !!this.disk && existsSync(this.disk),
         apps: ((named) => this.backup.apps().map((name) => ({ name, ...named.get(name), on: !s.skipApps.includes(name), problems: st.problems[name] ?? [], skipped: s.skipFolders[name] ?? [] })))(this.backup.named()), home: this.backup.dirs.start ?? null, dialog: !!this.backup.dirs.chooser,
         alerts: { ...s.alerts, error: st.alertError },
         places: s.places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, ...st.places[p.id] })),

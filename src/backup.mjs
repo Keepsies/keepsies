@@ -338,14 +338,17 @@ export class Backup {
   }
   /** How old the newest backup may be before it is trouble. */
   #stale() { const { backupEvery, staleDays } = this.settings.value; return (backupEvery - 1 + staleDays) * DAY; }
+  /** When the next backup begins by itself: so many days on at its hour; after one that failed, some hours later, once the last good one is that old. */
+  next() {
+    const s = this.settings.value, st = this.state.value, tried = st.tried ?? 0, saved = Math.min(...s.places.map((p) => st.places[p.id]?.saved ?? 0));
+    const day = (t, n) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, s.backupHour).getTime(); }, after = (t) => day(t, s.backupEvery - (day(t, 0) > t ? 1 : 0));
+    return Math.min(after(tried), Math.max(after(saved), tried + s.retryHours * HOUR));
+  }
   /** What is due now, most urgent first: { what, place? } or null. `heavy`: whether heavy work may run. */
   due(now = Date.now(), heavy = true) {
     const s = this.settings.value, st = this.state.value;
     if (!s.started || !s.keyConfirmed || !s.places.length) return null;
-    const at = new Date(now); at.setHours(s.backupHour, 0, 0, 0);
-    if (at.getTime() > now) at.setDate(at.getDate() - 1); at.setDate(at.getDate() - s.backupEvery + 1); const slot = at.getTime();
-    const failed = s.places.some((p) => (st.places[p.id]?.saved ?? 0) < slot);
-    if ((st.tried ?? 0) < slot || (failed && now - st.tried > s.retryHours * HOUR)) return { what: "backup" };
+    if (now >= this.next()) return { what: "backup" };
     for (const place of s.places) {
       const p = st.places[place.id]; if (!p?.saved || now - (p.checkTried ?? 0) < s.recheckHours * HOUR) continue;
       const age = now - (p.checked ?? 0);

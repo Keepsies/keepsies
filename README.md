@@ -88,8 +88,8 @@ was checked; a disk at home alone does not count, as it burns down with the hous
 **Never expose port 8088.** Boxes connect straight to each other, encrypted, with
 [iroh](https://www.iroh.computer). Where two routers will not allow that, the
 encrypted traffic passes through iroh's free public relays, which are slower and
-come with no promise. To use a VPN or tunnel of your own instead, publish port 8089
-and give its address under *Settings*.
+come with no promise. If you have an address of your own that anyone can reach,
+publish port 8089 and give it under *Settings*, *Earnings*: it goes on the public list.
 
 | Every | It |
 |---|---|

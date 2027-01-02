@@ -159,10 +159,10 @@ export class Network {
     await this.#now(); const there = await Promise.all(Object.entries(this.members).map(async ([id, m]) => [id, await this.ledger.received(m.deal.address)])), last = Math.min(this.ahead, this.leastAhead);
     this.state.change((s) => { for (const [id, n] of there) if (s.members[id]) s.members[id].paid = Math.max(s.members[id].paid, n); });
     let short; for (const ahead of new Set([this.ahead, last])) try { return await this.#send(this.#due(ahead)); } catch (e) { if (e.kind !== "coin") throw e; short = e; }
-    const sum = (list) => list.reduce((n, x) => n + x.amount, 0), coin = short.has - (short.need - sum(this.#due(last))), kept = (ahead) => this.#due(ahead).filter((x) => this.members[x.id].bytes > 0);
+    const sum = (list) => list.reduce((n, x) => n + x.amount, 0), fee = short.need - sum(this.#due(last)), coin = short.has - fee, kept = (ahead) => this.#due(ahead).filter((x) => this.members[x.id].bytes > 0);
     let blocks = 0; for (let most = last; blocks < most;) { const n = Math.ceil((blocks + most) / 2); if (sum(kept(n)) <= coin) blocks = n; else most = n - 1; }
-    if (blocks && (short.paid = await this.#send(kept(blocks))).length) short.need -= sum(short.paid);
-    throw short;
+    const paid = blocks ? await this.#send(kept(blocks)) : [], rest = this.#due(last); if (!rest.length) return paid; // those paid for less time are not due again yet
+    throw Object.assign(short, { paid, need: sum(rest) + fee });
   }
   /** What each is to be sent so that `ahead` blocks are paid: [{ id, to, amount }]. */
   #due(ahead) {

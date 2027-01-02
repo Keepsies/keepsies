@@ -29,7 +29,7 @@ const button = (label, work, { kind, done, ask } = {}) => el("button", { type: "
 /** A form: `fields` are elements with a name; `work` gets their values. */
 const form = (fields, label, work, done) => el("form", { onsubmit: async (e) => {
   e.preventDefault(); const b = e.submitter, wrong = e.target.querySelector("[role=alert]"); wrong.textContent = ""; if (b) b.disabled = true;
-  try { await work(Object.fromEntries([...e.target.elements].filter((x) => x.name).map((x) => [x.name, x.type === "checkbox" ? x.checked : x.type === "number" ? x.valueAsNumber : x.value]))); if (done) say(done); e.target.contains(document.activeElement) && document.activeElement.blur(); await draw(); } catch (x) { if (wrong.isConnected) wrong.textContent = x.message; else say(x.message); }
+  try { await work(Object.fromEntries([...e.target.elements].filter((x) => x.name).map((x) => [x.name, x.type === "checkbox" ? x.checked : x.type === "number" ? x.valueAsNumber : x.value]))); if (done) say(done); e.target.contains(document.activeElement) && document.activeElement.blur(); await draw(); } catch (x) { wrong.textContent = x.message; say(x.message); }
   if (b) b.disabled = false;
 } }, fields, el("p", { class: "bad", role: "alert" }), el("button", { class: "go" }, label));
 const field = (label, props) => el("label", {}, label, el(props.rows ? "textarea" : "input", props));
@@ -55,7 +55,7 @@ const HEAD = {
 };
 const pages = {
   files() {
-    const home = s.safety.level === "started" && !s.places.some((p) => p.kind === "network" && p.saved), first = s.safety.level === "none" && s.busy?.what === "backup", earning = !s.busy && !s.storage.late && s.places.find((p) => p.error?.kind === "earning")?.error.message, stale = s.safety.level === "started" && s.places.find((p) => p.kind === "network" && p.saved && p.checked), hollow = s.safety.level === "safe" && shown.weight && !s.apps.some((a) => a.on && shown.weight.apps[a.name]), [head, tone] = hollow ? ["Your folders are empty: nothing new is backed up", "warn"] : old() && s.safety.level === "none" && !s.busy && !s.started ? ["This machine is not backed up yet", "warn"] : stale ? ["Not checked lately", "warn"] : first ? [s.busy.sent ? "Your first backup is running" : "Getting your first backup ready", ""] : earning && !s.places.some((p) => p.saved) ? ["Your first backup starts soon", ""] : home ? ["Saved on your own disk only", "warn"] : HEAD[s.safety.level], out = [];
+    const home = s.safety.level === "started" && !s.places.some((p) => p.kind === "network" && p.saved), first = s.safety.level === "none" && s.busy?.what === "backup", earning = !s.busy && !s.storage.late && s.places.find((p) => p.error?.kind === "earning")?.error.message, stale = s.safety.level === "started" && s.places.find((p) => p.kind === "network" && p.saved && p.checked), hollow = s.safety.level === "safe" && empty(), [head, tone] = hollow ? ["Your folders are empty: nothing new is backed up", "warn"] : old() && s.safety.level === "none" && !s.busy && !s.started ? ["This machine is not backed up yet", "warn"] : stale ? ["Not checked lately", "warn"] : first ? [s.busy.sent ? "Your first backup is running" : "Getting your first backup ready", ""] : earning && !s.places.some((p) => p.saved) ? ["Your first backup starts soon", ""] : home ? ["Saved on your own disk only", "warn"] : HEAD[s.safety.level], out = [];
     out.push(el("section", {}, el("h2", { class: tone }, head),
       !s.keyConfirmed && el("p", {}, `${NAME} keeps copies of your files on other people's machines, locked so that only you can open them. There is no account and no bill.`),
       ...s.safety.reasons.map((r) => el("p", { class: "bad" }, r)), earning && el("p", {}, earning),
@@ -180,7 +180,9 @@ const lasted = (ms) => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} seco
 /** Adds up what there is, behind the page; the sizes it had stay until the new ones are in. */
 /** Whether someone is typing, or has typed a key: then the page is not drawn anew under their hands. */
 const typing = () => main.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea, select") || !s.keyConfirmed && [...main.querySelectorAll("input[name=key], input[name=end]")].some((x) => x.value);
-function weigh() { if (shown.weighing) return; shown.weighing = true; call("weigh").then((w) => { shown.weight = w; }, (e) => { shown.weight ??= { apps: {}, closed: [] }; say(e.message); }).then(() => { shown.weighing = false; if (!typing()) return draw(); }).catch(() => {}); }
+/** Whether all that is chosen is known to hold nothing. What could not be read or asked is not known. */
+const empty = () => { const w = shown.weight, on = s.apps.filter((a) => a.on); return !!w && on.length > 0 && on.every((a) => w.apps[a.name] === 0 && !w.closed.includes(a.name)); };
+function weigh() { if (shown.weighing) return; shown.weighing = true; call("weigh").then((w) => { shown.weight = w; shown.weighed = Date.now(); }, (e) => { shown.weight ??= { apps: {}, closed: [] }; say(e.message); }).then(() => { shown.weighing = false; if (!typing()) return draw(); }).catch(() => {}); }
 /** A folder as its owner knows it: from their own folder on. */
 const short = (path) => s.home && (path === s.home || path.startsWith(`${s.home}/`)) ? `~${path.slice(s.home.length)}` : path;
 const toggle = (label, checked, onchange) => el("label", { class: "check" }, el("input", { type: "checkbox", role: "switch", checked, onchange }), label);
@@ -191,7 +193,7 @@ async function protect() {
 }
 /** What is protected: all that was found, on unless its owner switched it off, and what it comes to. Before the first backup this is the whole first step. */
 function protectCard() {
-  if (!shown.weight) weigh();
+  if (!shown.weight || empty() && Date.now() - shown.weighed > 60_000) weigh();
   const w = shown.weight, n = s.storage, bytes = (a) => w?.apps[a.name], total = s.apps.reduce((sum, a) => sum + (a.on ? bytes(a) ?? 0 : 0), 0), again = async (work) => { try { await work(); await draw(); weigh(); } catch (x) { say(x.message); } };
   // What all of it would cost for the blocks paid ahead, against what this machine has: said as whether it can, never as a price.
   const needs = n.on && n.usual && n.coin !== undefined && w ? n.usual * total / 1e12 * n.times * n.ahead : null, pick = shown.pick, any = s.apps.some((a) => a.on), missing = old() && old().apps?.filter((name) => !s.apps.some((a) => a.on && a.name === name));
@@ -214,7 +216,7 @@ function protectCard() {
       }))),
     el("p", { class: "total" }, w ? `${size(total)}${s.places.some((p) => p.saved) ? "" : " to protect"}.` : "Adding up what there is…", needs !== null && total > 0 && !s.places.some((p) => p.saved) && (n.coin + (n.credit ?? 0) >= needs ? " This machine has what that takes." : n.earns ? " This machine earns what that takes by itself, with a little work, before it starts." : [" This machine has not earned what that takes yet. ", el("a", { href: "#earn" }, "Share its spare space"), " to earn it."])),
     !s.started && s.disk && el("p", {}, s.places.some((p) => p.kind === "disk") ? "Copies go to other people's machines and to the connected disk." : button("Keep a copy on the connected disk too", () => call("useDisk"))),
-    any && w && !total && el("p", { class: "warn" }, "There is nothing in what you chose yet."),
+    empty() && el("p", { class: "warn" }, "There is nothing in what you chose yet."),
     !s.started && missing?.length > 0 && el("p", { class: "warn" }, `${missing.join(", ")}: in your earlier backup, and not chosen here. Get your files back first, then add where you put them.`),
     !s.started && any && el("p", {}, button("Protect these", protect, { kind: "go" })),
     !s.started && any && el("p", { class: "soft" }, !s.keyConfirmed && "Next you get twelve words to write on paper, so have a pen ready. ", n.earns && "You pay nothing: this machine does a little work for the network instead. That often takes minutes, and can take hours."),
@@ -228,7 +230,7 @@ function oldCard() {
   const o = s.old, n = s.storage;
   if (o.backups) return card(null, el("h2", { class: "good" }, "Your earlier backup was found"), el("p", {}, `From ${moment(o.newest)}, on ${others(o.found)}${o.apps.length ? `: ${o.apps.join(", ")}` : ""}.`),
     el("p", {}, button("Look through it", async () => { shown.hunt = { look: await call("look"), args: {} }; await draw(); document.getElementById("back").scrollIntoView({ behavior: "smooth" }); }, { kind: "go" })),
-    !s.started && el("p", {}, n.blocks > 0 ? `It stays there for ${days(n.blocks)} more, and for as long as this machine goes on from it. ` : n.open && el("span", { class: "bad" }, "It is not paid for any more, and may be deleted soon: get your files back now. "), "Get your files back first. Then press Protect these, and new backups are added to it: nothing in it is replaced, and your paper stays the same."));
+    !s.started && el("p", {}, n.blocks > 0 ? `It stays there for ${days(n.blocks)} more, and for as long as this machine goes on from it. ` : n.open && n.cost > 0 && el("span", { class: "bad" }, n.credit > 0 ? "Some of the machines that keep it are not paid any more: get your files back soon. " : "It is not paid for any more, and may be deleted soon: get your files back now. "), "Get your files back first. Then press Protect these, and new backups are added to it: nothing in it is replaced, and your paper stays the same."));
   if (s.busy?.what === "find" || !o.at) return card("Looking for your earlier backup", el("p", {}, n.open ? "Asking the machines on the network which of them know your key." : "Connecting to the network first. The first time this can take a while. You can close this page."));
   return card(null, el("h2", { class: "warn" }, o.error ? "Your earlier backup could not be read yet" : o.found ? "Your words are known, but no finished backup was found" : "No earlier backup was found yet"), el("p", {}, o.error ? ended(o.error) : o.found ? "The lost machine may never have finished one." : "The machines that keep it may be off just now, or it was made with other words.", " This machine looks again every hour."), el("p", {}, button("Look again now", () => call("find"))));
 }

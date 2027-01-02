@@ -66,7 +66,7 @@ export class Storage {
   /** Every minute, once the node has caught up. Nothing here waits for a backup, or a long one would leave keepers unpaid. */
   async tick(now = Date.now()) {
     await this.open(); if (!this.network || this.ticking) return; this.ticking = true;
-    const part = async (name, f) => { try { await f(); delete this.seen[name]; if (name === "keeping") this.poor = false; } catch (e) { if (name === "keeping") this.poor = e.kind === "coin"; if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; } };
+    const part = async (name, f) => { try { await f(); delete this.seen[name]; if (name === "keeping") this.poor = false; } catch (e) { if (name === "keeping") this.poor = e.kind === "coin"; if (this.seen[name] !== e.message) this.log(`${name}: ${e.message}`); this.seen[name] = e.message; if (name === "network") this.wrong = e.kind; } };
     try {
       await part("coin", () => this.#count(now));
       if (!this.seen.coin) await part("name", () => this.#name(now));
@@ -78,7 +78,7 @@ export class Storage {
       if (this.on && this.settings.value.started) await part("network", async () => {
         await this.network.show();
         if (Object.keys(this.members.value.disputes).length) await this.network.press();
-        if (now - (this.at.round ?? 0) >= HOUR && Object.keys(this.network.members).length) try { await this.#round(now); this.need = 0; } catch (e) { if (e.kind !== "coin" || !this.earns) throw e; this.need = e.need ?? 0; } // it is being earned
+        if (now - (this.at.round ?? 0) >= HOUR && Object.keys(this.network.members).length) try { await this.#round(now); this.need = 0; this.unpaid = false; } catch (e) { if (e.kind === "coin") this.unpaid = true; if (e.kind !== "coin" || !this.earns) throw e; this.need = e.need ?? 0; } // it is being earned
       });
       if (!this.seen.coin && !this.seen.network) this.#clock(now);
     } finally { this.ticking = false; }
@@ -159,9 +159,9 @@ export class Storage {
     await this.open(); const { network } = this;
     if (!Object.keys(network.members).length) { step("looking for the machines that keep it"); await this.find(); }
     // Short of coin, what was paid before still counts: a backup goes on for as long as there is credit.
-    this.need = 0; let short; const paying = async (f) => { try { await f(); } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; if (this.earns && !this.state.value.shortSince) this.state.change((s) => { s.shortSince = Date.now(); }); short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs, with a little work of its own. You pay nothing. It often takes minutes, and can take hours when many earn at once. The backup then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
+    this.need = 0; let short; const paying = async (f) => { try { await f(); this.unpaid = false; } catch (e) { if (e.kind !== "coin") throw e; this.need = e.need ?? 0; if (this.earns && !this.state.value.shortSince) this.state.change((s) => { s.shortSince = Date.now(); }); short = this.earns ? new BackupError("earning", "This machine is earning what this backup costs, with a little work of its own. You pay nothing. It often takes minutes, and can take hours when many earn at once. The backup then starts by itself; nothing is needed from you.") : new BackupError("coin", `Not enough coin for the network. ${e.message}`); } };
     step("choosing machines to keep it"); await paying(() => this.#round(Date.now(), bytes, again));
-    const count = Object.keys(network.members).length, { begin } = network; if (count < begin) throw new BackupError("few", `The network has ${count ? `only ${count}` : "no"} machines free to keep your backup yet. It takes ${begin} to begin.`);
+    const count = Object.keys(network.members).length, { begin } = network; if (count < begin) throw new BackupError("few", this.begun ? `Only ${count} ${count === 1 ? "machine" : "machines"} can keep your backup now and it takes ${begin}, so nothing new is sent.` : `Your backup on the network has not begun: it takes ${begin} machines, and ${count || "none"} ${count === 1 ? "is" : "are"} free yet.`);
     step("waiting for the payment to arrive");
     const enough = Math.max(codeFor(count, network.wanted, network.stretch).enough, (count >> 1) + 1); // with half of them silent, what is there cannot be told
     if (short && await network.credited() < enough) throw short;
@@ -213,7 +213,7 @@ export class Storage {
   /** The network as a new box would find it, with a key typed from paper and nothing kept here: { url, close }. */
   async fresh(key) {
     const held = { value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }, network = this.#network(held, await this.make(coinKey(key, this.settings.value.machine ?? 0)), key);
-    if (!await network.recover()) throw new BackupError("gone", "No machine on the network holds a backup made with your twelve words. The files on this machine are fine.");
+    if (!await network.recover()) throw new BackupError("gone", "No machine on the network holds a backup made with your twelve words.");
     const server = network.spread.listener().listen(0, "127.0.0.1"); await once(server, "listening");
     return { url: `http://127.0.0.1:${server.address().port}/`, close: () => { server.closeAllConnections(); server.close(); } };
   }
@@ -241,15 +241,19 @@ export class Storage {
   get waits() { return this.offer.on && !!this.seen.keeping && !!this.poor && !this.keeper.listed && !this.list?.some((e) => e.id === this.earner.address) && this.short() > 0 && !this.late(); }
   /** What is wrong, as Backup.issues says it. */
   issues() {
-    const list = [], { credit = 0, cost = 0 } = this.network?.left() ?? {}, { low } = this.settings.value, coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);
+    const list = [], { credit = 0, cost = 0, blocks } = this.network?.left() ?? {}, { low } = this.settings.value, coin = this.counted?.coin, mine = this.list?.find((e) => e.id === this.earner?.address);
     if (this.on && this.settings.value.started) {
-      if (this.seen.network) list.push({ key: "network", text: `The network: ${this.seen.network}`, patient: true });
+      if (this.seen.network && this.wrong !== "coin") list.push({ key: "network", text: "This machine cannot look after your backup on the network right now. It tries again by itself, and you need do nothing.", patient: true });
       // One that earns its own says so only when that does not help.
-      if (this.late()) list.push({ key: "coin", text: `This machine has not earned enough for its backups since ${new Date(this.state.value.shortSince).toLocaleDateString("en", { day: "numeric", month: "long" })}${coin === undefined ? ". " : `: it has ${coin} coin and needs ${this.short()} more. `}${this.why()} Sharing spare space earns coin too, or send some to this machine's address, under Settings, Earnings.` });
-      else if (!this.earns && cost && coin !== undefined && coin + credit < low * cost) list.push({ key: "coin", text: `What pays for your backups lasts about ${Math.floor((coin + credit) / cost / 1440)} more days: ${coin} coin left, and a day costs ${Math.ceil(cost * 1440)}. This machine's address for more is under Settings, Earnings.` });
+      if (this.late()) list.push({ key: "coin", text: `Since ${new Date(this.state.value.shortSince).toLocaleDateString("en", { day: "numeric", month: "long" })} this machine could not earn what your backup on the network costs, so new files may not be backed up there, and in time what is there may be deleted. ${this.why()} You pay nothing. Keep it on and awake; sharing spare space earns more.` });
+      else if (!this.earns && this.begun && cost && (this.unpaid || coin !== undefined && coin + credit < low * cost)) {
+        // Coin that is too little to pay all with is no help: then it lasts as long as what was paid before.
+        const days = Math.floor((this.unpaid ? blocks ?? 0 : (coin + credit) / cost) / 1440);
+        list.push({ key: "coin", text: `${days ? `In about ${days} ${days === 1 ? "day" : "days"}` : "Within a day"} your backup on the network is no longer paid for, and later the machines that keep it may delete it. It takes no card and no bank: open Keepsies and ${this.mines ? "let this machine earn it, under My files, Where it is kept, Details and cost, More choices, or " : ""}add coin, under Settings, Earnings.` });
+      }
     }
-    if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: `Sharing space: ${this.seen.keeping}`, patient: true, sharing: true });
-    if (mine?.broken) list.push({ key: "broken", text: "This machine did not show a piece it was asked for in time. Nobody hires it until it does.", sharing: true });
+    if (this.offer.on && this.seen.keeping) list.push({ key: "keeping", text: "Sharing space does not work right now. It is tried again by itself. Share space, in Keepsies, says why.", patient: true, sharing: true });
+    if (mine?.broken) list.push({ key: "broken", text: "This machine keeps files for others, and did not show in time that it still has one of them. Until it does, nobody new comes. Keep it on and online.", sharing: true });
     return list;
   }
   async stop() { this.stopped = true; this.closeApart(); this.server?.closeAllConnections(); this.server?.close(); await this.keeper.stop(); }

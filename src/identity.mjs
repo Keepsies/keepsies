@@ -10,6 +10,8 @@ const from = (secret, use) => Buffer.from(hkdfSync("sha256", secret, "keepsies/v
 export const coinKey = (key, n = 0) => account(key, n);
 /** The private key it keeps for others with: its name on the list, and what it earns. */
 export const keeperKey = (key, n = 0) => from(account(key, n), "keeper");
+/** The private key of the wallet that what it earns for its name goes to, and is burned from. */
+export const nameKey = (key, n = 0) => from(account(key, n), "name");
 /** What seals each part it gives out, so that it knows its own. */
 export const sealKey = (key, n = 0) => from(account(key, n), "seal");
 /** The key of the door machine n opens to the person's other machines. */

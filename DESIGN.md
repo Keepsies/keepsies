@@ -421,7 +421,8 @@ Decided 2027-01-01. A keeper with no kindling burned is never hired, and a machi
 
 - With `nameThreads` threads (1 to begin with, 0 for never) at the lowest priority, in the owner's hours when there are any, and at any time when none are set. The coin a backup is short of comes first.
 - While it has a GB or more that nobody took. A full one needs no better name, so there is no number of ours that says what is enough.
-- It burns only what came in while it worked for that. What was there before, or came at another time, is its owner's: a burn cannot be undone. Kindling sent here during that work cannot be told from what was earned, and is burned too.
+- What it finds while it works for the name is paid to a wallet of the name's own (`nameKey`), and only that wallet is ever burned from. So nothing of the owner's can be: a burn cannot be undone. Telling the two apart in one wallet,
+  by what came in when, was built first, and a reviewer got the owner's kindling burned in six ways. While the owner mines with this machine, what that finds is the owner's.
 - A machine that shared before this changes nothing until its owner presses the button again, with the words beside it.
 
 It is slow. On 2027-01-01 a kindling block took between 6e9 and 2.75e12 tries within one day, as one large miner came and went: from minutes to three days of one thread, at 10 MH/s.

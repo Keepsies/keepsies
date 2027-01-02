@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { newKey, cleanKey } from "../src/backup.mjs";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { asker, bill, dealText, mark, settle, signed } from "../src/deal.mjs";
-import { coinKey, homeKey, keeperKey, setToken } from "../src/identity.mjs";
+import { coinKey, homeKey, keeperKey, nameKey, setToken } from "../src/identity.mjs";
 import { Keeper } from "../src/keeper.mjs";
 import { Spread } from "../src/spread.mjs";
 import { who, word } from "./town.mjs";
@@ -32,6 +32,7 @@ const ready = async (c) => { for (let i = 0; ; i++) try { await c.create(); retu
 test("the key alone gives the coin, and a keeper's name that does not show whose it is", () => {
   const key = newKey(); assert.equal(key.split(" ").length, 12); assert.deepEqual(coinKey(key), coinKey(cleanKey(key.toUpperCase()))); assert.equal(coinKey(key).length, 32); assert.notDeepEqual(coinKey(key), keeperKey(key)); assert.notDeepEqual(coinKey(key), coinKey(newKey()));
   assert.notDeepEqual(coinKey(key, 1), coinKey(key)); assert.notDeepEqual(keeperKey(key, 1), keeperKey(key)); assert.notDeepEqual(homeKey(key, 1), homeKey(key, 0)); assert.equal(setToken(key), setToken(key)); assert.notEqual(setToken(key), setToken(newKey()));
+  assert.notDeepEqual(nameKey(key), keeperKey(key)); assert.notDeepEqual(nameKey(key), coinKey(key)); assert.notDeepEqual(nameKey(key, 1), nameKey(key));
   // A word left out, a word that is none of them, and right words whose check does not come out.
   for (const bad of [key.split(" ").slice(1).join(" "), key.replace(/\w+$/, "keepsies"), "abandon ".repeat(12).trim(), ""]) assert.throws(() => cleanKey(bad), /12 words|is not a word|do not belong together/);
 });

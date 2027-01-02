@@ -50,6 +50,7 @@ export class Box {
     this.storage = new Storage({ data, settings: this.settings, state: this.state, door: this.door, node: `http://127.0.0.1:${PUBLIC_READ}`, read: PUBLIC_READ, as, log,
       files: withNode ? (sdk) => new Pinned({ url: `http://127.0.0.1:${NODE_PORT}`, authorization: () => `Bearer ${this.settings.value.nodeToken}`, sdk }) : null, program: programs.restServer, ...ledger });
     this.storage.mines = withNode;
+    this.storage.miner = () => this.node.miner.running;
     this.storage.why = () => !withNode ? "" : ["Nexus", MARKET, KINDLING].some((path) => !this.chains?.find((c) => c.path === path)?.synced) ? "Its Lattice node is not up to date with the network." : this.node.miner.lastExit !== null && !(this.node.miner.running && Date.now() - this.node.miner.began > 60_000) ? `Its miner stops: ${this.node.miner.lines.at(-1) ?? "it does not say why"}.` : "It is still trying, and can only while it is on and awake.";
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
@@ -90,7 +91,8 @@ export class Box {
     // What the page proposes to share: half of what is free. Its owner says how much.
     try { const d = await statfs(this.data); this.spare = Math.floor(d.bavail * d.bsize / 2); } catch {}
     if (this.withNode) { this.chains = await this.node.chains(); await this.node.join(this.chains, [MARKET, KINDLING]); 
-      const { purse, earner } = this.storage; await this.node.mine(allowed, this.chains, { [MARKET]: purse?.address, [KINDLING]: earner?.address }, this.storage.work(free && [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced), [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)));
+      const { mining } = this.settings.value, job = this.storage.work(free, [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced), allowed && mining.on && !!mining.address);
+      await this.node.mine(allowed, this.chains, { [MARKET]: this.storage.purse?.address, [KINDLING]: this.storage.finds }, job);
     }
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
@@ -285,11 +287,13 @@ export class Box {
      */
     share: async ({ on, gigabytes }) => {
       if (!on) { await this.api.deliver({ on: false }); return this.api.offer({ on: false }); }
-      if (!(gigabytes >= 1)) throw new Error("Give at least 1 GB."); this.settings.change((x) => { x.offer.forName = true; }); // said beside the button
-      const s = this.settings.value, part = s.offer.servePart ?? start("keeper").servePart, serve = Math.floor(gigabytes * part / 100), was = s.offer.web ?? {};
+      if (!(gigabytes >= 1)) throw new Error("Give at least 1 GB."); const s = this.settings.value, part = s.offer.servePart ?? start("keeper").servePart, serve = this.storage.host ? Math.floor(gigabytes * part / 100) : 0, was = s.offer.web ?? {};
       await this.api.offer({ on: true, gigabytes: gigabytes - serve, rate: s.offer.on ? s.offer.rate : this.storage.cost().usual || s.offer.rate });
-      if (serve >= 1 && this.storage.host) await this.api.deliver({ on: true, gigabytes: serve, address: was.tunnel === false ? was.at : "" }); else if (was.on) await this.api.deliver({ on: false });
+      this.settings.change((x) => { x.offer.forName ??= true; }); // said beside the button; one that was told to stop stays so
+      if (serve >= 1) await this.api.deliver({ on: true, gigabytes: serve, address: was.tunnel === false ? was.at : "" }); else if (was.on) await this.api.deliver({ on: false });
     },
+    /** Whether this machine works for its name while it shares. */
+    nameWork: ({ on }) => { this.settings.change((s) => { s.offer.forName = !!on; if (on && !s.offer.nameThreads) s.offer.nameThreads = start("keeper").nameThreads; }); },
     /** What one other server may owe, by its name on the list; null for what anyone may. */
     trust: ({ id, coin }) => { if (!/^[a-z0-9]{1,200}$/.test(id)) throw new Error("Give its name on the list."); if (coin !== null && !(Number.isSafeInteger(coin) && coin >= 0)) throw new Error("Give a whole number of coin."); this.settings.change((s) => { const l = (s.offer.limits ??= {}); if (coin === null) delete l[id]; else l[id] = coin; }); },
     burn: async ({ amount }) => { if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Give a whole number of kindling."); if (!this.storage.earner) throw new Error("Offer room first."); await this.storage.burn(amount); },

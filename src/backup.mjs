@@ -25,7 +25,7 @@ const at = (place) => (place.kind === "disk" ? `at ${place.name}` : "on the netw
  * What an error means to who backs up. The error itself says only what happened, for it is shown while something is got back, too.
  * That the files here are as they were is said once, by whoever shows these: nobody knows more than that they were not changed.
  */
-function means(place, { kind, message, raw }) {
+function means(place, { kind, message, raw = kind === "failed" }) { // those of earlier versions did not say
   const disk = place.kind === "disk", again = "It is tried again by itself.";
   const more = {
     unreachable: disk ? "Nothing new is backed up there. Connect it, and the rest goes by itself." : null,
@@ -40,7 +40,7 @@ function means(place, { kind, message, raw }) {
   if (kind === "coin") return "Your backup on the network is not paid for, so nothing new is backed up there. It takes no card and no bank: open Keepsies, Settings, Earnings.";
   if (raw && /no space left|ENOSPC/i.test(message)) return "This machine's own disk is full, so nothing can be backed up. Make room on it.";
   if (raw) return `The last backup ${at(place)} stopped with an error. ${again}`;
-  return more[kind] ? `${message} ${more[kind]}` : message;
+  return more[kind] ? `${message} ${more[kind]}` : kind === "failed" || kind === "unfound" ? message : `The last backup ${at(place)} stopped with an error. ${again}`;
 }
 const EXIT = { 10: "gone", 11: "busy", 12: "wrongKey" };
 export class BackupError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
@@ -235,7 +235,7 @@ export class Backup {
     }
     for (const { path, kind } of found.servers) {
       exclude.push(join(source, path));
-      if (Date.now() - found.newestDump > this.#stale()) problems.push(`The ${kind} database in ${path || app} is not in the backup, because a copy taken while it runs may be broken. Have an export of it saved regularly in ${path ? `another folder of ${app}, not inside ${path}` : "another folder that is backed up"}.`);
+      if (Date.now() - found.newestDump > this.#stale()) problems.push(`The ${kind} database in ${path || app} is not in the backup, because a copy taken while it runs may be broken. Have an export of it saved regularly in ${path ? `another folder of ${app}, not inside ${path}` : `another folder that is backed up, and leave ${app} out under My files`}.`);
     }
     if (found.unreadable.length) problems.push(`${found.unreadable.length} folders could not be read, such as ${found.unreadable[0]}.`);
     return { source, staged: existsSync(staged) ? staged : null, exclude, problems };
@@ -294,7 +294,7 @@ export class Backup {
         this.#note(place, (p) => { p.saved = Date.now(); p.latest = latest; if (lost) p.damage.done = true; delete p.error; });
       } catch (e) {
         this.log(`backup to ${place.name}: ${e.message}`);
-        this.#note(place, (p) => { p.error = { kind: e.kind ?? "failed", message: e.message, raw: e.raw || !e.kind, at: Date.now() }; if (e.kind === "failed" && this.spread(place)) p.look = true; }); // a backup that cannot be read stops those after it
+        this.#note(place, (p) => { p.error = { kind: e.kind ?? "failed", message: e.message, raw: !!e.raw || !e.kind, at: Date.now() }; if (e.kind === "failed" && this.spread(place)) p.look = true; }); // a backup that cannot be read stops those after it
       }
     }
     rmSync(this.dirs.staging, { recursive: true, force: true }); mkdirSync(this.dirs.staging, { recursive: true });
@@ -329,7 +329,7 @@ export class Backup {
       const { kind, found, of } = e, damaged = failed || ["gone", "unfound"].includes(kind);
       this.log(`check of ${place.name}: ${e.message}`);
       this.#note(place, (p) => {
-        p.checkTried = Date.now(); if (!damaged) { p.error = { kind: kind ?? "failed", message: e.message, raw: e.raw || !kind, at: Date.now(), check: true }; return; }
+        p.checkTried = Date.now(); if (!damaged) { p.error = { kind: kind ?? "failed", message: e.message, raw: !!e.raw || !kind, at: Date.now(), check: true }; return; }
         const was = p.damage ?? {}, sure = was.proven || proven || kind === "gone"; if (failed && !proven) p.look = true; else delete p.look;
         p.damage = { message: e.message, at: Date.now(), tried: was.tried, done: was.done, ...(kind === "unfound" && !was.proven ? { found, of } : sure && { proven: true }) };
       });
@@ -458,7 +458,7 @@ export class Backup {
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `A test to get everything back from the backup ${at({ kind, name })} failed, so it may not work. Keep another copy of what matters. What failed: ${x}` });
       if (p.damage?.of) list.push({ key: `${id} unfound`, text: `${ofAll(p.damage)} They are looked for by itself, and you need do nothing.`, patient: true });
       if (p.look && p.damage && !p.damage.of && !p.damage.proven) list.push({ key: `${id} unsure`, instead: `${id} damage`, text: "The last check of your backup on the network failed, and not every machine that keeps it answers. Whether some of it is lost is not known yet. You need do nothing: it is checked again by itself every few hours.", patient: true });
-      else if (p.damage && !p.damage.of) list.push({ key: `${id} damage`, instead: `${id} unsure`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. If you lost this machine now, some of them might not come back${kind === "disk" ? ", and a new backup may not mend that" : ". What is still on this machine is sent again by itself, and this message goes once that is done and checked"}. Keep another copy of what matters, such as on a disk.` });
+      else if (p.damage && !p.damage.of) list.push({ key: `${id} damage`, instead: `${id} unsure`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. If you lost this machine now, some of your files might not come back${kind === "disk" ? ", and a new backup may not mend that" : ". What is still on this machine is sent again by itself, and this message goes once that is done and checked"}. Keep another copy of what matters, such as on a disk.` });
       // A copy that waits for coin this machine is earning is no trouble yet: Storage.issues says when it takes too long.
       else if (p.error && p.error.kind !== "earning" && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: means({ kind, name }, p.error), patient: passing });
       if (p.saved && (!p.damage || p.damage.of) && now - p.saved > this.#stale()) list.push({ key: `${id} old`, text: `Nothing new was backed up ${kind === "disk" ? `to ${name}` : "to the network"} for ${Math.floor((now - p.saved) / DAY)} days.${((good) => good ? ` Your backup ${at(good)} is newer.` : " What changed since then is on this machine only.")(s.places.find((o) => o.id !== id && (st.places[o.id]?.saved ?? 0) > p.saved && !st.places[o.id].damage))}` });

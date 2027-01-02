@@ -53,7 +53,14 @@ test("what a program said is kept for who looks for it; the owner reads what it 
   box.state.change((s) => { s.places.d.error = { kind: "unreachable", message: "Blue disk is not connected.", at: 1 }; }); assert.match((await call("status")).safety.reasons.join(), /Connect it, and the rest goes by itself/);
   const says = async (error, places = {}) => { box.state.change((s) => { s.places = { d: { error: { at: 1, ...error } }, ...places }; }); return (await call("status")).safety.reasons.join(); };
   assert.match(await says({ kind: "failed", raw: true, message: "ENOSPC: no space left on device, open '/x'" }), /own disk is full/); assert.match(await says({ kind: "full", message: "Blue disk is full." }), /make room on it/);
+  for (const e of [{ kind: "failed", message: "Fatal: EOF" }, { kind: "much", message: "odd" }]) assert.match(await says(e), /stopped with an error/); assert.match(await says({ kind: "failed", raw: false, message: "The newest backup cannot be read." }), /newest/);
   box.settings.change((s) => { s.places.push({ id: "e", kind: "disk", name: "Red disk", path: join(root, "e") }); }); const old = Date.now() - 10 * DAY;
   box.state.change((s) => { s.places = { d: { saved: old }, e: { saved: Date.now() } }; }); assert.match((await call("status")).safety.reasons.join(), /Your backup at Red disk is newer/);
   box.state.change((s) => { s.places.e.saved = old; }); assert.match((await call("status")).safety.reasons.join(), /on this machine only/);
+});
+test("a backup that is no longer paid for is told once, with the days that were really paid", async () => {
+  const { box } = await make([], { data: join(root, "paid") }), { storage } = box; delete storage.issues; box.settings.change((s) => { s.started = true; s.places = [{ id: "n", kind: "network", name: "The network" }]; });
+  Object.assign(storage, { network: { left: () => ({ credit: 5, cost: 0.00001, blocks: 2 * 1440 + 9 }), spread: { keepers: () => [] } }, counted: { coin: 10 }, seen: {} });
+  const says = () => storage.issues().map((x) => x.text).join(); assert.equal(says(), ""); storage.unpaid = true; assert.equal(says(), "", "nothing is there yet");
+  box.state.change((s) => { s.places.n = { made: true }; }); assert.match(says(), /^In about 2 days your backup/); storage.unpaid = false; assert.equal(says(), ""); storage.network = null;
 });

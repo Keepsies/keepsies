@@ -92,7 +92,7 @@ export class Ledger {
   /** Pays several at once: [{ to, amount }], in whole coin. */
   async pay(payments, chain = this.market) {
     const need = payments.reduce((n, p) => n + p.amount, Number(this.fee)), has = await this.balance(this.address, chain);
-    if (has < need) throw Object.assign(new Error(`It takes ${need} coin and there is ${has}.`), { kind: "coin", need });
+    if (has < need) throw Object.assign(new Error(`It takes ${need} coin and there is ${has}.`), { kind: "coin", need, has });
     await this.#send({ actions: [], payments: payments.map(({ to, amount }) => ({ to, amount: BigInt(amount) })) }, chain);
   }
   /**

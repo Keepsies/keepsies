@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,6 +66,23 @@ test("a new box learns what it asked for from its own signature, whatever the ke
   const { all: [a, b], pass } = await boxes(t, { a: { known: false }, b: { known: false } }); b.net.wanted = 0; await pass(); await pass(50); a.net.bytes *= 2; await pass(50); const m = only(a), id = m.deal.id, state = () => ({ value: { members: {}, disputes: {}, dropped: {} }, change(f) { f(this.value); } }), fresh = async (lie) => { const n = new Network({ ledger: a.purse, recoveryKey: "K", state: state(), bytes: 1e6 }), ask = n.ask.bind(n); n.ask = async (...x) => { const v = await ask(...x); return { ...v, ...lie?.(v) }; }; await n.recover(); return n; };
   let n = await fresh(); near(n.members[b.id].deal.room, m.deal.room); assert.equal(n.members[b.id].deal.rate, 1000); near(n.credit(b.id), a.net.credit(b.id)); n = await fresh((v) => ({ deal: { ...v.deal, room: 9e12, rate: 9e9 }, credit: 1e9 })); near(n.members[b.id].deal.room, m.deal.room); assert.equal(n.members[b.id].deal.rate, 1000); assert.equal(n.credit(b.id), m.paid);
   n = await fresh((v) => ({ deal: { ...v.deal, room: 9e12, rate: 9e9 }, word: { ...v.word, body: v.word.body.replace(/"room":\d+/g, '"room":9000000000000') }, credit: -1e12 })); assert.ok(n.members[b.id].deal.room <= 1e6 && n.members[b.id].deal.rate <= 2000); assert.equal(n.credit(b.id), 0); n = await fresh(() => ({ credit: -77 })); assert.equal(n.credit(b.id), -77); n = await fresh(() => ({ credit: -1e12 })); near(n.credit(b.id), -(m.deal.room / 1e12) * 1000 * (20160 + 1440), 1); assert.ok(id);
+});
+test("with too little coin for all, every keeper that has something is paid for the same time, and none that was only just hired", async (t) => {
+  const asks = { a: { wanted: 3, coin: 400, known: false, kept: 0 }, ...Object.fromEntries(["b", "c", "d"].map((x) => [x, { known: false }])) }, { t_, all: [a, ...rest], pass } = await boxes(t, asks); for (const x of rest) x.net.wanted = 0;
+  const held = () => Object.entries(a.net.members).filter(([, m]) => m.bytes > 0), left = (m) => a.net.credit(m[0]) / a.net.rate(m[0]), coin = () => t_.has("m", a.purse.address); await pass(); await pass(); assert.equal(Object.keys(a.net.members).length, 3);
+  const f = randomBytes(3000); await a.net.spread.put("data", createHash("sha256").update(f).digest("hex"), f); await pass(50); assert.equal(held().length, 3);
+  // Coin for about 40 more blocks of each, when 100 are wanted; and a fourth keeper, which would cost the same again.
+  const each = a.net.rate(held()[0][0]); t_.give(a.purse.address, Math.ceil(each * 3 * 40) + 4 - coin()); t_.books.height += 50; const e = await t_.keeper("e", 5e9, 1000); a.net.wanted = 4; for (const x of [a, ...rest, { k: e.k }]) await x.k.tick();
+  let need; await assert.rejects(a.net.round(), (x) => { need = x.need; return x.kind === "coin" && x.paid.length === 3; }); assert.ok(coin() < 5, `${coin()}`);
+  const all = held().map(left); assert.ok(Math.min(...all) > 25, `${all}`); near(Math.max(...all), Math.min(...all), 2); assert.equal(Object.keys(a.net.members).length, 4); assert.equal(a.net.members[e.id].paid, 0);
+  t_.give(a.purse.address, need - coin()); await a.net.round(); assert.ok(coin() < 5, `what it said it was short of is what it took: ${coin()} left`); for (const id of Object.keys(a.net.members)) assert.ok(a.net.members[id].paid > 0, "the new one too, once there is enough");
+});
+test("with little coin, one keeper that is owed for long does not stop the others' pay, and a payment that cannot be sent leaves the backup short of coin and no worse", async (t) => {
+  const { t_, all: [a, ...rest], pass } = await boxes(t, { a: { wanted: 3, coin: 400, known: false }, ...Object.fromEntries(["b", "c", "d"].map((x) => [x, { known: false }])) }); for (const x of rest) x.net.wanted = 0; await pass(); await pass();
+  const f = randomBytes(3000), coin = () => t_.has("m", a.purse.address), ids = Object.keys(a.net.members), owed = a.net.members[ids[0]]; await a.net.spread.put("data", createHash("sha256").update(f).digest("hex"), f); await pass(50); t_.books.height += 50; for (const x of rest) await x.k.tick();
+  const each = a.net.rate(ids[0]); owed.deal.billed += Math.ceil(each * 1000); t_.give(a.purse.address, Math.ceil(each * 2 * 60) + 3 - coin()); const had = coin(), paid = () => ids.map((id) => a.net.members[id].paid), was = paid();
+  const pay = a.purse.pay; let sends = 0; a.purse.pay = async (list) => { if (list.length < 3) { sends++; throw new Error("fetch failed"); } return pay(list); }; await assert.rejects(a.net.pay(), (e) => e.kind === "coin" && e.need > had && e.message.endsWith(`there is ${had}.`)); assert.equal(sends, 1); assert.deepEqual(paid(), was);
+  a.purse.pay = pay; await assert.rejects(a.net.pay(), (e) => e.kind === "coin" && e.message === `It takes ${e.need} coin and there is ${coin()}.`); const now = paid(); assert.equal(now[0], was[0]); assert.ok(now[1] > was[1] && now[2] > was[2], `${was} ${now}`);
 });
 test("a keeper that is silent is sent nothing meanwhile; one that takes coin and never begins is let go", async (t) => {
   const { t_, all: [a, b], pass } = await boxes(t, { a: { known: false, away: 500 }, b: { known: false } }); b.net.wanted = 0; await pass(); await pass(100); const ask = a.net.ask, had = a.spent(); a.net.ask = async () => { throw new Error("cannot be reached"); }; await pass(400); assert.equal(a.spent(), had); assert.ok(only(a)); await pass(200); assert.equal(only(a), undefined);

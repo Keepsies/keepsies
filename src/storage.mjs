@@ -96,8 +96,10 @@ export class Storage {
   #round(now = Date.now(), bytes) {
     const r = (this.rounding ?? Promise.resolve()).catch(() => {}).then(async () => {
       const { network } = this, before = Object.keys(network.members).sort().join(); this.at.round = now; this.wants(); network.bytes = this.#size(bytes); await network.connect(this.list);
-      const { paid } = await network.round(); if (paid?.length) this.at.paid = now; this.door.only([...Object.values(network.members).map((m) => m.at)]);
-      if (before && before !== Object.keys(network.members).sort().join()) this.mend = true;
+      let paid; try { ({ paid } = await network.round()); } catch (e) { ({ paid } = e); throw e; } finally { // short of coin, some were paid and some hired all the same
+        if (paid?.length) this.at.paid = now; this.door.only([...Object.values(network.members).map((m) => m.at)]);
+        if (before && before !== Object.keys(network.members).sort().join()) this.mend = true;
+      }
     });
     this.rounding = r; return r;
   }

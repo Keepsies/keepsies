@@ -213,8 +213,8 @@ export class Storage {
   /** How many more of its keepers may fail at once, whichever they are, with all of the backup still there: as last counted, no more than what was sent since bears, and less those that failed since. Null while that is not known. */
   get bears() { const { of, bears = null, doubt = 0 } = this.state.value.parts ?? {}; return bears === null || of !== this.#kept || this.#places(this.state.value).some((p) => p.damage || p.error?.kind === "gone" || (p.checked ?? 0) < doubt) ? null : Math.max(0, Math.min(bears, this.network.spread.bears()) - this.failed); }
   #silent(long) { const { members = {}, height } = this.network ?? {}; return Object.keys(members).filter((id) => { const m = members[id]; return m.silent && (!long || height - m.silent >= m.deal.answer); }); }
-  /** How many have been silent for longer than they promised to take, beside the ones the count was made without. One that sleeps at night has not failed. */
-  get failed() { const { without = [] } = this.state.value.parts ?? {}; return this.#silent(true).filter((id) => !without.includes(id)).length; }
+  /** How many have been silent for longer than they promised to take, beside the ones the count was made without, or are paid and do not take or sign for what they should: what those list proves nothing. One that sleeps at night has not failed. */
+  get failed() { const { without = [] } = this.state.value.parts ?? {}; const owing = Object.entries(this.network?.members ?? {}).filter(([, m]) => m.owes).map(([id]) => id); return new Set([...this.#silent(true), ...owing].filter((id) => !without.includes(id))).size; }
   /** Whether it is as safe as its owner wants: on so many that it bears what a file sent to all of `wanted` does, and at least one more can fail. */
   get full() { const { bears } = this; return bears > 0 && bears + this.failed >= this.network.spread.bears(this.settings.value.wanted); }
   /** Whether fewer answer now than it takes to get a file back. */

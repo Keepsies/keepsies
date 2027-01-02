@@ -330,8 +330,12 @@ function placeRow(p) {
     fold(p.kind === "disk" ? `Stop using ${p.name}` : "Stop keeping it on the network", el("p", {}, p.kind === "disk" ? "This machine writes nothing more to it. The copy stays on the disk, and your files here are not touched." : "This machine stops paying. The machines that keep it delete it once what was paid and what they promised have run out, after about two weeks at least. Your files here are not touched.", s.places.length === 1 && " It is the only copy, so nothing is backed up after that."),
       button("Stop", () => call("removePlace", { id: p.id }), { kind: "danger", ask: p.kind === "disk" ? "Stop using this disk?" : "Stop keeping your backup on the network?" })));
 }
+// A button that is drawn anew under a finger loses the press: drawing waits until it is lifted, or for two seconds should nobody say so.
+let pressed = null, lift = () => {};
+addEventListener("pointerdown", () => { lift(); pressed = new Promise((r) => { const t = setTimeout(() => lift(), 2000); lift = () => { clearTimeout(t); pressed = null; r(); }; }); }, true);
+for (const up of ["pointerup", "pointercancel"]) addEventListener(up, () => setTimeout(lift), true); // after the click it makes
 async function draw() {
-  s = await call("status"); const page = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "files", deep = Object.hasOwn(ADVANCED, page);
+  s = await call("status"); while (pressed) await pressed; const page = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "files", deep = Object.hasOwn(ADVANCED, page);
   if (!at) { mine = s.machine; loaded ??= s.page; }
   const others = s.machines.length > 1 && el("select", { "aria-label": "Machine", onchange: (e) => { at = Number(e.target.value) === mine ? "" : `m/${e.target.value}/`; shown = {}; draw().catch((x) => { at = ""; say(x.message); draw(); }); } }, s.machines.map((m) => el("option", { value: m.n, selected: m.n === s.machine }, m.n === mine ? `${m.name} (this machine)` : m.name)));
   top_.replaceChildren(el("h1", {}, s.name), others || "", el("nav", {}, Object.entries({ files: "My files", share: ["Share space", s.storage.keep.trouble && el("span", { class: "warn", title: "Needs a look" }, " ●")], settings: "Settings" }).map(([k, v]) => el("a", { href: `#${k}`, "aria-current": k === (deep ? "settings" : page) && "page" }, ...[v].flat()))));

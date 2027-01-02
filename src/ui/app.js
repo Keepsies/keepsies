@@ -207,9 +207,9 @@ function protectCard() {
       shown[`app ${a.name}`] && folderList(a.name, "")))) : !s.home && el("p", {}, "Nothing was found. In the Compose file, put the folder that holds your apps' data in front of :/apps:ro."),
     s.home && (pick ? el("div", { class: "pick" }, el("h3", {}, "Add a folder"), el("p", { class: "soft path" }, pick.path === s.home ? "Your home folder" : short(pick.path)),
       el("ul", {}, pick.parent && el("li", {}, button("↑ Up", async () => { shown.pick = await call("browse", { path: pick.parent }); })),
-        pick.folders.map((name) => { const path = `${pick.path.replace(/\/$/, "")}/${name}`; return el("li", { class: "row" }, button(name, async () => { shown.pick = await call("browse", { path }); }, { kind: "link" }), s.apps.some((a) => a.path === path) ? el("span", { class: "soft" }, "On the list") : button("Protect", () => again(async () => { await call("addFolder", { path }); shown.pick = null; }))); }),
+        pick.folders.map((name) => { const path = `${pick.path.replace(/\/$/, "")}/${name}`; return el("li", { class: "row" }, button(name, async () => { shown.pick = await call("browse", { path }); }, { kind: "link" }), s.apps.some((a) => a.path === path) ? el("span", { class: "soft" }, "On the list") : button("Add", () => again(async () => { await call("addFolder", { path }); shown.pick = null; }))); }),
         !pick.folders.length && el("li", { class: "soft" }, "No folders in here.")),
-      el("div", { class: "row" }, el("span"), button("Cancel", async () => { shown.pick = null; }), button("Protect this folder", () => again(async () => { await call("addFolder", { path: pick.path }); shown.pick = null; }), { kind: "go" })))
+      el("div", { class: "row" }, el("span"), button("Cancel", async () => { shown.pick = null; }), button("Add this folder", () => again(async () => { await call("addFolder", { path: pick.path }); shown.pick = null; }), { kind: "go" })))
       : el("p", {}, button("Add a folder", async () => {
         // On the machine itself its own folder dialog opens. Seen from another machine, or where there is none, the folders are listed here.
         if (!s.dialog || at) { shown.pick = await call("browse"); return; }
@@ -273,7 +273,7 @@ function drillCard() {
 }
 function keyCard() {
   if (shown.newKey) return card("Write these twelve words on paper", el("p", {}, "They are your key: they open your copies on any machine, if this one is gone. Whoever finds them can open your files too, so keep the paper safe. Nobody can make them again. While this machine works you can see them in Settings."), words(shown.newKey),
-    form([field("Type the last two words, from the paper", { name: "end", autocomplete: "off", required: true })], s.apps.some((a) => a.on) && !empty() ? "I have it on paper, protect my files" : "I have it on paper", async (v) => { await call("confirmKey", v); shown.newKey = null; s.keyConfirmed = true; try { if (s.apps.some((a) => a.on) && !empty()) await protect(); } catch (x) { say(x.message); } }),
+    form([field("Type the last two words, from the paper", { name: "end", autocomplete: "off", required: true })], s.apps.some((a) => a.on) && !empty() ? "I have it on paper, protect my files" : "I have it on paper", async (v) => { await call("confirmKey", v); shown.newKey = null; s.keyConfirmed = true; scrollTo(0, 0); say("Your key is made."); try { if (s.apps.some((a) => a.on) && !empty()) await protect(); } catch (x) { say(x.message); } }),
     el("p", {}, button("Back", async () => { shown.newKey = null; })));
   return card(shown.found.length ? "Your machines" : "Is this your only machine now?", shown.found.length ? el("p", {}, "These hold that key and answer now.") : el("p", {}, "The words are right. If you lost the only machine you had, go on, and its backup is looked for. If you still have another, turn it on first, then press Back and try again, so that the two do not get in each other's way."),
     el("p", {}, button(shown.found.length ? "Add this machine to them" : "Yes, look for my backup", async () => { await call("join", { key: shown.key2 }); shown.found = shown.key2 = null; }, { kind: "go" })),

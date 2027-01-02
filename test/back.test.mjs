@@ -3,11 +3,14 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ann, desk, disk, key, make, odd, past, root, says } from "./back-box.mjs";
 
 before(past);
+const until = async (is) => { while (!is()) await new Promise((r) => setTimeout(r, 5)); };
 const left = (dir) => readdirSync(dir).filter((x) => x.startsWith(".keepsies-"));
 
 test("a deleted file is found by a part of its name and put where its owner says", async () => {
@@ -40,6 +43,13 @@ test("without a dialog a file is downloaded, once, and nothing of it stays; a fo
   writeFileSync(join(f.where, f.name, "large"), Buffer.alloc(64 * 2 ** 20)); const stop = new AbortController(), r2 = await fetch(`${ann.url}/back/${f.id}`, { signal: stop.signal }); assert.match((await ann.call("dropBack", { id: f.id })).error, /being saved/); assert.ok(existsSync(join(f.where, f.name, "large"))); stop.abort(); await r2.text().catch(() => {}); await new Promise((r) => setTimeout(r, 300));
   assert.ok((await ann.call("dropBack", { id: "x" })).error); assert.ok(existsSync(join(f.where, f.name))); await ann.call("dropBack", { id: f.id }); assert.ok(!existsSync(join(f.where, f.name))); assert.equal((await fetch(`${ann.url}/back/${f.id}`)).status, 404);
   const shut = await make("shut", [], { local: false, chooser: undefined }); assert.equal((await fetch(`${shut.url}/back/${b.id}`)).status, 401); assert.equal((await shut.call("seek", { name: "x" })).status, 401);
+});
+test("clearing one away takes nothing from the next", async () => {
+  const id = (await ann.call("seek", { name: odd })).found[0].versions[0].id, what = { app: "Documents", path: "", id }, a = await ann.got(what); assert.equal(a.state, "done", a.error); const whole = readdirSync(join(a.where, a.name)).length;
+  // The worst order: the first is still being deleted until the next has come, and is done with before that one gets its name.
+  const { rm } = fs, { backup } = ann.box.back, { restic } = backup; let go, cleared; const come = new Promise((r) => { go = r; });
+  fs.rm = async (...args) => { await come; return rm(...args); }; syncBuiltinESMExports(); backup.restic = async (...args) => { const r = await restic.apply(backup, args); if (args[1][0] === "restore") { go(); await cleared; } return r; };
+  try { cleared = ann.call("dropBack", { id: a.id }); await until(() => !ann.box.back.now); const b = await ann.got(what); assert.equal(b.state, "done", b.error); assert.equal(readdirSync(join(b.where, b.name)).length, whole); assert.ok(whole > 3); assert.deepEqual(left(b.where), []); } finally { go(); fs.rm = rm; syncBuiltinESMExports(); delete backup.restic; }
 });
 test("the box's own settings, which hold the key, are neither found nor looked at nor got", async () => {
   assert.deepEqual((await ann.call("seek", { name: "settings" })).found, []); const box = (await ann.call("snapshots", { id: (await ann.call("status")).places[0].id })).snapshots.find((x) => x.app === "_box"), mine = (await ann.call("look", { app: "Documents" })).backup.id;

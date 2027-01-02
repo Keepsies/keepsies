@@ -31,10 +31,10 @@ export class Back {
   constructor({ backup, dir, also = () => [], log = () => {} }) { Object.assign(this, { backup, dir, also, log, now: null, mark: `${dir}.part` }); rmSync(dir, { recursive: true, force: true });
     this.#sweep();
   }
-  /** Deletes what was half got, now or when this machine stopped. What cannot be deleted yet, as on a disk that is away, stays noted. */
-  #sweep() {
+  /** Deletes this part, or at the start all that were left when this machine stopped: another may be in the making. What cannot be deleted yet, as on a disk that is away, stays noted. */
+  #sweep(part) {
     let noted; try { noted = readFileSync(this.mark, "utf8").split("\0").filter((x) => basename(x).startsWith(PART)); } catch (e) { if (e.code !== "ENOENT") this.log(`half got: ${e.message}`); return; }
-    const left = noted.filter((x) => { if (!existsSync(dirname(x))) return true; try { clear(x); return false; } catch (e) { this.log(`half got: ${e.message}`); return true; } });
+    const left = noted.filter((x) => { if (part && x !== part) return true; if (!existsSync(dirname(x))) return true; try { clear(x); return false; } catch (e) { this.log(`half got: ${e.message}`); return true; } });
     if (left.length) writeFileSync(this.mark, left.map((x) => `${x}\0`).join(""), { mode: 0o600 }); else rmSync(this.mark, { force: true });
   }
   get #places() { return [...this.backup.settings.value.places].sort((a, b) => (b.kind === "disk") - (a.kind === "disk")).concat(this.also()); }
@@ -173,7 +173,7 @@ export class Back {
       }
       renameSync(got, join(dir, name)); Object.assign(now, { bytes: folder ? undefined : statSync(join(dir, name)).size, time: snapshot.time });
       if (!to) { now.id = randomBytes(16).toString("hex"); now.file = join(dir, name); now.folder = folder; } if (!waits) { now.name = name; now.where = dir.replace(/(.)\/+$/, "$1"); }
-    } finally { this.#sweep(); }
+    } finally { this.#sweep(part); }
   }
   /**
    * Hands over what waits under this id: `send({ path, name, folder })`. False if nothing does. Of a file nothing stays here once it was
@@ -188,7 +188,7 @@ export class Back {
   async drop(id) {
     const now = this.now; if (!now?.folder || now.id !== id) throw new Error("That is not here any more."); if (now.sending) throw new Error("It is being saved on a device. Wait until that is done.");
     const part = join(dirname(now.file), `${PART}${randomBytes(6).toString("hex")}`); writeFileSync(this.mark, `${part}\0`, { mode: 0o600, flag: "a" }); renameSync(now.file, part); this.now = null;
-    await rm(part, { recursive: true, force: true }).catch(() => {}); this.#sweep();
+    await rm(part, { recursive: true, force: true }).catch(() => {}); this.#sweep(part);
   }
   /** Stops getting what is being got, or closes the dialog that asks for a folder. Nothing of it stays. */
   async cancel() { if (this.now && ["asking", "getting"].includes(this.now.state)) { this.stopper.abort(); await this.job; } }

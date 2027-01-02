@@ -209,6 +209,7 @@ export class Backup {
   async backUp({ step = () => {}, sent = () => {} } = {}) {
     const s = this.settings.value;
     if (!s.keyConfirmed) throw new Error("Write down your key first.");
+    this.state.change((st) => { st.tried = Date.now(); }); // whatever comes of it: one that fails at once must not be due again at once
     const jobs = [];
     for (const app of this.chosen()) jobs.push({ app, ...(await this.#prepare(app)) });
     if (this.dirs.own.some(existsSync)) jobs.push({ app: "_box", sources: this.dirs.own.filter(existsSync).map((d) => realpathSync(d)), exclude: [], problems: [] });
@@ -317,6 +318,7 @@ export class Backup {
   }
   /** Restores a few files and reads them, as practice. restic verifies every byte as it does. */
   async practise(place) {
+    this.#note(place, (p) => { p.checkTried = Date.now(); }); // one that fails is tried again when a check would be
     const latest = await this.#latest(place); let files = 0;
     for (const { id } of latest.values()) {
       const small = [];
@@ -357,10 +359,10 @@ export class Backup {
   issues(now = Date.now()) {
     const s = this.settings.value, st = this.state.value, list = [];
     if (!s.keyConfirmed) return list;
-    for (const { id, name } of s.places) {
+    for (const { id, name, kind } of s.places) {
       const p = st.places[id] ?? {}, passing = p.error && !["gone", "full", "wrongKey", "coin", "few"].includes(p.error.kind);
       for (const x of p.drill?.failed ?? []) list.push({ key: `${id} drill ${x}`, text: `The fire drill at ${name} failed: ${x}` });
-      if (p.damage) list.push({ key: `${id} damage`, text: `The copy at ${name} is damaged: ${p.damage.message}` });
+      if (p.damage) list.push({ key: `${id} damage`, text: `${kind === "disk" ? `Part of the copy at ${name}` : "Part of your backup on the network"} can no longer be read. The files on this machine are not touched by that. What was deleted or changed here before may not come back.` });
       // A copy that waits for coin this machine is earning is no trouble yet: Storage.issues says when it takes too long.
       else if (p.error && p.error.kind !== "earning" && p.error.at > (p.saved ?? 0)) list.push({ key: `${id} ${p.error.kind}`, text: p.error.message, patient: passing });
       if (p.saved && !p.damage && now - p.saved > this.#stale()) list.push({ key: `${id} old`, text: `${name} has had no new backup for ${Math.floor((now - p.saved) / DAY)} days.` });

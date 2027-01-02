@@ -97,8 +97,9 @@ export class Box {
     if (!this.withNode || [MARKET, KINDLING].every((path) => this.chains.find((c) => c.path === path)?.synced)) await this.storage.tick();
     await this.alert();
     const due = !this.busy && (this.#earned() ?? this.backup.due(Date.now(), allowed));
-    if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.#backUp(o) : this.backup[due.what](due.place));
-    else if (!this.busy && this.storage.mend) this.job("mend", null, () => this.storage.repair()); // a backup does it at its end
+    // A backup that is due does it at its end. A check looks at what there is after it.
+    if (!this.busy && due?.what !== "backup" && this.storage.mend) this.job("mend", null, () => this.storage.repair());
+    else if (due) this.job(due.what, due.place, (o) => due.what === "backup" ? this.#backUp(o) : this.backup[due.what](due.place));
     else if (!this.busy && this.#seeks()) this.job("find", null, () => this.#find());
     if (!this.looking && this.#seeksApart()) this.looking = this.#findApart().catch((e) => this.log(`an earlier backup: ${e.message}`)).finally(() => { this.looking = null; });
   }
@@ -139,7 +140,7 @@ export class Box {
     finally { this.alerting = false; }
   }
   /** A backup, and a count of how well it is kept when that is due. */
-  async #backUp(o) { const r = await this.backup.backUp(o); if (this.storage.mend) try { await this.storage.repair(); } catch (e) { this.log(`count: ${e.message}`); } return r; }
+  async #backUp(o) { try { return await this.backup.backUp(o); } finally { if (this.storage.mend) try { await this.storage.repair(); } catch (e) { this.log(`count: ${e.message}`); } } }
   /** Runs one long job at a time, behind the answer to the request that asked for it. */
   job(what, place, work) {
     if (this.busy) throw new Error("It is busy with something else. Try again when that is done.");

@@ -35,7 +35,7 @@ test("a keeper that keeps 40 bytes of each part and leaves them off its shelf is
     const sp = new Spread({ seal: Buffer.alloc(32, 7), keepers: () => Object.keys(stores).map((id) => ({ id, url: `http://127.0.0.1:${servers[id].address().port}` })) }), body = randomBytes(50000), name = createHash("sha256").update(body).digest("hex"); await sp.put("data", name, body); await sp.put("config", null, body);
     for (const x of "abcd") for (const [p, b] of stores[x]) stores[x].set(p, b.subarray(0, 40));
     const shelves = await Promise.all(sp.keepers().map((k) => sp.shelf(k))), r = await sp.repair(); let ok = true; try { sp.recent.clear(); await sp.get("data", name); } catch { ok = false; }
-    assert.ok(ok || r.made || r.short || shelves.some((x) => x.failed), `lost, unseen: ${JSON.stringify(r)}`);
+    assert.ok(ok || r.made || r.short || r.broken || shelves.some((x) => x.failed), `lost, unseen: ${JSON.stringify(r)}`);
   } finally { for (const server of Object.values(servers)) server.close(); }
 });
 test("a file too large to read does not stop a keeper from answering for the rest", async () => {

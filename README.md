@@ -50,7 +50,7 @@ curl -fsSLO https://github.com/keepsies/keepsies/releases/latest/download/instal
 It brings everything it runs, each part checked against a known hash, keeps it all in
 `~/Library/Application Support/Keepsies`, starts when you log in, and opens its page, which only
 this Mac can reach and so asks for no code. Its first screen shows Documents, Desktop and Pictures with what each comes to, all on: switch one off, add any
-other folder with "Add a folder", and press "Protect these". Then it gives you your key to write down. macOS asks once for each. `sh install.sh --remove` takes the programs away and leaves what was kept.
+other folder with "Add a folder", and press "Protect these". Then it gives you your key to write down. When the page first opens, macOS may ask whether Keepsies may read each folder. `sh install.sh --remove` takes the programs away and leaves what was kept.
 
 ### More than one machine
 
@@ -123,7 +123,7 @@ from before you deleted it. Pick the date, press *Get it back*, and say where it
 go; from a phone or another computer it is downloaded. Nothing you have is replaced. You can
 also look through a backup folder by folder, and get a whole folder back.
 
-**If the machine is lost.** Install Keepsies on a new one, choose *Already have a key?*, type
+**If the machine is lost.** Install Keepsies on a new one, choose *Already have a key, or replacing a machine?*, type
 the key, go on, and press *Protect these*: once its node has caught up it finds your old backups and adds to them. If others of your
 machines still run, choose *Take the place of* the lost one, and then *Look for my backup*. Your pieces can be
 read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Whole backups…** puts each app in a new folder under `restore`

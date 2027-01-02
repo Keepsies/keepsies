@@ -39,7 +39,7 @@ test("a fresh lock is left alone, for it may be another machine's; one left long
   // One that cannot be read stops the old one from being taken away as little.
   const locks = join(p.path, "locks"), [dead] = readdirSync(locks), junk = join(locks, "0".repeat(64)); writeFileSync(junk, "");
   chmodSync(locks, 0o555); const was = Date.now; let held; Date.now = () => was() + 31 * 60_000; try { held = await run(); } finally { Date.now = was; chmodSync(locks, 0o755); }
-  assert.equal(held.error?.kind, "locked"); assert.match(held.error.message, /may still write to it/, "one that cannot be taken away is said, and not that it goes by itself");
+  assert.equal(held.error?.kind, "locked"); assert.match(held.error.message, /could not unlock it/, "one that cannot be taken away is said, and not that it goes by itself");
   const now = Date.now; Date.now = () => now() + 31 * 60_000; let old; try { old = await run(); } finally { Date.now = now; }
   assert.ok(!old.error, JSON.stringify(old.error));  assert.ok(old.saved > before, "a new backup is there"); assert.ok(!existsSync(join(locks, dead)));
 });

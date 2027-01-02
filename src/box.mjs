@@ -51,7 +51,7 @@ export class Box {
       files: withNode ? (sdk) => new Pinned({ url: `http://127.0.0.1:${NODE_PORT}`, authorization: () => `Bearer ${this.settings.value.nodeToken}`, sdk }) : null, program: programs.restServer, ...ledger });
     this.storage.mines = withNode;
     this.storage.miner = () => this.node.miner.running;
-    this.storage.why = () => !withNode ? "" : ["Nexus", MARKET, KINDLING].some((path) => !this.chains?.find((c) => c.path === path)?.synced) ? "Its Lattice node is not up to date with the network." : this.node.miner.lastExit !== null && !(this.node.miner.running && Date.now() - this.node.miner.began > 60_000) ? `Its miner stops: ${this.node.miner.lines.at(-1) ?? "it does not say why"}.` : "It is still trying, and can only while it is on and awake.";
+    this.storage.why = () => !withNode ? "" : ["Nexus", MARKET, KINDLING].some((path) => !this.chains?.find((c) => c.path === path)?.synced) ? "It is still catching up with the network." : this.node.miner.lastExit !== null && !(this.node.miner.running && Date.now() - this.node.miner.began > 60_000) ? "The program that earns it stops with an error." : "It is still trying.";
     this.node = new Node({ root, home: join(data, "home"), settings: this.settings, as, log, programs });
     this.chains = [];
     // A box with no address of its own gets one for its public files from a tunnel. It has a new one at each start, which the node then announces.

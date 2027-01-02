@@ -46,3 +46,9 @@ test("what was answered a moment ago is not new", async () => {
   const { box } = await make([{ key: "a", text: "x" }], { data: join(root, "moment") }); await opens(box); await answers(box); rmSync(shown, { force: true });
   await box.alert(box.state.value.alerts.a.told); assert.equal(box.showing ?? null, null);
 });
+test("what a program said is kept for who looks for it; the owner reads what it means", async () => {
+  const { box, call } = await make([], { data: join(root, "raw") }); delete box.backup.issues; box.settings.change((s) => { s.keyConfirmed = true; s.places = [{ id: "d", kind: "disk", name: "Blue disk", path: join(root, "d") }]; });
+  box.state.change((s) => { s.places.d = { error: { kind: "failed", raw: true, message: "Fatal: exit status 1", at: 1 } }; }); const s = await call("status");
+  assert.match(s.safety.reasons.join(), /^The last backup at Blue disk stopped with an error\. It is tried again by itself\. The files on this machine are fine\.$/); assert.equal(s.places[0].error.message, "Fatal: exit status 1");
+  box.state.change((s) => { s.places.d.error = { kind: "unreachable", message: "Blue disk is not connected.", at: 1 }; }); assert.match((await call("status")).safety.reasons.join(), /Connect it, and the rest goes by itself/);
+});

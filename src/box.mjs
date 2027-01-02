@@ -30,7 +30,7 @@ export class Box {
   constructor({ data, apps, volumes, disk, folders = [], browse, chooser, screen = null, local = false, keepPort, webPort, log = console.log, programs = {}, withNode = true, ledger, reach }) {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, OWN), "");
-    Object.assign(this, { data, disk, local, screen, keepPort, webPort, log, withNode, busy: null, });
+    Object.assign(this, { data, disk, local, screen, heard: {}, keepPort, webPort, log, withNode, busy: null, });
     this.settings = new Store(join(data, "box/settings.json"), SETTINGS);
     this.state = new Store(join(data, "state.json"), STATE);
     const as = runAs(), root = join(data, "node");
@@ -150,16 +150,17 @@ export class Box {
    * It is opened anew when there is something it does not say, and closed when nothing it says is so any more. A number in it may grow old.
    */
   async #window(screen, known, now) {
-    const due = Object.keys(known).filter((k) => known[k].told === now), { alerts } = this.state.value, told = Object.fromEntries(Object.entries(known).map(([k, v]) => [k, { ...v, told: alerts[k]?.told ?? 0 }]));
-    if (JSON.stringify(told) !== JSON.stringify(alerts)) this.state.change((s) => { s.alerts = told; });
+    const { alerts } = this.state.value, due = Object.keys(known).filter((k) => known[k].told === now && alerts[k]?.told !== now && !(now - this.heard[k] < this.settings.value.tellAgain * 86400e3)), told = Object.fromEntries(Object.entries(known).map(([k, v]) => [k, { ...v, told: alerts[k]?.told ?? 0 }]));
+    if (JSON.stringify(told) !== JSON.stringify(alerts)) try { this.state.change((s) => { s.alerts = told; }); } catch {} // a full disk is no reason to keep silent
     if (this.showing) { const { says } = this.showing; if (due.some((k) => !says.includes(k)) || !says.some((k) => due.includes(k))) this.showing.abort(); return; }
     if (this.alerting) return; if (!due.length) { if (this.state.value.alertError) this.state.change((s) => { s.alertError = null; }); return; }
-    const stop = new AbortController(), { boxName, tellAgain } = this.settings.value, text = [...due.map((k) => known[k].text), "This is about your backup: nothing was changed in your own files."].join("\n\n");
+    const stop = new AbortController(), { boxName, tellAgain } = this.settings.value, text = [...due.map((k) => known[k].text), "Nothing was changed in your own files."].join("\n\n");
     this.alerting = true; this.showing = { says: due, abort: () => stop.abort() }; let closed = false;
     try {
       const [program, ...args] = screen(`${boxName}: needs your attention`, text, tellAgain), r = await run(program, args, { signal: stop.signal }); if (this.over) return;
       if (r.code !== 0) throw new Error(`the window did not open (${r.err.trim().slice(-200) || r.code})`);
-      this.state.change((s) => { for (const k of due) if (s.alerts[k]) s.alerts[k].told = Date.now(); s.alertError = null; });
+      for (const k of due) this.heard[k] = Date.now(); // should it not be possible to write it down
+      this.state.change((s) => { for (const [k, at] of Object.entries(this.heard)) if (s.alerts[k] ?? known[k]) s.alerts[k] = { ...(s.alerts[k] ?? known[k]), told: at }; s.alertError = null; }); this.heard = {};
     } catch (e) { closed = stop.signal.aborted; if (!closed) this.#untold(e.message); }
     finally { this.alerting = false; this.showing = null; }
     if (closed && !this.over) await this.alert();
@@ -344,7 +345,7 @@ export class Box {
         if (!/^https?:$/.test(URL.parse(to.url)?.protocol ?? "")) throw new Error("Give an address that starts with http:// or https://");
         try { await send(to, `${this.settings.value.boxName}: alerts work`, "You will hear from this machine when a backup needs you.", true); } catch (e) { throw new Error(`The test message was not taken: ${e.cause?.code ?? e.message}.`); }
       }
-      this.showing?.abort(); this.settings.change((s) => { s.alerts = to; }); this.state.change((s) => { s.alerts = {}; s.alertError = null; });
+      this.showing?.abort(); this.heard = {}; this.settings.change((s) => { s.alerts = to; }); this.state.change((s) => { s.alerts = {}; s.alertError = null; });
     },
     /** Any of a group of settings in choices.mjs. A keeper's and the network's have calls of their own. */
     choose: ({ group, ...given }) => { if (["keeper", "network"].includes(group)) throw new Error("No such settings."); const now = chosen(group, given); this.settings.change((s) => { Object.assign(s, now); }); this.#soon(); },

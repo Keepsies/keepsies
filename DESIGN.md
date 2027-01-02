@@ -191,8 +191,8 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   itself: another disk may be connected in its place, and one who is not told
   would believe that older versions are still there. The word only takes away what
   was noted of the old one. Is it there after all, it is gone on with.
-  "Gone" is said only when it is: a disk known to be another one than Keepsies'
-  own, whose folder is now on this one, is not connected; on the network all
+  "Gone" is said only when it is: a disk of which only the folder is left that
+  it was connected at is not connected; on the network all
   are asked once more who keeps it. What is left of an old backup on a disk is
   renamed, since restic begins none beside it, and never deleted.
 - **Trouble opens a window on a Mac** (2027-01-02), for an owner who gave no address

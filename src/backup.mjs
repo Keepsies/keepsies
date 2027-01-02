@@ -201,7 +201,7 @@ export class Backup {
   }
   /** Asks whether a place answers, before restic does: restic keeps trying a silent one for a quarter of an hour. */
   async reach(place, signal) {
-    if (place.kind === "disk") { if (!existsSync(dirname(place.path)) || this.state.value.places[place.id]?.apart && this.#apart(place) === false) throw new BackupError("unreachable", `${place.name} is not connected.`); return; }
+    if (place.kind === "disk") { if (!existsSync(dirname(place.path)) || this.#parted(place)) throw new BackupError("unreachable", `${place.name} is not connected.`); return; }
     let status;
     try {
       status = (await fetch(`${this.url(place).replace(/\/*$/, "")}/config`, { method: "HEAD", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) })).status;
@@ -210,12 +210,14 @@ export class Backup {
   }
   #note(place, edit) { this.state.change((s) => { edit(s.places[place.id] ??= {}); }); }
 
-  /** Whether a disk is another one than Keepsies itself is on. The folder it is connected at can stay when it is not, and is then on this one. */
-  #apart(place) { try { return statSync(dirname(place.path)).dev !== statSync(this.dirs.cache).dev; } catch { return null; } }
+  /** The folder a disk is connected at: the nearest above the copy that is on another disk than the one above it. */
+  #mount(place) { for (let d = realpathSync(dirname(place.path)); dirname(d) !== d; d = dirname(d)) if (statSync(d).dev !== statSync(dirname(d)).dev) return d; return null; }
+  /** Whether only that folder is left, without the disk: what is written there would be on this machine's own. */
+  #parted(place) { const at = this.state.value.places[place.id]?.mount; try { return !!at && !existsSync(join(place.path, "config")) && statSync(at).dev === statSync(dirname(at)).dev; } catch { return true; } }
   /** What its owner asks for when a backup is gone: what was known of it is given up, so that the next one begins anew. One that is there after all is gone on with. */
   async giveUp(place) {
     const is = () => { if (this.state.value.places[place.id]?.error?.kind !== "gone") throw new Error("That backup is not gone."); };
-    is(); await this.reach(place); is(); this.state.change((s) => { s.places[place.id] = { made: true, anew: "asked", ...(s.places[place.id].apart && { apart: true }) }; });
+    is(); await this.reach(place); is(); this.state.change((s) => { s.places[place.id] = { made: true, anew: "asked", mount: s.places[place.id].mount }; });
   }
   /** Throws "gone" only when it is: on the network, those that keep it may be others than the ones known now. */
   async #there(place) {
@@ -227,19 +229,23 @@ export class Backup {
   }
   /** What is left of an old backup on a disk: restic begins none beside it. It is kept, under another name. */
   #aside(place) {
-    if (place.kind !== "disk" || !["data", "index", "keys", "snapshots"].some((x) => existsSync(join(place.path, x)))) return;
-    const to = `${place.path}-old-${new Date().toISOString().replace(/[^0-9]/g, "")}`; renameSync(place.path, to); return basename(to);
+    if (place.kind !== "disk" || !["keys", "snapshots"].some((x) => { try { return readdirSync(join(place.path, x)).some((n) => /^[0-9a-f]{64}$/.test(n)); } catch { return false; } })) return;
+    const to = `${place.path}-old-${new Date().toISOString().replace(/[^0-9]/g, "")}`;
+    try { renameSync(place.path, to); } catch (e) { throw e.code === "ENOSPC" ? new BackupError("full", `${place.name} is full.`) : e; }
+    this.#note(place, (p) => { p.aside ??= basename(to); });
   }
   /** Makes the copy's repository, once. One that was there and is gone is an error, never made anew quietly. */
   async #open(place) {
     await this.reach(place);
-    const { made, anew, saved } = this.state.value.places[place.id] ?? {}; let now = anew === "asked" ? { anew: "kept" } : saved ? {} : { anew };
+    const { made, anew, saved } = this.state.value.places[place.id] ?? {}; let is = anew === "asked" ? "kept" : saved ? undefined : anew;
     try { await this.#there(place); } catch (e) {
       if (e.kind !== "gone" || made && anew !== "asked") throw e;
-      const aside = this.#aside(place); await this.begin(place); await this.restic(place, ["cat", "config"]); // nothing is sent before restic can read what it begins with
-      if (made) now = { anew: "new", aside };
+      if (made) this.#aside(place); const bare = place.kind === "disk" && !existsSync(place.path);
+      try { await this.begin(place); } catch (x) { if (bare) rmSync(place.path, { recursive: true, force: true }); throw x; } // half a beginning would be in the way of the next
+      if (made) this.#note(place, (p) => { p.anew = is = "new"; });
+      await this.restic(place, ["cat", "config"]); // nothing is sent before restic can read what it begins with
     }
-    this.#note(place, (p) => { p.made = true; if (!("anew" in now) || now.anew !== p.anew) delete p.aside; Object.assign(p, { anew: undefined }, now); if (place.kind === "disk" && this.#apart(place)) p.apart = true; });
+    this.#note(place, (p) => { p.made = true; p.anew = is; if (!is) delete p.aside; if (place.kind === "disk") p.mount = this.#mount(place); });
   }
 
   /** Copies the app's SQLite databases whole, and says what cannot be backed up as it is. */
@@ -324,7 +330,7 @@ export class Backup {
    * Verifies a copy, and of one on a disk reads the next part back. On the network the
    * keepers are asked for blocks at random every hour, so here the index is enough.
    */
-  async check(place) {
+  async check(place, again = false) {
     const { checkParts } = this.settings.value, began = Date.now(), part = (this.state.value.places[place.id]?.part ?? 0) % checkParts + 1, spread = this.spread(place), newest = Object.values(this.state.value.places[place.id]?.latest ?? {}).filter(Boolean);
     try {
       await this.reach(place);
@@ -338,7 +344,7 @@ export class Backup {
     } catch (e) {
       // Out of reach is not damage: a place that went away during the check is asked again later.
       if (e.kind === "failed") await this.reach(place).catch((x) => { e = x; });
-      if (e.kind === "gone") await this.#there(place).then(() => { e = new BackupError("unreachable", `${place.name} cannot be reached.`); }, (x) => { e = x; });
+      if (e.kind === "gone") { let there = false; try { await this.#there(place); there = true; } catch (x) { e = x; } if (there && !again) return this.check(place, true); }
       // A loss only when every keeper answered. Until then the check has failed and nobody can say why: that stands until a check is good or a loss is proven.
       // Once what was lost has been sent again, it may be older versions alone.
       const failed = e.kind === "failed", { damage, lost } = this.state.value.places[place.id] ?? {}; let proven = !spread;

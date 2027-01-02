@@ -194,7 +194,10 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   machine, and makes a backup that reads every file again. Then a check of the
   whole, or, when older versions are gone for good, of the newest backup alone;
   only that ends the warning, and the page says what was lost. Nothing is called
-  lost while a keeper does not answer. Nothing is deleted, and a proof can be
+  lost while a keeper does not answer: then the page says that the check failed
+  and that it is not known yet whether anything is lost. That is trouble, no
+  new backup ends it, and it is told like any trouble that lasts; checks, not
+  backups, look into it again, for each backup stays and costs. Nothing is deleted, and a proof can be
   wrong: a file that can be made whole again counts again, and when more keepers
   are found all that was set aside is looked at anew. `restic repair index`
   would read much of the backup to learn the same. Where an index is lost and
@@ -206,7 +209,8 @@ for the chance to earn, and every backup goes to the network. The app shows it s
   get nothing back though its newest backup was whole. A read that failed is
   tried once more with only the backups and indexes that can be read then, and
   the page says that there are others. Nothing is noted as lost from it. When
-  none can be read it fails: never is that taken for an empty backup.
+  none can be read it fails: never is that taken for an empty backup. A practice does not go on with
+  less: on the machine that made the newest backup it fails without it.
 - **The paper is all a new box needs** (`src/identity.mjs`). The coin and the key for
   each keeper come from the recovery key. A new box asks every keeper on the list
   whether it knows that key. Nothing public says who stores what, and two keepers

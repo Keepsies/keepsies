@@ -17,7 +17,7 @@ for (const all of [false, true]) test(`what the network lost and this machine st
   const place = ivy.box.settings.value.places[0], now = () => ivy.box.state.value.places[place.id], round = async () => { const what = ivy.box.backup.due()?.what; await ivy.box.tick(); await settled(ivy); return what; };
   // To look at the backups, the newest of them gone, is no reason to take the next check for a good one.
   if (all) { rmSync(join(ivy.box.data, "cache"), { recursive: true }); await assert.rejects(ivy.box.backup.snapshots(place)); }
-  await ivy.box.backup.check(place); assert.ok(now().damage && !now().damage.of, JSON.stringify(now())); assert.match(ivy.box.backup.issues().map((x) => x.text).join(), /is sent again by itself/);
+  await ivy.box.backup.check(place); assert.ok(now().damage?.proven, JSON.stringify(now())); assert.match(ivy.box.backup.issues().map((x) => x.text).join(), /is sent again by itself/);
   // Cut off after the indexes were put right and before anything was sent: it is begun again some hours later, not a day.
   if (!all) {
     const { backup } = ivy.box, { restic } = backup; backup.restic = (at, args, ...more) => { if (args[0] === "backup") throw new Error("cut off"); return restic.call(backup, at, args, ...more); };
@@ -28,6 +28,13 @@ for (const all of [false, true]) test(`what the network lost and this machine st
   // A machine with the key alone, to which nobody tells what was put right, gets all of it back.
   const heir = await make(`heir${all}`, { local: true, net: books }); await heir.call("join", { key }); await heir.box.storage.tick(); await heir.box.storage.find(); const there = heir.box.settings.value.places.find((p) => p.kind === "network"), newest = (await heir.box.backup.snapshots(there)).find((x) => x.app === "notes"), to = await heir.box.backup.restore(there, newest.id);
   const back = readdirSync(typeof to === "string" ? to : join(heir.box.data, "restore"), { recursive: true, withFileTypes: true }).filter((e) => e.name === "kept.bin"); assert.equal(back.length, 1); assert.ok(readFileSync(join(back[0].parentPath, "kept.bin")).equals(kept)); assert.equal(heir.box.state.value.places[there.id]?.partly, all || undefined, "it says so when some cannot be read");
+  if (all) {
+    // What is gone stays aside when a keeper that is well is away.
+    const { spread } = st.network, { keepers } = spread, n = (await spread.list("snapshots")).length; spread.keepers = () => keepers().map((k, i) => (i ? k : { ...k, url: "http://127.0.0.1:9" })); assert.equal((await spread.list("snapshots")).length, n); spread.keepers = keepers; spread.silent.clear();
+    // The new machine cannot back up beside what is broken: it looks into it by itself, and then can.
+    const { backup } = heir.box, at = () => heir.box.state.value.places[there.id]; books.give(heir.box.storage.purse.address, 1e6); await backup.backUp(); assert.equal(at().error?.kind, "failed"); assert.ok(at().look);
+    await backup.check(there); assert.ok(at().damage?.proven, JSON.stringify(at())); await backup.backUp(); assert.ok(!at().error, JSON.stringify(at().error)); await backup.check(there); assert.equal(at().damage, undefined, JSON.stringify(at())); assert.equal(at().partly, undefined);
+  }
   // The practice with the key on paper reads what that machine would.
   ivy.box.api.drill({ id: place.id, key }); const s = await settled(ivy), d = s.places[0].drill; assert.deepEqual([d?.failed, d?.gaps], [[], []], JSON.stringify(s.last));
 });
@@ -46,11 +53,18 @@ test("a new machine that found too few of those that keep the backup, and hired 
   for (const [id, e] of list) books.books.list.set(id, e); heir.box.storage.at = {}; await heir.box.storage.tick(); await heir.box.storage.find(); assert.ok(await seen() >= 4); assert.equal(heir.box.state.value.places[place.id]?.old, undefined);
 });
 test("files that are with keepers that are away are not called lost; a newest backup that is gone is never called safe", async () => {
-  const { box, five, packs, place, spread, now } = await twice("away"); for (const k of five.slice(0, 2)) for (const f of files(k, packs)) rmSync(f);
+  const { box, five, packs, place, spread, now, st } = await twice("away"); st.network.round = async () => ({ paid: [], dropped: {} }); st.network.show = async () => {}; // those that lost some stay
+  for (const k of five.slice(0, 2)) for (const f of files(k, packs)) rmSync(f);
   const { keepers } = spread, all = spread.keepers(), out = new Set(five.slice(2, 4).map((k) => k.id)); assert.equal(all.filter((k) => out.has(k.id)).length, 2); spread.keepers = () => all.map((k) => (out.has(k.id) ? { ...k, url: "http://127.0.0.1:9" } : k));
   // restic asks again for a quarter of an hour for what is out of reach; here it is told at once.
   spread.get = async (...a) => { try { return await Object.getPrototypeOf(spread).get.apply(spread, a); } catch (e) { throw Object.assign(e, { kind: "missing" }); } }; spread.recent.clear();
-  await box.backup.check(place); delete spread.get; assert.equal(now().lost, undefined, JSON.stringify(now())); assert.ok(!now().damage || now().damage.of, JSON.stringify(now())); assert.equal(now().error?.kind, "unreachable", JSON.stringify(now())); spread.keepers = keepers; spread.silent.clear();
+  await box.backup.check(place); delete spread.get; assert.equal(now().lost, undefined, JSON.stringify(now())); assert.ok(now().damage && !now().damage.proven, JSON.stringify(now()));
+  // It is trouble all the same, which a new backup does not end, and is looked into again by checks, not by backup after backup.
+  const { backup } = box, later = (h) => Date.now() + h * 3.6e6, unsure = () => backup.issues().find((x) => /not known yet/.test(x.text)); assert.equal(unsure()?.patient, true); await backup.backUp(); assert.ok(unsure()); assert.equal(backup.safety().level, "trouble");
+  box.state.change((x) => { x.places[place.id].damage.proven = true; }); await backup.backUp(); assert.equal(now().damage.done, undefined); assert.notEqual(backup.due(later(box.settings.value.retryHours))?.what, "backup");
+  spread.keepers = keepers; spread.silent.clear(); await box.backup.check(place); assert.equal(now().damage, undefined, JSON.stringify(now())); assert.equal(now().lost, undefined);
   const newest = Object.values(now().latest); for (const k of five) for (const f of files(k, newest)) rmSync(f); rmSync(join(box.data, "cache"), { recursive: true }); spread.recent.clear();
-  await box.backup.check(place); assert.ok(now().damage && !now().damage.of, JSON.stringify(now())); assert.notEqual(box.backup.safety().level, "safe");
+  // A practice that reads an older backup is no good one: a check is due, and tells.
+  await assert.rejects(backup.practise(place), /newest backup cannot be read/); await assert.rejects(backup.drill(place), /newest backup cannot be read/); assert.equal(backup.due()?.what, "check");
+  await box.backup.check(place); assert.ok(now().damage?.proven, JSON.stringify(now())); assert.notEqual(box.backup.safety().level, "safe");
 });

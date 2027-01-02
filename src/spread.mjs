@@ -174,7 +174,8 @@ export class Spread {
     if (there.size < names.length) this.missed = Date.now();
     // Set aside after a loss: what was written anew, and what is gone for as long as it is. One that can be made whole again is back.
     const { old, gone } = this.aside(), sure = new Set(gone), some = readable && type !== "data"; for (const n of old) there.delete(n); const asked = new Map(there);
-    await Promise.all([...there.keys()].filter((n) => some || (!every && sure.has(n))).map((n) => this.#gather(`${type}/${n}`).catch((e) => { if (some || e.kind === "missing") there.delete(n); })));
+    const doubt = [...there.keys()].filter((n) => some || (!every && sure.has(n)));
+    await Promise.all(Array.from({ length: 16 }, async () => { for (let n; (n = doubt.pop());) await this.#gather(`${type}/${n}`).catch((e) => { if (e.kind !== "missing" && !sure.has(n)) return this.#gather(`${type}/${n}`); throw e; }).catch(() => there.delete(n)); }));
     const told = some && !there.size ? asked : there; // none that can be read is never told as none: that would be an empty backup
     return names.filter((n) => told.has(n)).map((name) => ({ name, size: told.get(name) }));
   }
@@ -245,6 +246,7 @@ export class Spread {
         for (const e of errors) if (["full", "unpaid", "unreachable"].includes(e.kind)) out.add(e.keeper);
       } catch (e) { this.log(`repair of ${path.slice(0, 13)}: ${e.message}`); }
       if (done < all) short++; whole++; least = Math.min(least, bears()); if (bears() > 0) this.#sent(path);
+      if (!holders.length && !this.sizes.has(path)) continue; // it came while this was counted
       this.sizes.set(path, { length: holders[0]?.[1].length ?? this.sizes.get(path)?.length ?? 0, need: [...ways.values()].reduce((n, w) => n + w.m - 1, 1) }); // so many holders have all of one way, whoever they are
     }
     return { made, short: short + silent, silent, whole, broken, bears: silent || least < 0 || least === Infinity ? null : least };

@@ -333,7 +333,7 @@ function networkCard() {
 }
 function placeRow(p) {
   return el("li", {}, el("h3", {}, p.name), el("p", { class: "soft" }, !p.saved && old()?.backups && p.kind === "network" ? "Holds your earlier backup, and nothing of this machine yet." : `Saved ${ago(p.saved)}. Checked ${ago(p.checked)}. Practice restore ${ago(p.practised)}.`),
-    p.damage && !p.damage.of && el("p", { class: "bad" }, "Damaged."),
+    p.damage && !p.damage.of && el("p", { class: "bad" }, p.damage.proven || p.kind === "disk" ? "Damaged." : "The last check failed. It is checked again by itself."),
     p.partly && el("p", { class: "soft" }, "Some of your backups cannot be read right now. You see the others."),
     p.lost && !p.damage && p.checked >= p.lost.at && el("p", { class: "soft" }, `Some older versions of your files were lost, found ${ago(p.lost.at)}. All of your last backup is there.`), el("div", { class: "acts" },
       button("Check", () => call("check", { id: p.id })),

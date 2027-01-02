@@ -172,7 +172,7 @@ export class Storage {
   /** Asks every keeper whether it holds pieces of this owner's: how many do. */
   async find() { await this.open(); const was = new Set(Object.keys(this.network.members)), n = await this.network.recover();
     // More that keep it were found: what was set aside as lost may be with them.
-    if (Object.keys(this.network.members).some((id) => !was.has(id)) && this.#places(this.state.value).some((p) => p.old)) this.state.change((s) => { for (const p of this.#places(s)) { if (p.old) p.lost = { at: Date.now(), ...p.lost, anew: true }; delete p.old; delete p.gone; } });
+    if (Object.keys(this.network.members).some((id) => !was.has(id)) && this.#places(this.state.value).some((p) => p.old)) this.state.change((s) => { for (const p of this.#places(s)) { if (p.old) { p.look = true; p.lost ??= { at: Date.now() }; } delete p.old; delete p.gone; } });
     if (n && this.anew && !this.begun) { this.closeApart(); this.state.change((s) => { delete s.old.apart; s.old.joined = true; }); } // it goes on from the old one
     this.#doors(); return n;
   }

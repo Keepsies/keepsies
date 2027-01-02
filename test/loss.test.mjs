@@ -38,7 +38,7 @@ test("a machine that can go on from the old backup after all does, and takes the
   part.box.state.change((x) => { (x.places[net().id] ??= {}).saved = Date.now() - 1000; }); await part.box.backup.check(net()); let p = part.box.state.value.places[net().id]; assert.equal(p.damage?.of, 5, JSON.stringify(p)); assert.match(part.box.backup.issues().map((x) => x.text).join(), /^Only 1 of at least 5 machines/);
   await assert.rejects(part.box.backup.restic(net(), ["no-such-command"]), { kind: "failed" }); // another fault is no matter of who is found
   // It stays until a check is good, whatever is saved meanwhile; and a proven loss from before is not made less by it.
-  part.box.state.change((x) => { x.places[net().id].saved = Date.now(); delete x.places[net().id].error; }); assert.equal(part.box.backup.safety().level, "trouble"); part.box.state.change((x) => { x.places[net().id].damage = { message: "x", at: 1 }; });
+  part.box.state.change((x) => { x.places[net().id].saved = Date.now(); delete x.places[net().id].error; }); assert.equal(part.box.backup.safety().level, "trouble"); part.box.state.change((x) => { x.places[net().id].damage = { message: "x", at: 1, proven: true }; });
   old.books.list.delete(at[0][0]); for (const k of Object.keys(part.box.storage.network.members)) if (k !== at[0][0]) part.box.storage.members.change((m) => { delete m.members[k]; }); await part.box.backup.check(net()); assert.match(part.box.backup.issues().map((x) => x.text).join(), /^Part of your backup on the network can no longer be read/);
   back(5); await part.box.backup.check(net()); await part.box.backup.check(net()); p = part.box.state.value.places[net().id]; assert.ok(p.checked && !p.damage, JSON.stringify(p));
   for (const [id] of at) old.books.list.delete(id);

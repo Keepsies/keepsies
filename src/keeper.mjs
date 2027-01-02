@@ -45,11 +45,14 @@ export class Keeper {
     // Only this program may ask it: whoever else is on this machine has no word for it.
     writeFile(join(folder, ".htpasswd"), `keeper:{SHA}${createHash("sha1").update(word).digest("base64")}\n`, 0o644);
     // A part is not what its name is the hash of. Its owner has a seal on it, which is better.
-    const port = await freePort(), kept = new Kept(`keeper ${id.slice(-7)}`, { log: this.log, grace: 10_000, command: () => ({ program: this.program, ...this.as,
-      args: ["--listen", `127.0.0.1:${port}`, "--path", folder, "--htpasswd-file", join(folder, ".htpasswd"), "--append-only", "--no-verify-upload"] }) });
-    kept.start();
-    this.servers.set(id, { port, kept, word: `Basic ${Buffer.from(`keeper:${word}`).toString("base64")}`, up: listening(port), shelf: new Shelf(folder, join(this.dir, `${id}.shelf`)) });
+    const it = { port: 0, word: `Basic ${Buffer.from(`keeper:${word}`).toString("base64")}`, shelf: new Shelf(folder, join(this.dir, `${id}.shelf`)) };
+    it.kept = new Kept(`keeper ${id.slice(-7)}`, { log: this.log, grace: 10_000, command: () => ({ program: this.program, ...this.as,
+      args: ["--listen", `127.0.0.1:${it.port}`, "--path", folder, "--htpasswd-file", join(folder, ".htpasswd"), "--append-only", "--no-verify-upload"] }) });
+    // Known at once: whoever is told that the deal stands may ask for a file before there is a port, and then waits for it.
+    it.placed = freePort().then((port) => { it.port = port; it.kept.start(); }); it.up = it.placed.then(() => listening(it.port)); it.up.catch(() => {});
+    this.servers.set(id, it); await it.placed;
   }
+  async #end(it) { await it?.placed.catch(() => {}); await it?.kept.stop(); }
   /** Signs a deal: from `at` on it is this one. */
   #deal(d) { return { ...d, sig: this.money.vouch(dealText(this.money.address, d)) }; }
   /**
@@ -94,7 +97,7 @@ export class Keeper {
       const { dry, hold, until = 0 } = this.accounts[id]; if (dry !== null && height - dry > hold && until < await this.money.height().catch(() => 0)) await this.close(id); // a slow chain must not make it break its word
     }
   }
-  async close(id) { await this.servers.get(id)?.kept.stop(); this.servers.delete(id); this.state.change((s) => { delete s.accounts[id]; }); rmSync(this.#folder(id), { recursive: true, force: true }); rmSync(join(this.dir, `${id}.shelf`), { force: true }); }
+  async close(id) { await this.#end(this.servers.get(id)); this.servers.delete(id); this.state.change((s) => { delete s.accounts[id]; }); rmSync(this.#folder(id), { recursive: true, force: true }); rmSync(join(this.dir, `${id}.shelf`), { force: true }); }
   /**
    * Signs a root with an owner that has credit. Until it ends the keeper can be
    * asked for any block under it; it keeps them until then, paid or not.
@@ -159,5 +162,5 @@ export class Keeper {
     // A large file on a slow line may take as long as it needs, while it moves.
     server.requestTimeout = 0; server.setTimeout(5 * 60_000); return server;
   }
-  async stop() { await Promise.all([...this.servers.values()].map((s) => s.kept.stop())); }
+  async stop() { await Promise.all([...this.servers.values()].map((s) => this.#end(s))); }
 }

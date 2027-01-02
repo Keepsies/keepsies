@@ -10,8 +10,8 @@ export const CHOICES = {
     leastAhead: [10 * DAY, "Blocks to pay ahead when there is too little coin for that", 1, BLOCKS],
     payEvery: [7 * DAY, "Blocks between payments to a keeper (each costs a fee)", 1, BLOCKS],
     over: [2, "Most to pay when you set no price: times what is usual", 0.1, MANY, "any"],
-    wanted: [25, "Boxes to spread each file over", 1, 255],
-    stretch: [2.5, "Times its size a backup takes (more: more boxes can be lost, and it costs more)", 1, 255, "any"],
+    wanted: [25, "Machines to spread each file over", 1, 255],
+    stretch: [2.5, "Times its size a backup takes (more: more machines can be lost, and it costs more)", 1, 255, "any"],
     begin: [3, "Keepers it takes before anything is sent", 1, 255],
     margin: [10, "Room to pay for beyond what is needed, in percent", 0, MANY],
     away: [3 * DAY, "Blocks a keeper may be away before it is replaced", 1, BLOCKS],
@@ -22,7 +22,7 @@ export const CHOICES = {
     fast: [0, "Keepers that must be quick (enough of them can restore all; the rest can be slow and cheap)", 0, 255],
     quick: [60, "Blocks a quick one may take (60 is about an hour)", 1, BLOCKS],
     kept: [14 * DAY, "Blocks its promises must last: it keeps your pieces for as long after your coin runs out", 1, BLOCKS],
-    known: [0, "Tell keepers which box you are (1: yes, 0: no). What you keep for them then counts against your bill, and they know whose backup it is", 0, 1],
+    known: [0, "Tell keepers which machine you are (1: yes, 0: no). What you keep for them then counts against your bill, and they know whose backup it is", 0, 1],
     sample: [100, "Pieces to ask each keeper for at a look", 1, 200], // a keeper answers 200 at once
     proofMost: [20, "Most coin a keeper may ask for a proof on the chain", 1, MANY],
     askFee: [10, "Fee to offer at first for asking on the chain, times the usual", 1, MANY],
@@ -33,7 +33,7 @@ export const CHOICES = {
   },
   /** What a keeper promises, and how it runs its business. The first three are on its public entry. */
   keeper: {
-    answer: [DAY, "Blocks this box may take to prove it still has a piece (1,440 is about a day)", 1, BLOCKS],
+    answer: [DAY, "Blocks this machine may take to prove it still has a piece (1,440 is about a day)", 1, BLOCKS],
     hold: [14 * DAY, "Blocks each promise lasts: in that time you can be asked for proof, and keep what is here, paid or not", 1, BLOCKS],
     proof: [10, "Coin you ask for a proof on the chain (the one who asks pays it; an answer costs you a fee)", 1, MANY],
     owed: [0, "Coin anyone may owe you before you take nothing more from them", 0, BLOCKS],
@@ -45,7 +45,7 @@ export const CHOICES = {
     largest: [256, "Largest file to take, in MB (it is read into memory whole)", 1, 2000], // what can be read at once
     proving: [2, "Owners to show pieces to at the same time (more: more memory)", 1, MANY],
     servePart: [25, "Part of the room you share that is for apps' public files, in percent (0: backups only)", 0, 100],
-    roots: [4, "Promises to sign for one owner in a day (an owner's box wants up to 4)", 1, MANY],
+    roots: [4, "Promises to sign for one owner in a day (an owner's machine wants up to 4)", 1, MANY],
   },
   /** What an owner wants of the keepers that serve what it publishes. */
   publish: {
@@ -69,10 +69,10 @@ export const CHOICES = {
     keepDaily: [7, "Daily backups to keep on a disk when old ones are deleted", 0, DAYS],
     keepWeekly: [4, "Weekly ones", 0, DAYS],
     keepMonthly: [12, "Monthly ones", 0, DAYS],
-    leaveFree: [2, "GB of this box's disk a fire drill leaves free", 0, MANY],
+    leaveFree: [2, "GB of this machine's disk a fire drill leaves free", 0, MANY],
   },
   alerts: {
-    tellAfter: [1, "Days to wait with what may pass by itself, such as keepers being away", 0, DAYS],
+    tellAfter: [1, "Days to wait with what may pass by itself, such as the network being away", 0, DAYS],
     tellAgain: [7, "Days until it says the same again", 1, DAYS],
   },
   power: { switchHours: [1, "Hours the switch rules after other software set it", 0.1, MANY, "any"] },

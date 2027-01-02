@@ -49,14 +49,14 @@ export class Backup {
   }
   /** The folders in one, for choosing one to add: { path, parent, folders: [names] }. With no path, where its owner's folders begin. */
   async browse(path) {
-    if (!this.dirs.start) throw new Error("This box sees only the folders it was given. Add one in its Compose file.");
+    if (!this.dirs.start) throw new Error("This machine sees only the folders it was given. Add one in its Compose file.");
     const dir = normalize(String(path || this.dirs.start)); if (!isAbsolute(dir)) throw new Error("No such folder.");
     let list; try { list = await readdir(dir, { withFileTypes: true }); } catch (e) { throw new Error(["EPERM", "EACCES"].includes(e.code) ? "This machine does not let Keepsies look into that folder." : "No such folder."); }
     return { path: dir, parent: dirname(dir) === dir ? null : dirname(dir), folders: list.filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort((a, b) => a.localeCompare(b)) };
   }
   /** Adds a folder to what is backed up, under its own name, and says that name. */
   addFolder(path) {
-    if (!this.dirs.start) throw new Error("This box sees only the folders it was given. Add one in its Compose file.");
+    if (!this.dirs.start) throw new Error("This machine sees only the folders it was given. Add one in its Compose file.");
     const dir = normalize(String(path ?? "")); if (!isAbsolute(dir) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("No such folder.");
     const real = realpathSync(dir), own = realpathSync(this.dirs.data), sources = this.sources();
     if (within(own, real) || within(real, own)) throw new Error("That is where Keepsies keeps its own files. Choose another folder, or the folders beside them that you want.");
@@ -140,7 +140,7 @@ export class Backup {
     const said = r.err.trim().split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 400);
     if (/HTTP response \(507\)/.test(r.err)) throw new BackupError("full", `${place.name} has no room left for your backup.`);
     if (EXIT[r.code] === "gone") throw new BackupError("gone", `There is no backup at ${place.name}.`);
-    if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another recovery key.`);
+    if (EXIT[r.code] === "wrongKey") throw new BackupError("wrongKey", `The backup at ${place.name} was made with another key.`);
     if (EXIT[r.code] === "busy" && !options.again && await this.#unlocked(place, options.signal)) return this.restic(place, args, { ...options, again: true });
     if (EXIT[r.code] === "busy") throw new BackupError("busy", `The backup at ${place.name} is in use. If this machine was just switched off, it is free again in half an hour.`);
     throw new BackupError("failed", said || `restic ended with ${r.code}`);
@@ -208,7 +208,7 @@ export class Backup {
   /** Backs every chosen app up to every place. One place failing does not stop another. */
   async backUp({ step = () => {}, sent = () => {} } = {}) {
     const s = this.settings.value;
-    if (!s.keyConfirmed) throw new Error("Write down the recovery key first.");
+    if (!s.keyConfirmed) throw new Error("Write down your key first.");
     const jobs = [];
     for (const app of this.chosen()) jobs.push({ app, ...(await this.#prepare(app)) });
     if (this.dirs.own.some(existsSync)) jobs.push({ app: "_box", sources: this.dirs.own.filter(existsSync).map((d) => realpathSync(d)), exclude: [], problems: [] });
@@ -219,7 +219,7 @@ export class Backup {
       try {
         await this.ready(place, bytes, step); await this.#open(place);
         for (const job of jobs) {
-          step(`${job.app === "_box" ? "This box's settings" : job.app}, to ${place.name}`);
+          step(`${job.app === "_box" ? "this machine's settings" : job.app}, to ${place.name}`);
           const from = job.sources ?? [job.source, ...(job.staged ? [job.staged] : [])];
           const exclude = job.exclude.map((x) => x.replace(/[\\*?[\]]/g, "\\$&").replace(/\$/g, "$$$$")).join("\n");
           // 3: some files could not be read; the rest is saved.
@@ -293,11 +293,11 @@ export class Backup {
     for (const app of this.chosen()) if (!latest.has(app)) r.gaps.push(`${app} is not in this backup.`);
     try {
       for (const [app, snapshot] of latest) {
-        const name = app === "_box" ? "This box's settings" : app; step(`${name}, ${r.apps.length + r.failed.length + 1} of ${latest.size}`);
+        const name = app === "_box" ? "This machine's settings" : app; step(`${name}, ${r.apps.length + r.failed.length + 1} of ${latest.size}`);
         await rm(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
         try {
           const bytes = JSON.parse((await this.restic(place, ["stats", ...fresh, "--mode", "restore-size", "--json", snapshot.id], options)).out).total_size, disk = await statfs(dir);
-          if (disk.bavail * disk.bsize < bytes + this.settings.value.leaveFree * 1e9) { r.gaps.push(`${name} was not tried: this box has no room for its ${Math.ceil(bytes / 1e9)} GB.`); continue; }
+          if (disk.bavail * disk.bsize < bytes + this.settings.value.leaveFree * 1e9) { r.gaps.push(`${name} was not tried: this machine has no room for its ${Math.ceil(bytes / 1e9)} GB.`); continue; }
           const began = Date.now(); await this.#fetch(place, snapshot, dir, fresh, options); r.ms += Date.now() - began; r.bytes += bytes;
         } catch (e) {
           if (e.kind !== "failed" || /no space left/i.test(e.message)) throw e;

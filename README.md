@@ -35,7 +35,7 @@ You need Docker on a Linux machine: a mini PC, a NAS or a Raspberry Pi will do.
    ```
 
    That pairs the phone or computer you are on, which is then remembered: there is no
-   password. Another device is added from the Settings page.
+   password. Another device is added under Settings.
 
 No domain, no VPN, no forwarded port.
 
@@ -54,7 +54,7 @@ other folder with "Add a folder", and press "Protect these". macOS asks once for
 
 ### More than one machine
 
-Install it on each, and on the second choose "Already have one?" and give the key of the first. Machines
+Install it on each, and on the second choose "Already have a key?" and give the key of the first. Machines
 that hold the same key are yours: each finds the others by itself, from behind any router, and any of them
 shows and manages all of them.
 
@@ -88,8 +88,8 @@ was checked; a disk at home alone does not count, as it burns down with the hous
 **Never expose port 8088.** Boxes connect straight to each other, encrypted, with
 [iroh](https://www.iroh.computer). Where two routers will not allow that, the
 encrypted traffic passes through iroh's free public relays, which are slower and
-come with no promise. To use a VPN or tunnel of your own instead, publish port 8089
-and give its address under *Settings*.
+come with no promise. If you have an address of your own that anyone can reach,
+publish port 8089 and give it under *Settings*, *Earnings*: it goes on the public list.
 
 | Every | It |
 |---|---|
@@ -122,8 +122,9 @@ from before you deleted it. Pick the date, press *Get it back*, and say where it
 go; from a phone or another computer it is downloaded. Nothing you have is replaced. You can
 also look through a backup folder by folder, and get a whole folder back.
 
-**If the box is lost.** Install a new one, choose *Replacing a lost box?*, type the
-key, wait for the node to catch up, and press *Look for my backup*. Your pieces can be
+**If the machine is lost.** Install Keepsies on a new one, choose *Already have a key?*, type
+the key, go on, and press *Protect these*: once its node has caught up it finds your old backups and adds to them. If others of your
+machines still run, choose *Take the place of* the lost one, and then *Look for my backup*. Your pieces can be
 read for as long as your keepers promised after your credit ends: 14 days or more, unless you accepted less. **Whole backups…** puts each app in a new folder under `restore`
 in its data folder, and never touches what is there. The files belong to root, or
 to the user who owned them, so move them into place with `sudo`, with the app stopped.
@@ -133,13 +134,14 @@ your backup. It also means it only grows for now. On a disk, press *Delete old b
 
 ## Earn
 
-Under *Earn*, say how much room you give and your price, in coin for a TB for each block (a minute). The page shows what that is a month. You go on the
-public list, and other boxes store encrypted pieces with you. What you earn goes to the
+Under *Share space*, say how much room you give. The price, in coin for a TB for each block (a minute), is the usual one; change it under
+*Settings*, *Earnings*, where the page shows what it comes to in a month. You go on the
+public list, and other machines store encrypted pieces with you. What you earn goes to the
 same coin address your own backup is paid from.
 
 **A name is burned for, not claimed.** Owners draw their keepers by chance, by how much
 [kindling](https://kindling.build) each has burned. One that burned none is never hired.
-Your box gets kindling when it mines.
+Your machine gets kindling when it mines, and you burn it under *Earnings*.
 
 **It is a promise.** Keep the box on. An owner can ask on the chain for any piece you
 signed for, and you have as long to show it as you chose, a day unless you change it; the box does so by itself. One never shown is
